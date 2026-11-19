@@ -136,12 +136,14 @@ class CoverageFontIterator final : public SkShaper::FontRunIterator {
   std::vector<GlyphID> fallback_glyphs_;
 };
 
-Unichar FindPreselectionCodepoint(const char32_t* text, uint32_t length) {
+Unichar FindPreselectionCodepoint(const char32_t* text, uint32_t length,
+                                  const base::UnicodeProperties* cached) {
   Unichar candidate = 0;
   for (uint32_t i = 0; i < length; ++i) {
     const auto ch = text[i];
     if (ch >= 0x20 && ch <= 0x7E) continue;
-    if (base::IsCJKUnifiedIdeographBMP(ch)) {
+    if (ch <= 0xFFFF && base::GetUnicodePropertiesAt(cached, i, ch)
+                            .Has(base::UnicodeProperties::kUnifiedIdeograph)) {
       if (candidate == 0) candidate = ch;
     } else {
       return 0;
@@ -153,15 +155,18 @@ Unichar FindPreselectionCodepoint(const char32_t* text, uint32_t length) {
 bool NextFallbackCodepoint(const char32_t* text, TextRange range,
                            TextIndex* index,
                            std::unordered_set<Unichar>* alreadyTried,
-                           Unichar* codepoint) {
+                           Unichar* codepoint,
+                           const base::UnicodeProperties* cached) {
   if (text == nullptr || index == nullptr || alreadyTried == nullptr ||
       codepoint == nullptr) {
     return false;
   }
 
   while (*index < range.GetEnd()) {
-    Unichar candidate = text[(*index)++];
-    if (IsEmojiFallbackIgnorable(candidate)) {
+    const auto pos = (*index)++;
+    Unichar candidate = text[pos];
+    if (IsEmojiFallbackIgnorable(
+            candidate, base::GetUnicodePropertiesAt(cached, pos, candidate))) {
       continue;
     }
     auto inserted = alreadyTried->emplace(candidate).second;
@@ -432,11 +437,12 @@ TextRange OneLineShaper::normalizeTextRange(GlyphRange glyphRange) {
   }
 }
 
-void OneLineShaper::buildProtectedTextRanges() {
+void OneLineShaper::buildProtectedTextRanges(
+    const base::UnicodeProperties* cached) {
   fProtectedTextRanges.clear();
   for (TextIndex i = 0; i < len_;) {
     const TextIndex end = FindGraphemeClusterEnd(
-        i, len_, [this](uint32_t idx) { return content_[idx]; });
+        i, len_, [this](uint32_t idx) { return content_[idx]; }, cached);
     if (end > i + 1) {
       AddProtectedRange(&fProtectedTextRanges, i, end);
     }
@@ -660,6 +666,7 @@ void OneLineShaper::sortOutGlyphs(
 #endif
 
 void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
+                                       const base::UnicodeProperties* cached,
                                        const TypefaceVisitor& visitor) {
   std::vector<std::shared_ptr<ITypefaceHelper>> typefaces;
   auto fd = textStyle.GetFontDescriptor();
@@ -708,7 +715,7 @@ void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
       auto idx = unresolvedRange.GetStart();
       std::unordered_set<Unichar> alreadyTried;
       Unichar unicode = EmojiFallbackKey(content_, unresolvedRange.GetStart(),
-                                         unresolvedRange.GetEnd());
+                                         unresolvedRange.GetEnd(), cached);
       if (unicode != 0) {
         alreadyTried.emplace(unicode);
       }
@@ -762,7 +769,7 @@ void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
 
         // We can stop here or we can switch to another DIFFERENT codepoint
         if (!NextFallbackCodepoint(content_, unresolvedRange, &idx,
-                                   &alreadyTried, &unicode)) {
+                                   &alreadyTried, &unicode, cached)) {
           hopelessBlocks.push_back(fUnresolvedBlocks.front());
           fUnresolvedBlocks.pop_front();
           break;
@@ -778,12 +785,13 @@ void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
 }
 
 bool OneLineShaper::shape(const char32_t* content, uint32_t len,
-                          const ShapeStyle& style, bool rtl) {
+                          const ShapeStyle& style, bool rtl,
+                          const base::UnicodeProperties* cached) {
   content_ = content;
   len_ = len;
   fUnresolvedBlocks.clear();
   fResolvedBlocks.clear();
-  buildProtectedTextRanges();
+  buildProtectedTextRanges(cached);
   fCurrentRun = nullptr;
   // The text can be broken into many shaping sequences
   // (by placeholders, possibly, by hard line breaks or tabs, too)
@@ -796,9 +804,10 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
   fCurrentText = TextRange{0, len};
   fUnresolvedBlocks.emplace_back(RunBlock(fRange));
 
-  const auto preselection_codepoint = FindPreselectionCodepoint(content, len);
-  matchResolvedFonts(style, [&](std::shared_ptr<ITypefaceHelper> typeface,
-                                FontVisit visit) {
+  const auto preselection_codepoint =
+      FindPreselectionCodepoint(content, len, cached);
+  auto visit_typeface = [&](std::shared_ptr<ITypefaceHelper> typeface,
+                            FontVisit visit) {
     // A primary font that covers the first Han character stays on the normal
     // path; coverage preselection would otherwise duplicate its cmap work.
     const bool preselect =
@@ -822,7 +831,7 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
 
       if (visit == FontVisit::kEmojiFallback) {
         const auto key = EmojiFallbackKey(content_, unresolvedRange.GetStart(),
-                                          unresolvedRange.GetEnd());
+                                          unresolvedRange.GetEnd(), cached);
         if (!IsCommonEmoji(key) && !IsCombiningEnclosingKeycap(key)) {
           // Keep skipped blocks in order. This candidate was selected with
           // emoji presentation preference, not for unrelated script runs.
@@ -834,8 +843,10 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
 
       SkShaper::TrivialFontRunIterator fontIter(font,
                                                 unresolvedRange.GetLength());
-      UnicodeScriptRunIterator scriptIter(content_ + unresolvedRange.GetStart(),
-                                          unresolvedRange.GetLength());
+      const auto start = unresolvedRange.GetStart();
+      UnicodeScriptRunIterator scriptIter(content_ + start,
+                                          unresolvedRange.GetLength(),
+                                          cached ? cached + start : nullptr);
       fCurrentText = unresolvedRange;
       if (preselect) {
         auto fallback = [&](Unichar ch) {
@@ -877,7 +888,8 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
     } else {
       return Resolved::Nothing;
     }
-  });
+  };
+  matchResolvedFonts(style, cached, visit_typeface);
 
   this->finish(fRange);
   return true;

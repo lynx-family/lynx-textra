@@ -28,16 +28,18 @@ struct DefaultFontSelection {
   }
 };
 
-inline DefaultFontSelection SelectDefaultFont(std::u32string_view content) {
+inline DefaultFontSelection SelectDefaultFont(
+    std::u32string_view content,
+    const base::UnicodeProperties* cached = nullptr) {
   const auto cluster = GetEmojiClusterInfo(
-      content.data(), 0, static_cast<uint32_t>(content.size()));
+      content.data(), 0, static_cast<uint32_t>(content.size()), cached);
   if (cluster.presentation == EmojiPresentation::kText) return {};
   if (cluster.presentation == EmojiPresentation::kEmoji) {
     return {UnicodeScript::kCommon, true};
   }
   auto script = UnicodeScript::kInherited;
-  for (char32_t ch : content) {
-    const auto current = GetUnicodeScript(ch);
+  for (uint32_t i = 0; i < content.size(); ++i) {
+    const auto current = GetUnicodeScript(content[i], cached, i);
     if (current == UnicodeScript::kInherited) continue;
     if (current == UnicodeScript::kCommon) {
       if (script == UnicodeScript::kInherited) script = current;
@@ -56,15 +58,17 @@ inline DefaultFontSelection SelectDefaultFont(std::u32string_view content) {
 
 inline DefaultFontSelection ResolveDefaultFontContext(
     DefaultFontSelection selection, UnicodeScript context,
-    std::u32string_view content) {
+    std::u32string_view content,
+    const base::UnicodeProperties* cached = nullptr) {
   if (!selection.emoji && (selection.script == UnicodeScript::kCommon ||
                            selection.script == UnicodeScript::kInherited)) {
     // CJK punctuation remains Common in Unicode. Choose its font here without
     // making it the script context for adjacent spaces or punctuation.
-    selection.script =
-        !content.empty() && base::IsCJKPunctuation(content.front())
-            ? UnicodeScript::kHan
-            : context;
+    const bool is_cjk_punctuation =
+        !content.empty() &&
+        base::GetUnicodePropertiesAt(cached, 0, content.front())
+            .IsCJKPunctuation();
+    selection.script = is_cjk_punctuation ? UnicodeScript::kHan : context;
   }
   return selection;
 }

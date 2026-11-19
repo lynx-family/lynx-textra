@@ -600,11 +600,12 @@ TEST(TTShaper, ShapeTextCallsOnShapeText) {
            key.backend_ == RenderingBackend::kInvalid && key.font_resources_ &&
            !key.android_metrics_round_;
   });
-  EXPECT_CALL(mock_shaper, OnShapeText(key_matches, _))
-      .WillOnce(Invoke([&text](const ShapeKey& _, ShapeResult* result) {
-        TestShapingResultReader shaping_result(text.length());
-        result->AppendPlatformShapingResult(shaping_result);
-      }));
+  EXPECT_CALL(mock_shaper, OnShapeText(key_matches, _, nullptr))
+      .WillOnce(
+          Invoke([&text](const ShapeKey& _, ShapeResult* result, const auto*) {
+            TestShapingResultReader shaping_result(text.length());
+            result->AppendPlatformShapingResult(shaping_result);
+          }));
   auto result = mock_shaper.ShapeText(text.c_str(), text.length(), &style, rtl);
   // Check the returned ShapeResult is set by OnShapeText
   EXPECT_EQ(result->CharCount(), text.length());
@@ -619,7 +620,7 @@ TEST(TTShaper, UsesSeparateFallbackFontsForAdjacentFlagClusters) {
   const ShapeKey key(text.c_str(), text.size(), &style, false);
   ShapeResult result(text.size(), false);
 
-  shaper.OnShapeText(key, &result);
+  shaper.OnShapeText(key, &result, nullptr);
 
   ASSERT_EQ(result.CharCount(), text.size());
   EXPECT_EQ(result.FontByCharId(0), font_manager->first_flag_typeface());

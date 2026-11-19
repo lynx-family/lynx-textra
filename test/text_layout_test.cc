@@ -119,9 +119,9 @@ class TextLayoutTest : public ::testing::Test {
         std::vector<std::shared_ptr<ITypefaceHelper>>{typeface});
     auto mock_shaper = std::make_unique<NiceMock<MockTTShaper>>(
         FontmgrCollection{test_fontmgr});
-    ON_CALL(*mock_shaper, OnShapeText(_, _))
-        .WillByDefault(
-            Invoke([typeface](const ShapeKey& key, ShapeResult* result) {
+    ON_CALL(*mock_shaper, OnShapeText(_, _, _))
+        .WillByDefault(Invoke(
+            [typeface](const ShapeKey& key, ShapeResult* result, const auto*) {
               const size_t char_count = key.text_.size();
               TestShapingResultReader reader(char_count);
               for (size_t i = 0; i < char_count; ++i) {
@@ -1994,9 +1994,9 @@ TEST_F(TextLayoutTest, PunctuationCompressionDoesNotReuseAdjacentKerning) {
     SCOPED_TRACE(static_cast<int>(option));
     auto typeface = std::make_shared<PunctuationTypeface>();
     auto shaper = CreateFixedSizeMockShaper(typeface);
-    ON_CALL(*shaper, OnShapeText(_, _))
-        .WillByDefault(
-            Invoke([typeface](const ShapeKey& key, ShapeResult* result) {
+    ON_CALL(*shaper, OnShapeText(_, _, _))
+        .WillByDefault(Invoke(
+            [typeface](const ShapeKey& key, ShapeResult* result, const auto*) {
               TestShapingResultReader reader(key.text_.size());
               for (size_t i = 0; i < key.text_.size(); ++i) {
                 const auto ch = key.text_[i];
@@ -2157,17 +2157,17 @@ TEST_F(TextLayoutTest, PunctuationInkBoundsAreSharedAcrossRunsAndLayouts) {
         ltwh[2] = 8.f;
         ltwh[3] = 10.f;
       }));
-  ON_CALL(*mock_shaper, OnShapeText(_, _))
-      .WillByDefault(
-          Invoke([next_typeface](const ShapeKey& key, ShapeResult* result) {
-            TestShapingResultReader reader(key.text_.size());
-            for (auto index = 0u; index < key.text_.size(); ++index) {
-              reader.glyphs_[index] = static_cast<GlyphID>(key.text_[index]);
-              reader.advances_[index] = {10.f, 0.f};
-            }
-            reader.font_ = next_typeface;
-            result->AppendPlatformShapingResult(reader);
-          }));
+  ON_CALL(*mock_shaper, OnShapeText(_, _, _))
+      .WillByDefault(Invoke([next_typeface](const ShapeKey& key,
+                                            ShapeResult* result, const auto*) {
+        TestShapingResultReader reader(key.text_.size());
+        for (auto index = 0u; index < key.text_.size(); ++index) {
+          reader.glyphs_[index] = static_cast<GlyphID>(key.text_[index]);
+          reader.advances_[index] = {10.f, 0.f};
+        }
+        reader.font_ = next_typeface;
+        result->AppendPlatformShapingResult(reader);
+      }));
   TTTextContext second_context;
   second_context.EnableFeature(kDisableShapeCache, true);
   LayoutRegion second_region(40.f, 100.f);
@@ -2221,9 +2221,9 @@ TEST_F(TextLayoutTest, PunctuationInkBoundsAreSharedByGlyphAcrossCharacters) {
         ltrb[3] = 2.5f;
       }));
   auto shaper = CreateFixedSizeMockShaper(typeface);
-  ON_CALL(*shaper, OnShapeText(_, _))
-      .WillByDefault(
-          Invoke([typeface](const ShapeKey& key, ShapeResult* result) {
+  ON_CALL(*shaper, OnShapeText(_, _, _))
+      .WillByDefault(Invoke(
+          [typeface](const ShapeKey& key, ShapeResult* result, const auto*) {
             TestShapingResultReader reader(key.text_.size());
             for (auto index = 0u; index < key.text_.size(); ++index) {
               reader.glyphs_[index] = 1;
