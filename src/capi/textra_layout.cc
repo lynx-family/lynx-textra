@@ -21,7 +21,7 @@ textra_text_context_create(textra_text_context_t** out_context) {
 textra_status_t TEXTRA_CALL
 textra_text_context_reset(textra_text_context_t* context) {
   if (!context) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || context->active) return TEXTRA_STATUS_BUSY;
+  if (operation) return TEXTRA_STATUS_BUSY;
   context->impl.Reset();
   context->previous_region.reset();
   context->bottom_explicit = false;
@@ -32,14 +32,58 @@ textra_text_context_reset(textra_text_context_t* context) {
   return TEXTRA_STATUS_OK;
 }
 
+textra_status_t TEXTRA_CALL
+textra_text_context_save_position(const textra_text_context_t* context,
+                                  textra_layout_position_t** out_position) {
+  if (!out_position) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  *out_position = nullptr;
+  if (!context) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (operation) return TEXTRA_STATUS_BUSY;
+  if (!context->used || context->failed || !context->paragraph ||
+      !context->engine || context->revision != context->paragraph->revision)
+    return TEXTRA_STATUS_INVALID_STATE;
+  auto position = std::make_unique<textra_layout_position>();
+  position->paragraph = context->paragraph;
+  position->engine = context->engine;
+  position->features = context->features;
+  position->position = context->impl.GetLayoutPosition();
+  position->revision = context->revision;
+  position->codepoint_offset = context->position;
+  *out_position = position.release();
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_text_context_restore_position(
+    textra_text_context_t* context, const textra_layout_position_t* position) {
+  if (!context || !position) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (operation) return TEXTRA_STATUS_BUSY;
+  if (position->revision != position->paragraph->revision ||
+      position->features != context->features)
+    return TEXTRA_STATUS_INVALID_STATE;
+  context->Unbind();
+  context->impl.Reset();
+  context->impl.SetLayoutPosition(position->position.first,
+                                  position->position.second);
+  context->paragraph = position->paragraph;
+  context->engine = position->engine;
+  context->revision = position->revision;
+  context->position = position->codepoint_offset;
+  context->previous_region.reset();
+  context->bottom_explicit = false;
+  context->used = true;
+  context->failed = false;
+  context->locked = true;
+  ++context->paragraph->locks;
+  return TEXTRA_STATUS_OK;
+}
+
 textra_status_t TEXTRA_CALL textra_text_context_set_feature(
     textra_text_context_t* context, textra_feature_t feature,
     textra_bool_t enabled) {
   if (!context || !Bool(enabled)) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (feature > TEXTRA_FEATURE_ANDROID_METRICS_ROUND)
     return TEXTRA_STATUS_UNSUPPORTED;
-  if (context->active || context->used || *context->results)
-    return TEXTRA_STATUS_BUSY;
+  if (operation || context->used) return TEXTRA_STATUS_BUSY;
 #if !defined(TEXTRA_ENABLE_ANDROID_BACKEND)
   if (feature == TEXTRA_FEATURE_ANDROID_METRICS_ROUND)
     return TEXTRA_STATUS_UNSUPPORTED;
@@ -89,7 +133,7 @@ textra_status_t TEXTRA_CALL textra_text_context_get_layout_bottom(
 textra_status_t TEXTRA_CALL textra_text_context_set_layout_bottom(
     textra_text_context_t* context, float bottom) {
   if (!context || !Finite(bottom)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || context->active) return TEXTRA_STATUS_BUSY;
+  if (operation) return TEXTRA_STATUS_BUSY;
   context->impl.SetLayoutBottom(bottom);
   context->bottom_explicit = true;
   return TEXTRA_STATUS_OK;
@@ -192,7 +236,7 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
 textra_status_t TEXTRA_CALL
 textra_text_layout_clear_font_cache(textra_text_layout_t* layout) {
   if (!layout) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || layout->active) return TEXTRA_STATUS_BUSY;
+  if (operation) return TEXTRA_STATUS_BUSY;
   layout->fonts.clearCaches();
   return TEXTRA_STATUS_OK;
 }
@@ -255,7 +299,7 @@ textra_layout_region_create(const textra_layout_region_options_t* options,
 textra_status_t TEXTRA_CALL
 textra_layout_region_clear(textra_layout_region_t* region) {
   if (!region) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || region->active) return TEXTRA_STATUS_BUSY;
+  if (operation) return TEXTRA_STATUS_BUSY;
   auto identity = std::make_shared<int>(0);
   auto next = std::make_unique<Region>(region);
   region->identity = std::move(identity);
@@ -289,8 +333,7 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
     textra_layout_flow_t* out_flow) {
   if (!layout || !paragraph || !region || !context || !out_flow)
     return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || layout->active || region->active || context->active)
-    return TEXTRA_STATUS_BUSY;
+  if (operation) return TEXTRA_STATUS_BUSY;
   if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
     return TEXTRA_STATUS_UNSUPPORTED;
   if (context->failed) return TEXTRA_STATUS_INVALID_STATE;
@@ -304,6 +347,7 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
   if (!context->used) {
     context->paragraph = Ref<textra_paragraph>(paragraph);
     context->engine = Ref<textra_text_layout>(layout);
+    context->revision = paragraph->revision;
     ++paragraph->locks;
     context->locked = true;
     context->used = true;
@@ -315,13 +359,12 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
       });
   if (found == region->dependencies.end())
     region->dependencies.push_back(
-        std::make_unique<Dependency>(paragraph, layout, context));
+        std::make_unique<Dependency>(paragraph, layout));
   if (resume && context->previous_region.lock() != region->identity &&
       !context->bottom_explicit)
     context->impl.SetLayoutBottom(0);
   context->previous_region = region->identity;
   context->bottom_explicit = false;
-  Active a(layout->active), b(region->active), c(context->active);
   OperationScope scope;
   struct FailureGuard {
     textra_text_context* c;
@@ -356,14 +399,12 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout_single_line(
     textra_text_layout_t* layout, textra_paragraph_t* paragraph,
     textra_text_context_t* context) {
   if (!layout || !paragraph || !context) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || layout->active || context->active || paragraph->locks)
-    return TEXTRA_STATUS_BUSY;
+  if (operation || paragraph->locks) return TEXTRA_STATUS_BUSY;
   if (context->used || context->failed) return TEXTRA_STATUS_INVALID_STATE;
   if (paragraph->impl->GetType() != tt::ParagraphType::kSingleLine)
     return TEXTRA_STATUS_UNSUPPORTED;
   auto check = CheckFonts(paragraph, layout);
   if (check) return check;
-  Active a(layout->active), b(context->active);
   OperationScope scope;
   Invalidate(paragraph);
   const bool laid_out =
@@ -372,8 +413,6 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout_single_line(
   if (scope.local.error) return scope.local.error;
   paragraph->single_engine = Ref<textra_text_layout>(layout);
   paragraph->valid_layout = true;
-  paragraph->single_results = context->results;
-  ++*context->results;
   context->position = paragraph->impl->GetCharCount();
   context->used = true;
   return TEXTRA_STATUS_OK;
