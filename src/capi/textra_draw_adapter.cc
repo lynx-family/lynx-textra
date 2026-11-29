@@ -26,9 +26,7 @@ textra_status_t Draw(textra_layout_drawer* drawer,
                      const textra_text_range_t* range, float x, float y) {
   if (!drawer || (!region && !p) || !Finite(x) || !Finite(y))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (operation || drawer->active || drawer->canvas->active ||
-      (region && region->active))
-    return TEXTRA_STATUS_BUSY;
+  if (operation) return TEXTRA_STATUS_BUSY;
   tt::TextLine* line = nullptr;
   if (p) {
     if (p->impl->GetType() != tt::ParagraphType::kSingleLine)
@@ -52,10 +50,6 @@ textra_status_t Draw(textra_layout_drawer* drawer,
       if (status) return status;
     }
   }
-  bool unused_region_flag = false;
-  Active a(drawer->active), b(drawer->canvas->active),
-      r(region ? const_cast<textra_layout_region*>(region)->active
-               : unused_region_flag);
   OperationScope scope(drawer->canvas.get());
   CanvasProxy canvas(drawer->canvas->impl.get());
   tt::LayoutDrawer impl(&canvas);
