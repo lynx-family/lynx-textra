@@ -223,7 +223,10 @@ executable("capi_test") {
     frameworks = [
       "UIKit.framework",
       "CoreText.framework",
+      "CoreFoundation.framework",
+      "Foundation.framework",
     ]
+    libs = [ "objc" ]
   }
 }
 

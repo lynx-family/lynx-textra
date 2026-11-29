@@ -120,17 +120,11 @@ inline void Fail(textra_status_t status) {
   if (operation && operation->error == TEXTRA_STATUS_OK)
     operation->error = status;
 }
-struct Active {
-  bool& value;
-  explicit Active(bool& flag) : value(flag) { value = true; }
-  ~Active() { value = false; }
-};
 }  // namespace textra_capi
 
 struct textra_canvas : textra_capi::RefCounted {
   std::unique_ptr<textra_capi::tt::ICanvasHelper> impl;
   uint32_t backend = 0;
-  bool active = false;
 };
 struct textra_typeface : textra_capi::RefCounted {
   std::shared_ptr<textra_capi::tt::IFontManager> manager;
@@ -178,7 +172,6 @@ struct textra_paragraph_style : textra_capi::RefCounted {
 struct textra_text_layout : textra_capi::RefCounted {
   textra_capi::tt::FontmgrCollection fonts;
   std::unique_ptr<textra_capi::tt::TextLayout> impl;
-  bool active = false;
   uint32_t backend = 0;
 };
 namespace textra_capi {
@@ -196,12 +189,11 @@ struct textra_paragraph : textra_capi::RefCounted {
   std::vector<std::shared_ptr<textra_capi::Delegate>> delegates;
   textra_capi::Ref<textra_text_layout> single_engine;
   uint32_t locks = 0;
+  uint64_t revision = 0;
   std::vector<textra_capi::StyleSpan> spans;
   std::vector<std::vector<textra_capi::StyleSpan>> saved_spans;
   bool valid_layout = false;
   const void* metrics_region = nullptr;
-  std::shared_ptr<uint32_t> single_results;
-  ~textra_paragraph();
   bool has_text = false;
 };
 struct textra_text_context : textra_capi::RefCounted {
@@ -209,9 +201,8 @@ struct textra_text_context : textra_capi::RefCounted {
   std::array<bool, 7> features{{true, false, true, false, false, false, false}};
   textra_capi::Ref<textra_paragraph> paragraph;
   textra_capi::Ref<textra_text_layout> engine;
-  std::shared_ptr<uint32_t> results = std::make_shared<uint32_t>(0);
+  uint64_t revision = 0;
   uint32_t position = 0;
-  bool active = false;
   bool used = false;
   bool locked = false;
   bool failed = false;
@@ -220,21 +211,23 @@ struct textra_text_context : textra_capi::RefCounted {
   ~textra_text_context();
   void Unbind();
 };
+struct textra_layout_position : textra_capi::RefCounted {
+  textra_capi::Ref<textra_paragraph> paragraph;
+  textra_capi::Ref<textra_text_layout> engine;
+  std::array<bool, 7> features;
+  std::pair<uint32_t, uint32_t> position;
+  uint64_t revision = 0;
+  uint32_t codepoint_offset = 0;
+};
 namespace textra_capi {
 struct Dependency {
   Ref<textra_paragraph> paragraph;
   Ref<textra_text_layout> engine;
-  std::shared_ptr<uint32_t> results;
-  Ref<textra_text_context> context;
-  Dependency(textra_paragraph* p, textra_text_layout* e, textra_text_context* c)
-      : paragraph(p), engine(e), results(c->results), context(c) {
+  Dependency(textra_paragraph* p, textra_text_layout* e)
+      : paragraph(p), engine(e) {
     ++p->locks;
-    ++*results;
   }
-  ~Dependency() {
-    --paragraph->locks;
-    --*results;
-  }
+  ~Dependency() { --paragraph->locks; }
 };
 class Region;
 }  // namespace textra_capi
@@ -243,7 +236,6 @@ struct textra_layout_region : textra_capi::RefCounted {
   textra_layout_page_callbacks_t callbacks{};
   void* userdata = nullptr;
   bool adopted = false;
-  bool active = false;
   float width = 0, height = 0, pitch = 0;
   uint32_t width_mode = 0, height_mode = 0;
   std::vector<std::unique_ptr<textra_capi::Dependency>> dependencies;
@@ -284,7 +276,6 @@ struct textra_layout_drawer : textra_capi::RefCounted {
   textra_layout_drawer_callbacks_t callbacks{};
   void* userdata = nullptr;
   bool adopted = false;
-  bool active = false;
   textra_capi::DrawerListener listener;
   ~textra_layout_drawer();
 };

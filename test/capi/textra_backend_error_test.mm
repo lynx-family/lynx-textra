@@ -95,11 +95,13 @@ void TestFontSources() {
          std::vector<int>{2, 1, 3, 0}));
   CHECK(state.last_family == "copied-family");
   const auto queried = state.order.size();
-  CHECK(layout->fonts.findTypefaces(descriptor).empty());
-  CHECK(state.order.size() == queried);
-  OK(textra_text_layout_clear_font_cache(layout));
+  // Failed lookups are retried so newly available fonts can be discovered.
   CHECK(layout->fonts.findTypefaces(descriptor).empty());
   CHECK(state.order.size() > queried);
+  const auto retried = state.order.size();
+  OK(textra_text_layout_clear_font_cache(layout));
+  CHECK(layout->fonts.findTypefaces(descriptor).empty());
+  CHECK(state.order.size() > retried);
   auto retained = layout->fonts.GetDefaultFontManager();
   textra_text_layout_destroy(layout);
   CHECK(state.destroyed == 3);

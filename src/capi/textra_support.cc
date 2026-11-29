@@ -44,10 +44,6 @@ void Invalidate(textra_paragraph* p) {
   p->valid_layout = false;
   p->metrics_region = nullptr;
   p->single_engine = {};
-  if (p->single_results) {
-    --*p->single_results;
-    p->single_results.reset();
-  }
 }
 textra_status_t CheckFonts(const textra_paragraph* p,
                            const textra_text_layout* e) {
@@ -66,6 +62,7 @@ void textra_text_context::Unbind() {
   locked = false;
   paragraph = {};
   engine = {};
+  revision = 0;
 }
 textra_layout_region::~textra_layout_region() {
   impl.reset();
@@ -140,10 +137,6 @@ tt::Style EffectiveStyle(const textra_paragraph* p, uint32_t index) {
   return style;
 }
 }  // namespace textra_capi
-
-textra_paragraph::~textra_paragraph() {
-  if (single_results) --*single_results;
-}
 
 #if !defined(TEXTRA_ENABLE_ANDROID_BACKEND)
 textra_status_t TEXTRA_CALL textra_android_runtime_initialize(void*) {
