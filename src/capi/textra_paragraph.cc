@@ -46,6 +46,7 @@ textra_status_t TEXTRA_CALL textra_paragraph_set_paragraph_style(
   auto copy = Clone(style);
   paragraph->impl->SetParagraphStyle(&copy->impl);
   paragraph->style = Ref<textra_paragraph_style>::Adopt(copy.release());
+  ++paragraph->revision;
   Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
@@ -85,6 +86,7 @@ textra_status_t TEXTRA_CALL textra_paragraph_add_text_run(
   paragraph->impl->AddTextRun(style ? &style->impl : nullptr, text.c_str(),
                               byte_count);
   paragraph->has_text = true;
+  ++paragraph->revision;
   Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
@@ -105,6 +107,7 @@ textra_status_t TEXTRA_CALL textra_paragraph_add_shape_run(
                               style ? style->impl : tt::Style()});
   paragraph->impl->AddShapeRun(style ? &style->impl : nullptr, delegate->impl,
                                is_float != 0);
+  ++paragraph->revision;
   Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
@@ -122,6 +125,7 @@ textra_status_t TEXTRA_CALL textra_paragraph_add_ghost_shape_run(
   if (style && style->typeface) paragraph->typefaces.push_back(style->typeface);
   paragraph->impl->AddGhostShapeRun(style ? &style->impl : nullptr,
                                     delegate->impl);
+  ++paragraph->revision;
   Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
@@ -158,6 +162,7 @@ textra_status_t TEXTRA_CALL textra_paragraph_apply_style(
   paragraph->impl->ApplyStyleInRange(style->impl, range->start,
                                      range->end - range->start);
   paragraph->spans = std::move(spans);
+  ++paragraph->revision;
   Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
@@ -194,6 +199,7 @@ textra_paragraph_restore_style(textra_paragraph_t* paragraph) {
   paragraph->impl->RestoreStyle();
   paragraph->spans = std::move(restored);
   paragraph->saved_spans.pop_back();
+  ++paragraph->revision;
   Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }

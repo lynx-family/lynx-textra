@@ -112,6 +112,7 @@ typedef struct textra_style textra_style_t;
 typedef struct textra_paragraph_style textra_paragraph_style_t;
 typedef struct textra_paragraph textra_paragraph_t;
 typedef struct textra_text_context textra_text_context_t;
+typedef struct textra_layout_position textra_layout_position_t;
 typedef struct textra_text_layout textra_text_layout_t;
 typedef struct textra_layout_region textra_layout_region_t;
 typedef struct textra_layout_drawer textra_layout_drawer_t;
