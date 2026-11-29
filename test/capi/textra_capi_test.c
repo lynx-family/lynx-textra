@@ -348,6 +348,31 @@ static void test_callbacks(void) {
         !delegate);
 }
 
+static void test_layout_position_arguments(void) {
+  textra_text_context_t* context = NULL;
+  textra_layout_position_t* position = (textra_layout_position_t*)1;
+  OK(textra_text_context_create(&context));
+  textra_bool_t trim = TEXTRA_FALSE;
+  OK(textra_text_context_get_feature(
+      context, TEXTRA_FEATURE_TRIM_LINE_TAIL_SPACE, &trim));
+  CHECK(trim == TEXTRA_TRUE);
+  CHECK(textra_text_context_save_position(NULL, &position) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(!position);
+  CHECK(textra_text_context_save_position(context, NULL) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  position = (textra_layout_position_t*)1;
+  CHECK(textra_text_context_save_position(context, &position) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  CHECK(!position);
+  CHECK(textra_text_context_restore_position(NULL, NULL) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_text_context_restore_position(context, NULL) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  textra_layout_position_destroy(NULL);
+  textra_text_context_destroy(context);
+}
+
 #if defined(__APPLE__)
 static void test_backend_selection(void) {
   textra_text_layout_options_t options = {0};
@@ -566,6 +591,10 @@ static void test_layout_callback_errors(void) {
   CHECK(flow == UINT8_MAX);
   CHECK(textra_text_layout_layout(engine, paragraph, region, context, &flow) ==
         TEXTRA_STATUS_INVALID_STATE);
+  textra_layout_position_t* position = (textra_layout_position_t*)1;
+  CHECK(textra_text_context_save_position(context, &position) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  CHECK(!position);
   OK(textra_layout_region_clear(region));
   OK(textra_text_context_reset(context));
   textra_layout_region_destroy(region);
@@ -625,9 +654,8 @@ static void test_continuation_and_single_line(void) {
   CHECK(textra_paragraph_add_text_run(paragraph, NULL, "x", 1) ==
         TEXTRA_STATUS_BUSY);
   OK(textra_text_context_reset(context));
-  CHECK(textra_text_context_set_feature(context,
-                                        TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
-                                        TEXTRA_TRUE) == TEXTRA_STATUS_BUSY);
+  OK(textra_text_context_set_feature(
+      context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, TEXTRA_TRUE));
   for (uint32_t i = 0; i < count; ++i) textra_layout_region_destroy(regions[i]);
   OK(textra_text_context_set_feature(
       context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, TEXTRA_TRUE));
@@ -644,20 +672,271 @@ static void test_continuation_and_single_line(void) {
             TEXTRA_STATUS_UNSUPPORTED &&
         !unsupported);
   OK(textra_text_layout_layout_single_line(engine, paragraph, context));
+  textra_layout_position_t* position = (textra_layout_position_t*)1;
+  CHECK(textra_text_context_save_position(context, &position) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  CHECK(!position);
   textra_paragraph_metrics_t metrics = {0};
   metrics.struct_size = sizeof(metrics);
   OK(textra_paragraph_get_metrics(paragraph, &metrics));
   CHECK(metrics.width > 0 && metrics.height > 0);
   OK(textra_text_context_reset(context));
-  CHECK(textra_text_context_set_feature(context,
-                                        TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
-                                        TEXTRA_FALSE) == TEXTRA_STATUS_BUSY);
+  OK(textra_text_context_set_feature(
+      context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, TEXTRA_FALSE));
   textra_paragraph_destroy(paragraph);
   OK(textra_text_context_set_feature(
       context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, TEXTRA_FALSE));
   textra_style_destroy(style);
   textra_text_context_destroy(context);
   textra_text_layout_destroy(engine);
+}
+
+typedef struct position_callback_state {
+  textra_text_context_t* context;
+  const textra_layout_position_t* position;
+  uint32_t calls;
+} position_callback_state_t;
+
+static textra_status_t stop_after_line(void* userdata,
+                                       const textra_layout_region_t* region,
+                                       const textra_line_layout_event_t* event,
+                                       textra_layout_flow_t* flow) {
+  position_callback_state_t* state = (position_callback_state_t*)userdata;
+  (void)region;
+  (void)event;
+  textra_layout_position_t* position = (textra_layout_position_t*)1;
+  CHECK(textra_text_context_save_position(state->context, &position) ==
+        TEXTRA_STATUS_BUSY);
+  CHECK(!position);
+  if (state->position)
+    CHECK(textra_text_context_restore_position(
+              state->context, state->position) == TEXTRA_STATUS_BUSY);
+  CHECK(textra_text_context_reset(state->context) == TEXTRA_STATUS_BUSY);
+  CHECK(textra_text_context_set_feature(state->context,
+                                        TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
+                                        TEXTRA_TRUE) == TEXTRA_STATUS_BUSY);
+  ++state->calls;
+  *flow = TEXTRA_LAYOUT_FLOW_BREAK_REGION;
+  return TEXTRA_STATUS_OK;
+}
+
+static void draw_position_region(const textra_layout_region_t* region,
+                                 unsigned char* pixels) {
+  memset(pixels, 0, 256 * 256 * 4);
+  CGColorSpaceRef color_space = CGColorSpaceCreateDeviceRGB();
+  CGContextRef native =
+      CGBitmapContextCreate(pixels, 256, 256, 8, 256 * 4, color_space,
+                            kCGImageAlphaPremultipliedLast);
+  CGColorSpaceRelease(color_space);
+  CHECK(native);
+  CGContextTranslateCTM(native, 0, 256);
+  CGContextScaleCTM(native, 1, -1);
+  textra_canvas_options_t canvas_options = {0};
+  canvas_options.struct_size = sizeof(canvas_options);
+  canvas_options.backend = TEST_BACKEND;
+  canvas_options.native_canvas = native;
+  textra_layout_drawer_options_t drawer_options = {0};
+  drawer_options.struct_size = sizeof(drawer_options);
+  drawer_options.canvas = &canvas_options;
+  textra_layout_drawer_t* drawer = NULL;
+  OK(textra_layout_drawer_create(&drawer_options, &drawer));
+  OK(textra_layout_drawer_draw_region(drawer, region));
+  textra_layout_drawer_destroy(drawer);
+  CGContextRelease(native);
+}
+
+static void test_layout_position_snapshots(void) {
+  const int previous_destroyed = destroyed;
+  textra_text_layout_options_t engine_options = {0};
+  engine_options.struct_size = sizeof(engine_options);
+  engine_options.backend = TEST_BACKEND;
+  textra_text_layout_t* engine = NULL;
+  OK(textra_text_layout_create(&engine_options, &engine));
+  textra_paragraph_options_t paragraph_options = {0};
+  paragraph_options.struct_size = sizeof(paragraph_options);
+  textra_paragraph_t* paragraph = NULL;
+  OK(textra_paragraph_create(&paragraph_options, &paragraph));
+  textra_style_t* style = make_style();
+  OK(textra_paragraph_add_text_run(paragraph, style, "first\n", 6));
+  textra_run_callbacks_t delegate_callbacks = {0};
+  delegate_callbacks.struct_size = sizeof(delegate_callbacks);
+  delegate_callbacks.version = 1;
+  delegate_callbacks.measure = measure;
+  delegate_callbacks.draw = draw_delegate;
+  delegate_callbacks.destroy = destroy_callback;
+  textra_run_delegate_t* delegate = NULL;
+  OK(textra_run_delegate_create(&delegate_callbacks, NULL, &delegate));
+  // The zero-character object at the saved offset must survive restoration.
+  OK(textra_paragraph_add_ghost_shape_run(paragraph, style, delegate));
+  textra_run_delegate_destroy(delegate);
+  const char* suffix = "second third fourth fifth sixth seventh eighth ninth";
+  OK(textra_paragraph_add_text_run(paragraph, style, suffix,
+                                   (uint32_t)strlen(suffix)));
+  textra_style_destroy(style);
+
+  textra_text_context_t* source = NULL;
+  OK(textra_text_context_create(&source));
+  position_callback_state_t state = {source, NULL, 0};
+  textra_layout_page_callbacks_t callbacks = {0};
+  callbacks.struct_size = sizeof(callbacks);
+  callbacks.version = 1;
+  callbacks.on_line = stop_after_line;
+  textra_layout_region_options_t region_options = {0};
+  region_options.struct_size = sizeof(region_options);
+  region_options.width = 85;
+  region_options.height = 1000;
+  region_options.width_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  region_options.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  region_options.callbacks = &callbacks;
+  region_options.userdata = &state;
+  textra_layout_region_t* first = NULL;
+  OK(textra_layout_region_create(&region_options, &first));
+  textra_layout_flow_t flow = UINT8_MAX;
+  OK(textra_text_layout_layout(engine, paragraph, first, source, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION && state.calls == 1);
+  uint32_t offset = 0;
+  OK(textra_text_context_get_position(source, &offset));
+  CHECK(offset == 6);
+  textra_layout_position_t* saved = NULL;
+  OK(textra_text_context_save_position(source, &saved));
+  CHECK(saved);
+  // Compare restoration with the engine's ordinary continuation path, which
+  // keeps the exact run/character pair in the source context.
+  textra_layout_region_t* baseline = NULL;
+  OK(textra_layout_region_create(&region_options, &baseline));
+  OK(textra_text_layout_layout(engine, paragraph, baseline, source, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
+  textra_text_line_metrics_t expected = {0};
+  expected.struct_size = sizeof(expected);
+  OK(textra_text_line_get_metrics(baseline, 0, &expected));
+  textra_text_context_destroy(source);
+
+  unsigned char* before = (unsigned char*)malloc(256 * 256 * 4);
+  unsigned char* after = (unsigned char*)malloc(256 * 256 * 4);
+  unsigned char* baseline_pixels = (unsigned char*)malloc(256 * 256 * 4);
+  CHECK(before && after && baseline_pixels);
+  draw_position_region(first, before);
+  int previous_drawn = drawn;
+  draw_position_region(baseline, baseline_pixels);
+  const int baseline_draws = drawn - previous_drawn;
+  textra_text_context_t* replay = NULL;
+  OK(textra_text_context_create(&replay));
+  state.context = replay;
+  state.position = saved;
+  OK(textra_text_context_set_feature(replay, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
+                                     TEXTRA_TRUE));
+  OK(textra_text_context_set_layout_bottom(replay, 17));
+  CHECK(textra_text_context_restore_position(replay, saved) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  float bottom = 0;
+  OK(textra_text_context_get_layout_bottom(replay, &bottom));
+  CHECK(bottom == 17);
+  OK(textra_text_context_get_position(replay, &offset));
+  CHECK(offset == 0);
+  OK(textra_text_context_set_feature(replay, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
+                                     TEXTRA_FALSE));
+  textra_layout_region_t* second = NULL;
+  OK(textra_layout_region_create(&region_options, &second));
+  for (int i = 0; i < 3; ++i) {
+    OK(textra_text_context_restore_position(replay, saved));
+    OK(textra_text_context_get_position(replay, &offset));
+    CHECK(offset == 6);
+    OK(textra_text_context_get_layout_bottom(replay, &bottom));
+    CHECK(bottom == 0);
+    if (i) OK(textra_layout_region_clear(second));
+    OK(textra_text_layout_layout(engine, paragraph, second, replay, &flow));
+    CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
+    textra_text_line_metrics_t actual = {0};
+    actual.struct_size = sizeof(actual);
+    OK(textra_text_line_get_metrics(second, 0, &actual));
+    CHECK(actual.start_char == 6);
+    CHECK(!memcmp(&expected, &actual, sizeof(actual)));
+    previous_drawn = drawn;
+    draw_position_region(second, after);
+    CHECK(drawn == previous_drawn + baseline_draws);
+    CHECK(!memcmp(baseline_pixels, after, 256 * 256 * 4));
+    draw_position_region(first, after);
+    CHECK(!memcmp(before, after, 256 * 256 * 4));
+  }
+
+  // A fresh context can append to an existing region without owning its past.
+  textra_text_context_t* appended = NULL;
+  OK(textra_text_context_create(&appended));
+  OK(textra_text_context_restore_position(appended, saved));
+  state.context = appended;
+  OK(textra_text_layout_layout(engine, paragraph, first, appended, &flow));
+  textra_layout_region_metrics_t metrics = {0};
+  metrics.struct_size = sizeof(metrics);
+  OK(textra_layout_region_get_metrics(first, &metrics));
+  CHECK(metrics.line_count == 2);
+  textra_text_context_destroy(appended);
+  state.context = replay;
+
+  OK(textra_text_context_reset(replay));
+  OK(textra_text_context_set_feature(replay, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
+                                     TEXTRA_TRUE));
+  draw_position_region(second, after);
+  OK(textra_text_context_set_feature(replay, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
+                                     TEXTRA_FALSE));
+  OK(textra_text_context_restore_position(replay, saved));
+  region_options.callbacks = NULL;
+  textra_layout_region_t* remainder = NULL;
+  OK(textra_layout_region_create(&region_options, &remainder));
+  OK(textra_text_layout_layout(engine, paragraph, remainder, replay, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+  textra_layout_position_t* end = NULL;
+  OK(textra_text_context_save_position(replay, &end));
+  OK(textra_text_context_restore_position(replay, end));
+  textra_layout_region_t* empty = NULL;
+  OK(textra_layout_region_create(&region_options, &empty));
+  OK(textra_text_layout_layout(engine, paragraph, empty, replay, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+  OK(textra_layout_region_get_metrics(empty, &metrics));
+  CHECK(metrics.line_count == 0);
+  textra_text_context_t* stale = NULL;
+  OK(textra_text_context_create(&stale));
+  OK(textra_text_context_restore_position(stale, end));
+  OK(textra_text_layout_layout(engine, paragraph, empty, stale, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+
+  OK(textra_text_context_reset(replay));
+  textra_layout_region_destroy(first);
+  textra_layout_region_destroy(baseline);
+  textra_layout_region_destroy(second);
+  textra_layout_region_destroy(remainder);
+  textra_layout_region_destroy(empty);
+  CHECK(destroyed == previous_destroyed);
+  // Cached snapshots retain resources but do not prevent paragraph editing.
+  CHECK(textra_paragraph_add_text_run(paragraph, NULL, "\xff", 1) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  OK(textra_text_context_restore_position(replay, saved));
+  OK(textra_text_context_reset(replay));
+  OK(textra_paragraph_add_text_run(paragraph, NULL, " appended", 9));
+  OK(textra_text_context_set_layout_bottom(replay, 17));
+  CHECK(textra_text_context_restore_position(replay, saved) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  OK(textra_text_context_get_layout_bottom(replay, &bottom));
+  CHECK(bottom == 17);
+  OK(textra_text_context_get_position(replay, &offset));
+  CHECK(offset == 0);
+  CHECK(textra_text_context_restore_position(replay, end) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  textra_layout_position_t* invalid = (textra_layout_position_t*)1;
+  CHECK(textra_text_context_save_position(stale, &invalid) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  CHECK(!invalid);
+  textra_text_context_destroy(stale);
+  textra_text_context_destroy(replay);
+  textra_paragraph_destroy(paragraph);
+  textra_text_layout_destroy(engine);
+  CHECK(destroyed == previous_destroyed);
+  textra_layout_position_destroy(saved);
+  CHECK(destroyed == previous_destroyed);
+  textra_layout_position_destroy(end);
+  CHECK(destroyed == previous_destroyed + 1);
+  free(before);
+  free(after);
+  free(baseline_pixels);
 }
 #endif
 
@@ -722,6 +1001,7 @@ int main(void) {
   test_bounded_utf8_input();
   test_enum_options();
   test_callbacks();
+  test_layout_position_arguments();
 #if defined(__APPLE__)
   test_backend_selection();
   for (int i = 0; i < 2; ++i) {
@@ -729,6 +1009,7 @@ int main(void) {
     test_layout_and_draw();
     test_layout_callback_errors();
     test_continuation_and_single_line();
+    test_layout_position_snapshots();
   }
 #endif
 #if defined(__APPLE__)

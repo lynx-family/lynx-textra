@@ -159,6 +159,43 @@ OHOS forward settings through their native paths; the current HarfBuzz and LVGL
 paths do not consume this list, matching their C++ behavior. Unsupported tags
 are not emulated by the C wrapper.
 
+## Cached continuation positions
+
+After successful general layout, `textra_text_context_save_position` returns an
+owned, immutable position. It preserves the exact continuation state, including
+control runs that have no character offset. It retains the paragraph and engine,
+but does not retain the context or region and does not prevent paragraph edits.
+Single-line layout does not support continuation positions.
+
+`textra_text_context_restore_position` restores into the original context or
+another context with identical features. Restoring binds that context to the
+saved paragraph and engine, resets its layout bottom to zero, and leaves the
+cached position unchanged. Call `textra_text_context_set_layout_bottom` after
+restoring to override the bottom. Layout appends to its destination region;
+use a new or cleared region to replace output. Existing regions remain valid.
+
+```c
+textra_layout_position_t* position = NULL;
+/* Check each status before proceeding. */
+textra_text_context_save_position(context, &position);
+textra_text_context_restore_position(context, position);
+textra_text_layout_layout(layout, paragraph, region, context, &flow);
+/* The same position can be restored again for another layout attempt. */
+textra_layout_position_destroy(position);
+```
+
+Paragraph edits invalidate previously saved positions. Restoring an invalid
+position, or restoring with different features, returns `INVALID_STATE` without
+changing the destination context. Saving from an outdated context also fails.
+The position remains safe to destroy after invalidation. Paragraph edits still
+return `BUSY` while regions or active continuation contexts refer to its runs;
+a cached position alone does not add that restriction.
+
+Resetting a context releases its continuation, not external positions or layout
+results. Features may be changed after reset while old results remain alive;
+old results do not read the context's current features. Layout/draw callbacks
+must not reenter layout, mutate its inputs or save/restore positions.
+
 ## ABI and ownership
 
 All three callback tables use their named `TEXTRA_*_API_VERSION` constants (2).

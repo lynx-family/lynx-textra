@@ -39,6 +39,11 @@ void TEXTRA_CALL textra_text_context_destroy(textra_text_context_t* context) {
   Release(context);
 }
 
+void TEXTRA_CALL
+textra_layout_position_destroy(textra_layout_position_t* position) {
+  Release(position);
+}
+
 void TEXTRA_CALL textra_text_layout_destroy(textra_text_layout_t* layout) {
   Release(layout);
 }
