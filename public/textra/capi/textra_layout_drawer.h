@@ -46,14 +46,15 @@ textra_layout_drawer_create(const textra_layout_drawer_options_t* options,
                             textra_layout_drawer_t** out_drawer);
 TEXTRA_API void TEXTRA_CALL
 textra_layout_drawer_destroy(textra_layout_drawer_t* drawer);
-/* Drawing does not mutate layout coordinates. Backend compatibility and known
- * required drawing capabilities are checked before emitting commands;
- * missing capabilities return UNSUPPORTED, incompatible resource backends
- * return BACKEND_MISMATCH. No silent no-op fallback for unsupported effects.
+/* Drawing does not mutate layout coordinates. The caller must ensure that the
+ * canvas and all font/layout resources are compatible with one another.
+ * A delegate without a draw callback returns UNSUPPORTED when actually visited.
+ * A failed draw can leave partial pixels/commands; drawing is not rolled back.
  * Backend errors inside C++ drawing methods are not translated into the
- * returned status and can leave partial pixels/commands; drawing is not rolled
- * back. Repeated successful draws preserve results. Regions/paragraphs are
- * borrowed for each call; the caller must hold a reference until it returns.
+ * returned status. Repeated successful draws preserve results.
+ * Regions/paragraphs are borrowed for each call. The caller keeps the region,
+ * its contributing paragraphs and their engines alive until the call returns;
+ * none are retained by drawing.
  */
 TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_drawer_draw_region(
     textra_layout_drawer_t* drawer, const textra_layout_region_t* region);

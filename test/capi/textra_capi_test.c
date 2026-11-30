@@ -34,9 +34,33 @@ static textra_rendering_backend_t test_backend = TEST_NATIVE_BACKEND;
   } while (0)
 #define OK(expression) CHECK((expression) == TEXTRA_STATUS_OK)
 
+void test_draw_regressions(void);
+void test_layout_regressions(void);
+void test_style_regressions(void);
+void test_wrap_regressions(void);
+
+static void check_paragraph_text(const textra_paragraph_t* paragraph,
+                                 const char* expected, uint32_t bytes,
+                                 uint32_t characters) {
+  uint32_t count = UINT32_MAX, size = UINT32_MAX;
+  OK(textra_paragraph_get_char_count(paragraph, &count));
+  CHECK(count == characters);
+  const textra_text_range_t range = {0, count};
+  OK(textra_paragraph_copy_text(paragraph, &range, NULL, 0, &size));
+  CHECK(size == bytes);
+  char output[16];
+  CHECK(bytes <= sizeof(output));
+  OK(textra_paragraph_copy_text(paragraph, &range, output, sizeof(output),
+                                &size));
+  CHECK(size == bytes && !memcmp(output, expected, bytes));
+}
+
 static void test_bounded_utf8_input(void) {
   // The invalid suffix is outside byte_count and must not be inspected.
   const char input[] = {'A', '\xf0', '\x9f', '\x98', '\x80', '\xff', 0};
+  const char suffix[] = {0, '\xe4', '\xb8', '\xad', 'B'};
+  const char combined[] = {'A', '\xf0', '\x9f', '\x98', '\x80',
+                           0,   '\xe4', '\xb8', '\xad', 'B'};
   const char* text = input;
 #if defined(__APPLE__)
   long page_size = sysconf(_SC_PAGESIZE);
@@ -57,16 +81,91 @@ static void test_bounded_utf8_input(void) {
     options.type = (textra_paragraph_type_t)type;
     textra_paragraph_t* paragraph = NULL;
     OK(textra_paragraph_create(&options, &paragraph));
-    OK(textra_paragraph_add_text_run(paragraph, NULL, text, 5));
-    uint32_t count = 0, size = 0;
-    OK(textra_paragraph_get_char_count(paragraph, &count));
-    CHECK(count == 2);
-    textra_text_range_t range = {0, 2};
-    char output[5];
-    OK(textra_paragraph_copy_text(paragraph, &range, output, sizeof(output),
-                                  &size));
-    CHECK(size == 5 && !memcmp(output, input, 5));
+    OK(textra_paragraph_add_text_run(paragraph, NULL, NULL, 0));
+    CHECK(textra_paragraph_add_text_run(paragraph, NULL, text, 4) ==
+          TEXTRA_STATUS_INVALID_ARGUMENT);
+    check_paragraph_text(paragraph, "", 0, 0);
+    uint32_t runs = UINT32_MAX;
+    OK(textra_paragraph_get_run_count(paragraph, &runs));
+    CHECK(runs == 0);
+    if (type == TEXTRA_PARAGRAPH_TYPE_GENERAL) {
+      OK(textra_paragraph_add_text_run(paragraph, NULL, text, 5));
+      check_paragraph_text(paragraph, input, 5, 2);
+      const char* appended = suffix;
+#if defined(__APPLE__)
+      memcpy(memory + page - sizeof(suffix), suffix, sizeof(suffix));
+      appended = memory + page - sizeof(suffix);
+#endif
+      // Overwriting the caller's first buffer cannot alter the copied text.
+      check_paragraph_text(paragraph, input, 5, 2);
+      OK(textra_paragraph_add_text_run(paragraph, NULL, appended,
+                                       sizeof(suffix)));
+    } else {
+      const char* single = combined;
+#if defined(__APPLE__)
+      memcpy(memory + page - sizeof(combined), combined, sizeof(combined));
+      single = memory + page - sizeof(combined);
+#endif
+      OK(textra_paragraph_add_text_run(paragraph, NULL, single,
+                                       sizeof(combined)));
+      CHECK(textra_paragraph_add_text_run(paragraph, NULL, "x", 1) ==
+            TEXTRA_STATUS_UNSUPPORTED);
+    }
+    check_paragraph_text(paragraph, combined, sizeof(combined), 5);
+    OK(textra_paragraph_get_run_count(paragraph, &runs));
+    textra_style_t* queried = NULL;
+    OK(textra_paragraph_query_style(paragraph, 0, &queried));
+    float original_size = 0;
+    uint32_t original_color = 0;
+    OK(textra_style_get_text_size(queried, &original_size));
+    OK(textra_style_get_foreground_color(queried, &original_color));
+    textra_style_destroy(queried);
+    textra_style_t* rejected_style = NULL;
+    OK(textra_style_create(&rejected_style));
+    OK(textra_style_set_text_size(rejected_style, original_size + 3));
+    OK(textra_style_set_foreground_color(rejected_style,
+                                         original_color ^ 0x00ffffff));
+    const struct {
+      const char* text;
+      uint32_t bytes;
+    } invalid[] = {{NULL, 1},
+                   {"\xe4\xb8", 2},
+                   {"\xed\xa0\x80", 3},
+                   {"\xf0\x80\x80\x80", 4},
+                   {"A\0\xff", 3}};
+    for (uint32_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i) {
+      const char* bad = invalid[i].text;
+#if defined(__APPLE__)
+      if (bad) {
+        memcpy(memory + page - invalid[i].bytes, bad, invalid[i].bytes);
+        bad = memory + page - invalid[i].bytes;
+      }
+#endif
+      CHECK(textra_paragraph_add_text_run(paragraph, rejected_style, bad,
+                                          invalid[i].bytes) ==
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+      check_paragraph_text(paragraph, combined, sizeof(combined), 5);
+      uint32_t after_runs = UINT32_MAX;
+      OK(textra_paragraph_get_run_count(paragraph, &after_runs));
+      CHECK(after_runs == runs);
+      OK(textra_paragraph_query_style(paragraph, 0, &queried));
+      float size = 0;
+      uint32_t color = 0;
+      OK(textra_style_get_text_size(queried, &size));
+      OK(textra_style_get_foreground_color(queried, &color));
+      CHECK(size == original_size && color == original_color);
+      textra_style_destroy(queried);
+    }
+    textra_style_destroy(rejected_style);
+    OK(textra_paragraph_add_text_run(paragraph, NULL, NULL, 0));
+    check_paragraph_text(paragraph, combined, sizeof(combined), 5);
+    uint32_t after_empty = UINT32_MAX;
+    OK(textra_paragraph_get_run_count(paragraph, &after_empty));
+    CHECK(after_empty == runs);
     textra_paragraph_destroy(paragraph);
+#if defined(__APPLE__)
+    memcpy(memory + page - 5, input, 5);
+#endif
   }
 #if defined(__APPLE__)
   CHECK(munmap(memory, page * 2) == 0);
@@ -232,8 +331,11 @@ static void test_values(void) {
   textra_text_range_t range = {1, 3};
   OK(textra_paragraph_copy_text(paragraph, &range, NULL, 0, &size));
   CHECK(size == 7);
-  CHECK(textra_paragraph_restore_style(paragraph) ==
-        TEXTRA_STATUS_INVALID_STATE);
+  OK(textra_paragraph_restore_style(paragraph));
+  check_paragraph_text(paragraph, "a\xe4\xb8\xad\xf0\x9f\x98\x80", 8, 3);
+  uint32_t runs = 0;
+  OK(textra_paragraph_get_run_count(paragraph, &runs));
+  CHECK(runs == 1);
   textra_style_t* appended_style = NULL;
   OK(textra_style_create(&appended_style));
   OK(textra_style_set_text_size(appended_style, 24));
@@ -459,8 +561,10 @@ static void test_layout_and_draw(void) {
   textra_layout_flow_t flow = UINT8_MAX;
   OK(textra_text_layout_layout(engine, paragraph, region, context, &flow));
   CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
-  CHECK(textra_paragraph_add_text_run(paragraph, NULL, "x", 1) ==
-        TEXTRA_STATUS_BUSY);
+  textra_layout_position_t* saved = NULL;
+  OK(textra_text_context_save_position(context, &saved));
+  textra_layout_position_destroy(saved);
+  CHECK(destroyed == previous_destroyed);
   textra_layout_region_metrics_t metrics = {0};
   metrics.struct_size = sizeof(metrics);
   OK(textra_layout_region_get_metrics(region, &metrics));
@@ -507,20 +611,7 @@ static void test_layout_and_draw(void) {
   drawer_options.canvas = &canvas_options;
   textra_layout_drawer_t* drawer = NULL;
   OK(textra_layout_drawer_create(&drawer_options, &drawer));
-  textra_paragraph_destroy(paragraph);
-  paragraph = NULL;
-  textra_text_layout_destroy(engine);
-  engine = NULL;
-  textra_text_context_destroy(context);
-  context = NULL;
-  textra_layout_drawer_t* foreign_drawer = NULL;
-  canvas_options.backend = TEST_BACKEND == TEST_NATIVE_BACKEND
-                               ? TEST_SELF_BACKEND
-                               : TEST_NATIVE_BACKEND;
-  OK(textra_layout_drawer_create(&drawer_options, &foreign_drawer));
-  CHECK(textra_layout_drawer_draw_region(foreign_drawer, region) ==
-        TEXTRA_STATUS_BACKEND_MISMATCH);
-  textra_layout_drawer_destroy(foreign_drawer);
+  // The caller owns paragraph/engine throughout all region drawing.
   OK(textra_layout_drawer_draw_region(drawer, region));
   CHECK(drawn > 0);
   unsigned char* previous = (unsigned char*)malloc(256 * 256 * 4);
@@ -542,11 +633,19 @@ static void test_layout_and_draw(void) {
   }
   reject_draw = 0;
   OK(textra_layout_drawer_draw_region(drawer, region));
-  OK(textra_text_line_get_paragraph(region, 0, &paragraph));
+  textra_paragraph_t* queried = NULL;
+  OK(textra_text_line_get_paragraph(region, 0, &queried));
+  CHECK(queried == paragraph);
   OK(textra_layout_region_clear(region));
+  OK(textra_text_context_reset(context));
+  textra_paragraph_destroy(queried);
   OK(textra_paragraph_add_text_run(paragraph, NULL, "x", 1));
-  textra_paragraph_destroy(paragraph);
   textra_layout_region_destroy(region);
+  textra_text_context_destroy(context);
+  CHECK(destroyed == previous_destroyed);
+  textra_paragraph_destroy(paragraph);
+  CHECK(destroyed == previous_destroyed + 1);
+  textra_text_layout_destroy(engine);
   textra_layout_drawer_destroy(drawer);
   CGContextRelease(native);
   free(pixels);
@@ -596,6 +695,42 @@ static void test_layout_callback_errors(void) {
         TEXTRA_STATUS_INVALID_STATE);
   CHECK(!position);
   OK(textra_layout_region_clear(region));
+
+  // Another context may repair the paragraph, but cannot clear this failure.
+  textra_text_context_t* recovery_context = NULL;
+  OK(textra_text_context_create(&recovery_context));
+  textra_layout_region_options_t recovery_options = region_options;
+  recovery_options.callbacks = NULL;
+  textra_layout_region_t* recovery_region = NULL;
+  OK(textra_layout_region_create(&recovery_options, &recovery_region));
+  OK(textra_text_layout_layout(engine, paragraph, recovery_region,
+                               recovery_context, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+  CHECK(textra_text_layout_layout(engine, paragraph, region, context, &flow) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  position = (textra_layout_position_t*)1;
+  CHECK(textra_text_context_save_position(context, &position) ==
+        TEXTRA_STATUS_INVALID_STATE);
+  CHECK(!position);
+  OK(textra_text_context_save_position(recovery_context, &position));
+  OK(textra_text_context_restore_position(context, position));
+  OK(textra_text_layout_layout(engine, paragraph, region, context, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+
+  OK(textra_layout_region_clear(recovery_region));
+  OK(textra_layout_region_clear(region));
+  OK(textra_text_context_reset(context));
+  CHECK(textra_text_layout_layout(engine, paragraph, region, context, &flow) ==
+        TEXTRA_STATUS_INTERNAL_ERROR);
+  OK(textra_layout_region_clear(region));
+  OK(textra_text_context_reset(context));
+  OK(textra_text_layout_layout(engine, paragraph, recovery_region, context,
+                               &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+  textra_layout_position_destroy(position);
+  textra_text_context_destroy(recovery_context);
+  textra_layout_region_destroy(recovery_region);
+
   OK(textra_text_context_reset(context));
   textra_layout_region_destroy(region);
   callbacks.on_line = NULL;
@@ -651,8 +786,6 @@ static void test_continuation_and_single_line(void) {
     ++count;
   } while (flow != TEXTRA_LAYOUT_FLOW_NORMAL);
   CHECK(count > 1);
-  CHECK(textra_paragraph_add_text_run(paragraph, NULL, "x", 1) ==
-        TEXTRA_STATUS_BUSY);
   OK(textra_text_context_reset(context));
   OK(textra_text_context_set_feature(
       context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, TEXTRA_TRUE));
@@ -809,6 +942,25 @@ static void test_layout_position_snapshots(void) {
   textra_text_line_metrics_t expected = {0};
   expected.struct_size = sizeof(expected);
   OK(textra_text_line_get_metrics(baseline, 0, &expected));
+  // A clear keeps the region handle, but starts ordinary continuation at top 0.
+  textra_layout_region_t* cleared = NULL;
+  OK(textra_layout_region_create(&region_options, &cleared));
+  OK(textra_text_layout_layout(engine, paragraph, cleared, source, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
+  OK(textra_layout_region_clear(cleared));
+  OK(textra_text_layout_layout(engine, paragraph, cleared, source, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
+  textra_text_line_metrics_t continued = {0};
+  continued.struct_size = sizeof(continued);
+  OK(textra_text_line_get_metrics(cleared, 0, &continued));
+  CHECK(continued.top == 0);
+  OK(textra_layout_region_clear(cleared));
+  OK(textra_text_context_set_layout_bottom(source, 37));
+  OK(textra_text_layout_layout(engine, paragraph, cleared, source, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
+  OK(textra_text_line_get_metrics(cleared, 0, &continued));
+  CHECK(continued.top == 37);
+  textra_layout_region_destroy(cleared);
   textra_text_context_destroy(source);
 
   unsigned char* before = (unsigned char*)malloc(256 * 256 * 4);
@@ -893,10 +1045,10 @@ static void test_layout_position_snapshots(void) {
   CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
   OK(textra_layout_region_get_metrics(empty, &metrics));
   CHECK(metrics.line_count == 0);
-  textra_text_context_t* stale = NULL;
-  OK(textra_text_context_create(&stale));
-  OK(textra_text_context_restore_position(stale, end));
-  OK(textra_text_layout_layout(engine, paragraph, empty, stale, &flow));
+  textra_text_context_t* completed = NULL;
+  OK(textra_text_context_create(&completed));
+  OK(textra_text_context_restore_position(completed, end));
+  OK(textra_text_layout_layout(engine, paragraph, empty, completed, &flow));
   CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
 
   OK(textra_text_context_reset(replay));
@@ -906,34 +1058,20 @@ static void test_layout_position_snapshots(void) {
   textra_layout_region_destroy(remainder);
   textra_layout_region_destroy(empty);
   CHECK(destroyed == previous_destroyed);
-  // Cached snapshots retain resources but do not prevent paragraph editing.
+  // Invalid input leaves the paragraph and its cached positions unchanged.
   CHECK(textra_paragraph_add_text_run(paragraph, NULL, "\xff", 1) ==
         TEXTRA_STATUS_INVALID_ARGUMENT);
   OK(textra_text_context_restore_position(replay, saved));
   OK(textra_text_context_reset(replay));
-  OK(textra_paragraph_add_text_run(paragraph, NULL, " appended", 9));
-  OK(textra_text_context_set_layout_bottom(replay, 17));
-  CHECK(textra_text_context_restore_position(replay, saved) ==
-        TEXTRA_STATUS_INVALID_STATE);
-  OK(textra_text_context_get_layout_bottom(replay, &bottom));
-  CHECK(bottom == 17);
-  OK(textra_text_context_get_position(replay, &offset));
-  CHECK(offset == 0);
-  CHECK(textra_text_context_restore_position(replay, end) ==
-        TEXTRA_STATUS_INVALID_STATE);
-  textra_layout_position_t* invalid = (textra_layout_position_t*)1;
-  CHECK(textra_text_context_save_position(stale, &invalid) ==
-        TEXTRA_STATUS_INVALID_STATE);
-  CHECK(!invalid);
-  textra_text_context_destroy(stale);
+  textra_text_context_destroy(completed);
   textra_text_context_destroy(replay);
-  textra_paragraph_destroy(paragraph);
-  textra_text_layout_destroy(engine);
-  CHECK(destroyed == previous_destroyed);
   textra_layout_position_destroy(saved);
   CHECK(destroyed == previous_destroyed);
   textra_layout_position_destroy(end);
+  CHECK(destroyed == previous_destroyed);
+  textra_paragraph_destroy(paragraph);
   CHECK(destroyed == previous_destroyed + 1);
+  textra_text_layout_destroy(engine);
   free(before);
   free(after);
   free(baseline_pixels);
@@ -992,6 +1130,10 @@ static void test_enum_options(void) {
 }
 
 int main(void) {
+  test_draw_regressions();
+  test_layout_regressions();
+  test_style_regressions();
+  test_wrap_regressions();
   test_self_rendering_backend();
 #if defined(__APPLE__)
 

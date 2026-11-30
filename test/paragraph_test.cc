@@ -6,9 +6,17 @@
 #include <textra/paragraph.h>
 #include <textra/text_layout.h>
 
+#include <cstring>
+#include <memory>
+#include <string>
+
+#if defined(__unix__) || defined(__APPLE__)
+#include <sys/mman.h>
+#include <unistd.h>
+#endif
+
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/run/base_run.h"
-#include "src/textlayout/style/style_manager.h"
 #include "test_utils.h"
 
 using namespace ttoffice::tttext;
@@ -87,6 +95,88 @@ TEST(ParagraphTest, AddTextRun_ValidInput) {
   EXPECT_EQ(paragraph->GetContentString(14, 4), "This");
 }
 
+TEST(ParagraphTest, AddTextRun_ValidPrefixIgnoresBytesOutsideLength) {
+  const char input[] = {'A',    '\xe4', '\xb8', '\xad', '\xf0',
+                        '\x9f', '\x98', '\x80', '\xff', '\0'};
+  auto paragraph = Paragraph::Create();
+  paragraph->AddTextRun(nullptr, input, 8);
+  EXPECT_EQ(paragraph->GetCharCount(), 3u);
+  EXPECT_EQ(paragraph->GetRunCount(), 1u);
+  EXPECT_EQ(paragraph->GetContentString(0, 3), std::string(input, 8));
+  paragraph->AddTextRun(nullptr, nullptr, 0);
+  EXPECT_EQ(paragraph->GetCharCount(), 3u);
+  EXPECT_EQ(paragraph->GetRunCount(), 1u);
+}
+
+TEST(ParagraphTest, AddTextRun_EmbeddedNulPreservesAppendedTextAndIndices) {
+  const char input[] = {'A', '\0', '\xe4', '\xb8', '\xad'};
+  ParagraphImpl paragraph;
+  paragraph.AddTextRun(nullptr, input, sizeof(input));
+  paragraph.AddTextRun(nullptr, "Z", 1);
+  const auto expected = std::string(input, sizeof(input)) + "Z";
+  EXPECT_EQ(paragraph.GetRunCount(), 2u);
+  EXPECT_EQ(paragraph.GetCharCount(), 4u);
+  EXPECT_EQ(paragraph.GetContentString(0, 4), expected);
+  EXPECT_EQ(paragraph.GetContentString(1, 2), std::string(input + 1, 4));
+  const auto content = paragraph.GetContent();
+  EXPECT_EQ(content.Length(), expected.size());
+  EXPECT_EQ(content.ToUTF32(), (std::u32string{U'A', U'\0', U'中', U'Z'}));
+  const uint32_t offsets[] = {0, 1, 2, 5, 6};
+  for (uint32_t i = 0; i < 5; ++i)
+    EXPECT_EQ(content.CharPosToUtf8Pos(i), offsets[i]);
+  EXPECT_EQ(content.Utf8PosToCharPos(1), 1u);
+  for (uint32_t byte = 2; byte < 5; ++byte)
+    EXPECT_EQ(content.Utf8PosToCharPos(byte), 2u);
+  EXPECT_EQ(content.Utf8PosToCharPos(5), 3u);
+  EXPECT_EQ(content.GetUnicode(1), 0u);
+  EXPECT_EQ(content.GetUnicode(2), static_cast<uint32_t>(U'中'));
+}
+
+#if defined(__unix__) || defined(__APPLE__)
+TEST(ParagraphTest, AddTextRun_UnterminatedBuffersAtReadableBoundary) {
+  const long page_size = sysconf(_SC_PAGESIZE);
+  ASSERT_GT(page_size, 0);
+  const auto page = static_cast<size_t>(page_size);
+  void* mapping = mmap(nullptr, page * 2, PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+  ASSERT_NE(mapping, MAP_FAILED);
+  const auto unmap = [page](void* memory) { munmap(memory, page * 2); };
+  std::unique_ptr<void, decltype(unmap)> allocation(mapping, unmap);
+  auto* end = static_cast<char*>(mapping) + page;
+  ASSERT_EQ(mprotect(end, page, PROT_NONE), 0);
+
+  auto paragraph = Paragraph::Create();
+  const char valid[] = {'A', '\xe4', '\xb8', '\xad'};
+  auto* text = end - sizeof(valid);
+  std::memcpy(text, valid, sizeof(valid));
+  paragraph->AddTextRun(nullptr, text, sizeof(valid));
+  EXPECT_EQ(paragraph->GetCharCount(), 2u);
+  EXPECT_EQ(paragraph->GetContentString(0, 2),
+            std::string(valid, sizeof(valid)));
+
+  // Invalid leading bytes exercise the error log as well as the validator;
+  // neither may read beyond the input. Embedded NUL does not hide later errors.
+  const std::string invalid[] = {std::string("\xff", 1),
+                                 std::string("\xf0\x9f", 2),
+                                 std::string("\xc0\x80", 2),
+                                 std::string("\xed\xa0\x80", 3),
+                                 std::string("\xf4\x90\x80\x80", 4),
+                                 std::string("a\0\xff", 3)};
+  for (const auto& input : invalid) {
+    text = end - input.size();
+    std::memcpy(text, input.data(), input.size());
+    paragraph->AddTextRun(nullptr, text, static_cast<uint32_t>(input.size()));
+    EXPECT_EQ(paragraph->GetCharCount(), 2u);
+    EXPECT_EQ(paragraph->GetRunCount(), 1u);
+    EXPECT_EQ(paragraph->GetContentString(0, 2),
+              std::string(valid, sizeof(valid)));
+  }
+  paragraph->AddTextRun(nullptr, nullptr, 1);
+  EXPECT_EQ(paragraph->GetCharCount(), 2u);
+  EXPECT_EQ(paragraph->GetRunCount(), 1u);
+}
+#endif
+
 TEST(ParagraphTest, SetParagraphStyle) {
   auto paragraph = Paragraph::Create();
   EXPECT_EQ(paragraph->GetParagraphStyle().GetWriteDirection(),
@@ -96,6 +186,145 @@ TEST(ParagraphTest, SetParagraphStyle) {
   paragraph->SetParagraphStyle(&new_style);
   EXPECT_EQ(paragraph->GetParagraphStyle().GetWriteDirection(),
             WriteDirection::kRTL);
+}
+
+TEST(ParagraphTest, QueryStyleUsesHalfOpenRunsAndTheirLayoutAttributes) {
+  ParagraphImpl paragraph;
+  FontDescriptor default_font;
+  default_font.font_family_list_ = {"default"};
+  Style defaults;
+  defaults.SetFontDescriptor(default_font);
+  defaults.SetTextSize(90);
+  defaults.SetTextScale(2);
+  defaults.SetVerticalAlignment(CharacterVerticalAlignment::kSubScript);
+  defaults.SetWordSpacing(8);
+  defaults.SetLetterSpacing(9);
+  defaults.SetForegroundColor(TTColor::GREEN);
+  ParagraphStyle paragraph_style;
+  paragraph_style.SetDefaultStyle(defaults);
+  paragraph.SetParagraphStyle(&paragraph_style);
+
+  FontDescriptor first_font;
+  first_font.font_family_list_ = {"first"};
+  Style first;
+  first.SetFontDescriptor(first_font);
+  first.SetTextSize(12);
+  first.SetTextScale(1.5f);
+  first.SetVerticalAlignment(CharacterVerticalAlignment::kSuperScript);
+  first.SetWordSpacing(2);
+  first.SetLetterSpacing(3);
+  first.SetForegroundColor(TTColor::RED);
+  Style second;
+  second.SetTextSize(24);
+  paragraph.AddTextRun(&first, "ab");
+  paragraph.AddTextRun(&second, "cd");
+
+  Style queried;
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetFontDescriptor().font_family_list_,
+            first_font.font_family_list_);
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 12);
+  EXPECT_FLOAT_EQ(queried.GetTextScale(), 1.5f);
+  EXPECT_EQ(queried.GetVerticalAlignment(),
+            CharacterVerticalAlignment::kSuperScript);
+  EXPECT_FLOAT_EQ(queried.GetWordSpacing(), 2);
+  EXPECT_FLOAT_EQ(queried.GetLetterSpacing(), 3);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_TRUE(queried.HasAttribute(kFontDescriptor));
+  EXPECT_TRUE(queried.HasAttribute(kLetterSpacing));
+
+  // The run boundary belongs to the second run, whose unset layout fields
+  // keep their own defaults rather than inheriting paragraph layout fields.
+  paragraph.QueryStyle(2, &queried);
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
+  EXPECT_TRUE(queried.GetFontDescriptor().font_family_list_.empty());
+  EXPECT_FLOAT_EQ(queried.GetTextScale(), Style::DefaultStyle().GetTextScale());
+  EXPECT_EQ(queried.GetVerticalAlignment(),
+            Style::DefaultStyle().GetVerticalAlignment());
+  EXPECT_FLOAT_EQ(queried.GetWordSpacing(), 0);
+  EXPECT_FLOAT_EQ(queried.GetLetterSpacing(), 0);
+  EXPECT_TRUE(queried.HasAttribute(kTextSize));
+  EXPECT_FALSE(queried.HasAttribute(kFontDescriptor));
+  EXPECT_FALSE(queried.HasAttribute(kTextScale));
+  EXPECT_FALSE(queried.HasAttribute(kVerticalAlignment));
+  EXPECT_FALSE(queried.HasAttribute(kWordSpacing));
+  EXPECT_FALSE(queried.HasAttribute(kLetterSpacing));
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_TRUE(queried.HasAttribute(kForegroundColor));
+
+  paragraph.QueryStyle(paragraph.GetCharCount(), &queried);
+  EXPECT_FALSE(queried.HasAttribute(kTextSize));
+  EXPECT_FALSE(queried.HasAttribute(kForegroundColor));
+}
+
+TEST(ParagraphTest, QueryStyleReflectsDefaultPaintUpdatesBeforeLayout) {
+  ParagraphImpl paragraph;
+  Style defaults;
+  defaults.SetTextSize(20);
+  defaults.SetForegroundColor(TTColor::RED);
+  ParagraphStyle paragraph_style;
+  paragraph_style.SetDefaultStyle(defaults);
+  paragraph.SetParagraphStyle(&paragraph_style);
+  Style explicit_layout;
+  explicit_layout.SetTextSize(18);
+  paragraph.AddTextRun(&explicit_layout, "ab");
+  paragraph.AddTextRun(nullptr, "cd");
+
+  Style queried;
+  paragraph.QueryStyle(0, &queried);
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 18);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+
+  defaults.SetTextSize(40);
+  defaults.SetForegroundColor(TTColor::GREEN);
+  paragraph_style.SetDefaultStyle(defaults);
+  paragraph.SetParagraphStyle(&paragraph_style);
+  paragraph.QueryStyle(0, &queried);
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 18);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+
+  // NULL style copied the earlier default into this run when it was appended.
+  paragraph.QueryStyle(2, &queried);
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 20);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+}
+
+TEST(ParagraphTest, QueryStyleClearsAndRestoresExplicitShadowRanges) {
+  ParagraphImpl paragraph;
+  TextShadow shadow{TTColor::RED, {1, 2}, 3};
+  Style defaults;
+  defaults.SetTextShadowList({shadow});
+  ParagraphStyle paragraph_style;
+  paragraph_style.SetDefaultStyle(defaults);
+  paragraph.SetParagraphStyle(&paragraph_style);
+  Style layout;
+  layout.SetTextSize(22);
+  paragraph.AddTextRun(&layout, "abc");
+  paragraph.SaveStyle();
+
+  Style clear;
+  clear.SetTextShadowList({shadow});
+  clear.SetTextShadowList({});
+  EXPECT_TRUE(clear.GetTextShadowList().empty());
+  EXPECT_TRUE(clear.HasAttribute(kTextShadowList));
+  paragraph.ApplyStyleInRange(clear, 1, 1);
+  Style queried;
+  for (uint32_t index = 0; index < 3; ++index) {
+    paragraph.QueryStyle(index, &queried);
+    EXPECT_EQ(queried.GetTextShadowList().size(), index == 1 ? 0u : 1u);
+    EXPECT_TRUE(queried.HasAttribute(kTextShadowList));
+    EXPECT_FLOAT_EQ(queried.GetTextSize(), 22);
+  }
+
+  paragraph.RestoreStyle();
+  paragraph.QueryStyle(1, &queried);
+  ASSERT_EQ(queried.GetTextShadowList().size(), 1u);
+  EXPECT_EQ(queried.GetTextShadowList()[0].color_, shadow.color_);
+  EXPECT_FLOAT_EQ(queried.GetTextShadowList()[0].offset_[0], shadow.offset_[0]);
+  EXPECT_FLOAT_EQ(queried.GetTextShadowList()[0].offset_[1], shadow.offset_[1]);
+  EXPECT_DOUBLE_EQ(queried.GetTextShadowList()[0].blur_radius_,
+                   shadow.blur_radius_);
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 22);
 }
 
 TEST(ParagraphTest, PunctuationCompressStyleAndRunSplit) {
@@ -139,28 +368,52 @@ TEST(ParagraphTest, PunctuationConfigWithoutRuleDoesNotSplitRun) {
 }
 
 TEST(ParagraphTest, SaveRestoreStyle) {
-  class TestParagraphImpl : public ParagraphImpl {
-   public:
-    StyleManager* GetStyleManager() { return style_manager_.get(); }
-  };
-
-  auto paragraph_impl = std::make_unique<TestParagraphImpl>();
-  auto* style_manager = paragraph_impl->GetStyleManager();
-  std::unique_ptr<Paragraph> paragraph = std::move(paragraph_impl);
-  paragraph->AddTextRun(nullptr, "abc");
-
+  ParagraphImpl paragraph;
+  Style layout;
+  layout.SetTextSize(24);
+  paragraph.AddTextRun(&layout, "abc");
   Style red_style;
   red_style.SetForegroundColor(TTColor::RED);
   Style green_style;
   green_style.SetForegroundColor(TTColor::GREEN);
+  Style background;
+  background.SetBackgroundColor(TTColor::BLUE);
+  Style queried;
 
-  paragraph->ApplyStyleInRange(red_style, 0, 3);
-  paragraph->SaveStyle();
-  paragraph->ApplyStyleInRange(green_style, 1, 1);
-  EXPECT_EQ(style_manager->GetForegroundColor(1), TTColor(TTColor::GREEN));
+  paragraph.ApplyStyleInRange(red_style, 0, 3);
+  EXPECT_FALSE(paragraph.HasSavedStyle());
+  paragraph.RestoreStyle();
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
 
-  paragraph->RestoreStyle();
-  EXPECT_EQ(style_manager->GetForegroundColor(1), TTColor(TTColor::RED));
+  paragraph.SaveStyle();
+  EXPECT_TRUE(paragraph.HasSavedStyle());
+  paragraph.ApplyStyleInRange(green_style, 1, 1);
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_TRUE(queried.HasAttribute(kForegroundColor));
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
+
+  paragraph.SaveStyle();
+  paragraph.ApplyStyleInRange(background, 0, 3);
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetBackgroundColor(), TTColor(TTColor::BLUE));
+  paragraph.RestoreStyle();
+  EXPECT_TRUE(paragraph.HasSavedStyle());
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_FALSE(queried.HasAttribute(kBackgroundColor));
+
+  paragraph.RestoreStyle();
+  EXPECT_FALSE(paragraph.HasSavedStyle());
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
+  paragraph.RestoreStyle();
+  paragraph.QueryStyle(1, &queried);
+  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
 }
 
 TEST(ParagraphTest, GetContentString_English) {

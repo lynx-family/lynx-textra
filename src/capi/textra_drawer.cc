@@ -2,10 +2,51 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "src/capi/textra_callback_utils.h"
+#include "src/capi/textra_canvas_proxy.h"
 #include "src/capi/textra_internal.h"
 
 using namespace textra_capi;
+
+namespace {
+textra_status_t Draw(textra_layout_drawer* drawer,
+                     const textra_layout_region* region,
+                     const textra_paragraph* p, const uint32_t* index,
+                     const textra_text_range_t* range, float x, float y) {
+  if (!drawer || (!region && !p) || !Finite(x) || !Finite(y))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (operation) return TEXTRA_STATUS_BUSY;
+  tt::TextLine* line = nullptr;
+  if (p) {
+    if (p->impl->GetType() != tt::ParagraphType::kSingleLine)
+      return TEXTRA_STATUS_UNSUPPORTED;
+    if (!p->valid_layout) return TEXTRA_STATUS_INVALID_STATE;
+  } else if (index) {
+    line = region->impl->GetLine(*index);
+    if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+    if (range &&
+        (range->start > range->end || range->end > line->GetCharCount()))
+      return TEXTRA_STATUS_OUT_OF_RANGE;
+  }
+  OperationScope scope(drawer->canvas.get());
+  CanvasProxy canvas(drawer->canvas->impl.get());
+  tt::LayoutDrawer impl(&canvas);
+  impl.SetListener(&drawer->listener);
+  canvas.StartPaint();
+  if (p) {
+    if (!impl.DrawSingleLine(*p->impl, x, y)) {
+      canvas.EndPaint();
+      return TEXTRA_STATUS_INVALID_STATE;
+    }
+  } else if (line) {
+    impl.DrawTextLine(line, range ? range->start : 0,
+                      range ? range->end : line->GetCharCount());
+  } else {
+    impl.DrawLayoutPage(&*region->impl);
+  }
+  canvas.EndPaint();
+  return scope.local.error;
+}
+}  // namespace
 
 textra_status_t TEXTRA_CALL
 textra_layout_drawer_create(const textra_layout_drawer_options_t* options,
@@ -44,17 +85,17 @@ textra_layout_drawer_create(const textra_layout_drawer_options_t* options,
 
 textra_status_t TEXTRA_CALL textra_layout_drawer_draw_region(
     textra_layout_drawer_t* drawer, const textra_layout_region_t* region) {
-  return Draw(drawer, region, nullptr, UINT32_MAX, nullptr, 0, 0);
+  return Draw(drawer, region, nullptr, nullptr, nullptr, 0, 0);
 }
 
 textra_status_t TEXTRA_CALL textra_layout_drawer_draw_line(
     textra_layout_drawer_t* drawer, const textra_layout_region_t* region,
     uint32_t line_index, const textra_text_range_t* range) {
-  return Draw(drawer, region, nullptr, line_index, range, 0, 0);
+  return Draw(drawer, region, nullptr, &line_index, range, 0, 0);
 }
 
 textra_status_t TEXTRA_CALL textra_layout_drawer_draw_single_line(
     textra_layout_drawer_t* drawer, const textra_paragraph_t* paragraph,
     float x, float y) {
-  return Draw(drawer, nullptr, paragraph, 0, nullptr, x, y);
+  return Draw(drawer, nullptr, paragraph, nullptr, nullptr, x, y);
 }

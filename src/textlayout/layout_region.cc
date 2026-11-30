@@ -39,7 +39,6 @@ std::vector<std::array<float, 2>> LayoutRegion::GetRangeList(float* top,
   float range_start = 0 + start_indent;
   float range_end = size_.first - end_indent;
   range_list.emplace_back(std::array<float, 2>{range_start, range_end});
-  *top = *top + 1;
   return range_list;
 }
 std::pair<LayoutResult, bool> LayoutRegion::ProcessFloatObject(

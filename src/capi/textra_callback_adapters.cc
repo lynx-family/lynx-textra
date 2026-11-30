@@ -54,30 +54,31 @@ textra_status_t TEXTRA_CALL WriteRanges(void* data,
 std::vector<std::array<float, 2>> Region::GetRangeList(float* top, float height,
                                                        float start, float end) {
   const float left = start, right = GetPageWidth() - end;
-  if (!owner->callbacks.get_ranges || (operation && operation->error))
+  if (operation && operation->error) return {};
+  if (!owner->callbacks.get_ranges)
     return {{left, std::max(left + 0.001f, right)}};
+  // Reflow clears the pending line's metrics. Preserve its largest queried
+  // height until that line is committed, without changing the line metrics.
+  range_height_floor = std::max(range_height_floor, height);
   const float original = *top;
   Ranges ranges;
-  auto status = owner->callbacks.get_ranges(owner->userdata, top, height, left,
-                                            right, WriteRanges, &ranges);
+  auto status =
+      owner->callbacks.get_ranges(owner->userdata, top, range_height_floor,
+                                  left, right, WriteRanges, &ranges);
   if (!status) status = ranges.error;
   if (!status && (!Finite(*top) || *top < original))
     status = TEXTRA_STATUS_INVALID_ARGUMENT;
   if (status) {
     Fail(status);
     *top = original;
-    return {{left, std::max(left + 0.001f, right)}};
-  }
-  if (ranges.values.empty()) {
-    // The legacy engine requires at least one interval. Move the line beyond
-    // this region rather than handing it an empty vector and dereferencing it.
-    *top = std::max(*top, GetPageHeight() + std::max(1.0f, height));
-    return {{left, std::max(left + 0.001f, right)}};
+    return {};
   }
   return std::move(ranges.values);
 }
-void PageListener::OnLineLayouted(tt::LayoutRegion*, uint32_t index, bool last,
-                                  float height, tt::LayoutResult* result) {
+void PageListener::OnLineLayouted(tt::LayoutRegion* region, uint32_t index,
+                                  bool last, float height,
+                                  tt::LayoutResult* result) {
+  static_cast<Region*>(region)->range_height_floor = 0;
   if (operation && operation->error) {
     *result = tt::LayoutResult::kBreakPage;
     return;

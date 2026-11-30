@@ -30,7 +30,10 @@ TEXTRA_EXTERN_C_BEGIN
  * callback backends must supply a default. All sources share layout.backend.
  * Configuration/tables are copied. Creation success adopts one reference per
  * configured manager; failure adopts none. Each slot needs its own reference.
- * Managers/fonts remain alive through dependent layout results and caches.
+ * The engine owns its configured managers. Callers keep the engine alive
+ * through destruction of paragraphs it has shaped and while using regions,
+ * contexts or cached positions that borrow it. Font/cache ownership rules
+ * remain those of the configured backend.
  */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_text_layout_create(const textra_text_layout_options_t* options,
@@ -44,7 +47,9 @@ TEXTRA_API textra_status_t TEXTRA_CALL
 textra_text_layout_clear_font_cache(textra_text_layout_t* layout);
 
 /* Starts at a reset context or resumes its opaque continuation state. Layout
- * appends lines to the region and retains dependencies. It never draws.
+ * appends lines to the region, borrowing the paragraph and engine. It never
+ * draws. The caller keeps both alive and unchanged while results or
+ * continuation state are in use; layout does not retain or lock them.
  * out_flow is required and receives layout control flow on OK only; unsupported
  * content returns UNSUPPORTED as an API status, not a successful flow value.
  * A context with active continuation is bound to the same engine/paragraph.
@@ -59,8 +64,9 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_text_layout_layout(
     textra_layout_flow_t* out_flow);
 
 /* Only SINGLE_LINE paragraphs, unwrapped one-style LTR supported content.
- * Replaces the paragraph's previous single-line result and retains required
- * fonts/engine state until invalidation/destruction. Successful mutation
+ * Replaces the paragraph's previous single-line result. The paragraph borrows
+ * the engine, which the caller keeps alive through paragraph destruction.
+ * Font resources remain owned by their documented owners. Successful mutation
  * invalidates it. Unsupported operations leave the paragraph unchanged.
  * Draw/get_metrics require a successful, still-valid result. */
 TEXTRA_API textra_status_t TEXTRA_CALL textra_text_layout_layout_single_line(
