@@ -7,6 +7,86 @@
 
 using namespace textra_capi;
 
+namespace {
+bool ToAttributeType(textra_style_attribute_t attribute,
+                     tt::AttributeType* internal) {
+  switch (attribute) {
+    case TEXTRA_STYLE_ATTRIBUTE_FONT_DESCRIPTOR:
+      *internal = tt::kFontDescriptor;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE:
+      *internal = tt::kTextSize;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SCALE:
+      *internal = tt::kTextScale;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_COLOR:
+      *internal = tt::kForegroundColor;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_BACKGROUND_COLOR:
+      *internal = tt::kBackgroundColor;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_COLOR:
+      *internal = tt::kDecorationColor;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_TYPE:
+      *internal = tt::kDecorationType;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_STYLE:
+      *internal = tt::kDecorationStyle;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_THICKNESS_MULTIPLIER:
+      *internal = tt::kDecorationThicknessMultiplier;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_ELEMENT_LENGTH:
+      *internal = tt::kDecorationElementLength;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_GAP_LENGTH:
+      *internal = tt::kDecorationGapLength;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_SIDE_MARGIN:
+      *internal = tt::kDecorationSideMargin;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_BOLD:
+      *internal = tt::kBold;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_ITALIC:
+      *internal = tt::kItalic;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_VERTICAL_ALIGNMENT:
+      *internal = tt::kVerticalAlignment;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_WORD_SPACING:
+      *internal = tt::kWordSpacing;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_LETTER_SPACING:
+      *internal = tt::kLetterSpacing;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_WORD_BREAK:
+      *internal = tt::kWordBreak;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_BASELINE_OFFSET:
+      *internal = tt::kBaselineOffset;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SKEW:
+      *internal = tt::kTextSkew;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_TEXT_STROKE:
+      *internal = tt::kTextStrokeStyle;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_GRADIENT:
+      *internal = tt::kForegroundGradient;
+      break;
+    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SHADOWS:
+      *internal = tt::kTextShadowList;
+      break;
+    default:
+      return false;
+  }
+  return true;
+}
+}  // namespace
+
 textra_status_t TEXTRA_CALL textra_style_create(textra_style_t** out_style) {
   if (!out_style) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_style = nullptr;
@@ -307,79 +387,7 @@ textra_status_t TEXTRA_CALL textra_style_has_attribute(
     textra_bool_t* out_is_set) {
   if (!style || !out_is_set) return TEXTRA_STATUS_INVALID_ARGUMENT;
   tt::AttributeType internal;
-  switch (attribute) {
-    case TEXTRA_STYLE_ATTRIBUTE_FONT_DESCRIPTOR:
-      internal = tt::kFontDescriptor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE:
-      internal = tt::kTextSize;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SCALE:
-      internal = tt::kTextScale;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_COLOR:
-      internal = tt::kForegroundColor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_BACKGROUND_COLOR:
-      internal = tt::kBackgroundColor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_COLOR:
-      internal = tt::kDecorationColor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_TYPE:
-      internal = tt::kDecorationType;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_STYLE:
-      internal = tt::kDecorationStyle;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_THICKNESS_MULTIPLIER:
-      internal = tt::kDecorationThicknessMultiplier;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_ELEMENT_LENGTH:
-      internal = tt::kDecorationElementLength;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_GAP_LENGTH:
-      internal = tt::kDecorationGapLength;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_SIDE_MARGIN:
-      internal = tt::kDecorationSideMargin;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_BOLD:
-      internal = tt::kBold;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_ITALIC:
-      internal = tt::kItalic;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_VERTICAL_ALIGNMENT:
-      internal = tt::kVerticalAlignment;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_WORD_SPACING:
-      internal = tt::kWordSpacing;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_LETTER_SPACING:
-      internal = tt::kLetterSpacing;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_WORD_BREAK:
-      internal = tt::kWordBreak;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_BASELINE_OFFSET:
-      internal = tt::kBaselineOffset;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SKEW:
-      internal = tt::kTextSkew;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_STROKE:
-      internal = tt::kTextStrokeStyle;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_GRADIENT:
-      internal = tt::kForegroundGradient;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SHADOWS:
-      internal = tt::kTextShadowList;
-      break;
-    default:
-      return TEXTRA_STATUS_UNSUPPORTED;
-  }
+  if (!ToAttributeType(attribute, &internal)) return TEXTRA_STATUS_UNSUPPORTED;
   *out_is_set = style->impl.HasAttribute(internal);
   return TEXTRA_STATUS_OK;
 }
@@ -388,79 +396,7 @@ textra_status_t TEXTRA_CALL textra_style_unset_attribute(
     textra_style_t* style, textra_style_attribute_t attribute) {
   if (!style) return TEXTRA_STATUS_INVALID_ARGUMENT;
   tt::AttributeType internal;
-  switch (attribute) {
-    case TEXTRA_STYLE_ATTRIBUTE_FONT_DESCRIPTOR:
-      internal = tt::kFontDescriptor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE:
-      internal = tt::kTextSize;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SCALE:
-      internal = tt::kTextScale;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_COLOR:
-      internal = tt::kForegroundColor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_BACKGROUND_COLOR:
-      internal = tt::kBackgroundColor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_COLOR:
-      internal = tt::kDecorationColor;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_TYPE:
-      internal = tt::kDecorationType;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_STYLE:
-      internal = tt::kDecorationStyle;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_THICKNESS_MULTIPLIER:
-      internal = tt::kDecorationThicknessMultiplier;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_ELEMENT_LENGTH:
-      internal = tt::kDecorationElementLength;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_GAP_LENGTH:
-      internal = tt::kDecorationGapLength;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_DECORATION_SIDE_MARGIN:
-      internal = tt::kDecorationSideMargin;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_BOLD:
-      internal = tt::kBold;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_ITALIC:
-      internal = tt::kItalic;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_VERTICAL_ALIGNMENT:
-      internal = tt::kVerticalAlignment;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_WORD_SPACING:
-      internal = tt::kWordSpacing;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_LETTER_SPACING:
-      internal = tt::kLetterSpacing;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_WORD_BREAK:
-      internal = tt::kWordBreak;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_BASELINE_OFFSET:
-      internal = tt::kBaselineOffset;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SKEW:
-      internal = tt::kTextSkew;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_STROKE:
-      internal = tt::kTextStrokeStyle;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_GRADIENT:
-      internal = tt::kForegroundGradient;
-      break;
-    case TEXTRA_STYLE_ATTRIBUTE_TEXT_SHADOWS:
-      internal = tt::kTextShadowList;
-      break;
-    default:
-      return TEXTRA_STATUS_UNSUPPORTED;
-  }
+  if (!ToAttributeType(attribute, &internal)) return TEXTRA_STATUS_UNSUPPORTED;
   tt::Style defaults;
   switch (attribute) {
     case TEXTRA_STYLE_ATTRIBUTE_FONT_DESCRIPTOR:
@@ -534,7 +470,7 @@ textra_status_t TEXTRA_CALL textra_style_unset_attribute(
       style->impl.SetForegroundGradient(nullptr);
       break;
     case TEXTRA_STYLE_ATTRIBUTE_TEXT_SHADOWS:
-      style->impl.SetTextShadowList({});
+      style->impl.GetImpl().text_shadow_list_.clear();
       break;
   }
   style->impl.GetImpl().flag_ &= ~(tt::AttrType{1} << internal);
@@ -554,7 +490,10 @@ textra_status_t TEXTRA_CALL textra_style_clone(const textra_style_t* source,
   if (!out_style) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_style = nullptr;
   if (!source) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  *out_style = Clone(source).release();
+  auto result = std::make_unique<textra_style>();
+  result->impl = source->impl;
+  result->typeface = source->typeface;
+  *out_style = result.release();
   return TEXTRA_STATUS_OK;
 }
 
@@ -629,7 +568,9 @@ textra_status_t TEXTRA_CALL textra_style_set_text_shadows(
     result.push_back(
         {tt::TTColor(v.argb), {v.offset_x, v.offset_y}, v.blur_radius});
   }
-  style->impl.SetTextShadowList(result);
+  auto& impl = style->impl.GetImpl();
+  impl.text_shadow_list_ = std::move(result);
+  impl.flag_ |= tt::Style::TextShadowListFlag;
   return TEXTRA_STATUS_OK;
 }
 

@@ -27,12 +27,14 @@ the implementation checks every shared value and width at compile time.
 Published widths and numbers must not be changed or reused.
 
 Set `backend` explicitly for self-rendering. Native construction and layout
-options may use zero to select the compiled native platform. The four font sources and the drawing canvas must
-match the layout backend exactly, including the native/self-rendering variants.
-Mismatches return `TEXTRA_STATUS_BACKEND_MISMATCH`; an unbuilt combination returns
-`TEXTRA_STATUS_UNSUPPORTED`. For C++, keep the existing I* interfaces and smart
-pointer ownership, and construct matching objects through PlatformHelper.
-C++ callers supplying custom I* implementations are responsible for compatibility.
+options may use zero to select the compiled native platform. The four font
+sources must match the layout backend, including the native/self-rendering
+variants. Creation and layout report detected backend mismatches through
+`TEXTRA_STATUS_BACKEND_MISMATCH`; an unavailable combination returns
+`TEXTRA_STATUS_UNSUPPORTED`. During drawing, both C and C++ callers are
+responsible for supplying a canvas compatible with all font and layout resources.
+For C++, keep the existing I* interfaces and smart pointer ownership, and
+construct matching objects through PlatformHelper.
 
 `PlatformHelper::IsBackendAvailable` checks compiled capabilities;
 `TextLayout::Preload` additionally checks runtime shaping dependencies. Skia and
@@ -159,12 +161,21 @@ OHOS forward settings through their native paths; the current HarfBuzz and LVGL
 paths do not consume this list, matching their C++ behavior. Unsupported tags
 are not emulated by the C wrapper.
 
+## Paragraph style queries
+
+Both APIs query layout attributes from the appended run and paint attributes
+from the current style ranges, including edits and save/restore. Run ranges are
+half-open. An explicit empty shadow list clears inherited shadows in both APIs.
+Restoring an empty style stack is a no-op; the C API returns OK and preserves
+the existing layout state. C API style getters still return owned copies.
+
 ## Cached continuation positions
 
 After successful general layout, `textra_text_context_save_position` returns an
 owned, immutable position. It preserves the exact continuation state, including
-control runs that have no character offset. It retains the paragraph and engine,
-but does not retain the context or region and does not prevent paragraph edits.
+control runs that have no character offset. The token borrows its paragraph and
+engine, and is independent of the context and region. Callers keep the paragraph
+and engine alive and the paragraph unchanged whenever reusing the token.
 Single-line layout does not support continuation positions.
 
 `textra_text_context_restore_position` restores into the original context or
@@ -184,15 +195,16 @@ textra_text_layout_layout(layout, paragraph, region, context, &flow);
 textra_layout_position_destroy(position);
 ```
 
-Paragraph edits invalidate previously saved positions. Restoring an invalid
-position, or restoring with different features, returns `INVALID_STATE` without
-changing the destination context. Saving from an outdated context also fails.
-The position remains safe to destroy after invalidation. Paragraph edits still
-return `BUSY` while regions or active continuation contexts refer to its runs;
-a cached position alone does not add that restriction.
+Paragraph edits are not versioned or locked by regions, contexts or positions.
+The caller discards affected results and continuation state before changing a
+paragraph. Restoring checks the current engine/features binding and layout
+validity; a mismatch returns `INVALID_STATE` without changing the destination
+context. Returning to a compatible binding permits reuse of an unchanged
+paragraph's cached position. The token itself may be destroyed independently
+and does not extend the lifetime of its borrowed paragraph or engine.
 
-Resetting a context releases its continuation, not external positions or layout
-results. Features may be changed after reset while old results remain alive;
+Resetting a context clears its borrowed continuation references, leaving
+external positions and layout results intact. Features may change after reset;
 old results do not read the context's current features. Layout/draw callbacks
 must not reenter layout, mutate its inputs or save/restore positions.
 
@@ -215,20 +227,28 @@ Configuration records and callback tables may be released after creation, but
 userdata and callback code must outlive every dependent result/cache.
 On successful construction, the adapter owns the opaque object and calls its
 destroy callback exactly once after its final reference is released.
-Reference increments are internal: layouts, descriptors, paragraphs and
-layout results retain their dependencies automatically. No public retain
-functions are declared or exported. Each returned owned handle is released
-once by its caller; internal dependencies may extend the object lifetime. Failure
-leaves the object with the caller. A matching callback returns one owned native
-face, or NULL for no match. The face is released through the copied Typeface
+Reference increments are internal for owned font, style and callback resources.
+Paragraphs retain copied style/typeface/delegate resources but borrow their
+shaping engine. Regions own their lines and borrow contributing paragraphs and
+engines; contexts and position tokens also borrow those objects. The caller keeps
+them alive and unchanged while querying/drawing results or using continuation
+state. Clear/destroy regions and reset/destroy contexts before releasing their
+paragraphs; destroy shaped paragraphs before their engines. Cached position
+tokens do not keep either object alive and must not be reused after either is
+destroyed. `textra_text_line_get_paragraph` explicitly returns an owned reference
+to a still-live contributing paragraph; release that reference normally.
+No public retain functions are declared or exported. Each returned owned handle
+is released once by its caller. Failure leaves the object with the caller.
+A matching callback returns one owned native face, or NULL for no match. The
+face is released through the copied Typeface
 destroy callback. Font bytes and native font outputs are borrowed until the
 face is destroyed; Canvas paint/path/text/array inputs are call-borrowed.
 Inline-object drawing uses `textra_run_callbacks_t.draw`; Canvas does not expose
 separate run-delegate or background-delegate callbacks.
 
 Userdata is borrowed. The host must keep it and the callback module alive for
-all dependent objects, including fonts retained by layout results and shape
-caches. Clear caches when releasing the final host resources. There is no
+all dependent objects, including fonts used by layout results or retained in
+shaping caches. Clear caches when releasing the final host resources. There is no
 implicit global userdata ownership or unregister-time cleanup. Mutable native
 instances require external synchronization. Callbacks are synchronous and must
 not throw C++ exceptions.

@@ -29,9 +29,10 @@
  * arrays.
  * - All create/clone/get-handle calls return an owned reference unless stated
  *   otherwise. On failure, handle outputs are NULL. destroy(NULL) is a no-op.
- *   destroy releases one reference; dependencies can keep the object alive.
+ *   destroy releases one reference. Style/font resources retain dependencies
+ *   as documented; regions, contexts and positions borrow paragraphs/engines.
  *   Output pointers are required unless explicitly documented as optional.
- *   Dependencies retain resources internally; there is no public retain API.
+ *   Callers manage borrowed lifetimes; there is no public retain API.
  *   Boolean inputs accept only FALSE/TRUE.
  * - Non-handle outputs are unchanged on failure except documented size queries.
  *   Input buffers are borrowed for the call and copied if retained, unless a

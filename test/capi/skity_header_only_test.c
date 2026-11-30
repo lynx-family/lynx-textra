@@ -182,7 +182,8 @@ int main(int argc, char** argv) {
   canvas.native_canvas = native_canvas;
   OK(textra_skity_canvas_callbacks_initialize(&canvas));
   draw_scene(&canvas, &face);
-  bytes = skity_bitmap_get_row_bytes(bitmap) * skity_bitmap_get_height(bitmap);
+  bytes = (size_t)skity_bitmap_get_row_bytes(bitmap) *
+          skity_bitmap_get_height(bitmap);
   pixels = (unsigned char*)skity_bitmap_get_pixels(bitmap);
   first = (unsigned char*)malloc(bytes);
   CHECK(first);
