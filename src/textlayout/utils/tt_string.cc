@@ -49,7 +49,8 @@ void TTString::AppendString(const char* data, uint32_t length) {
   utf8_to_char_vec_.reserve(utf8_to_char_vec_.size() + length);
   char_to_utf8_vec_.reserve(char_to_utf8_vec_.size() + length);
   auto current_char_pos = this->GetCharCount();
-  for (uint32_t idx = 0; idx < length; idx++) {
+  uint32_t idx = 0;
+  for (; idx < length && data[idx] != '\0'; ++idx) {
     if (base::IsUtf8CharStart(data + idx)) {
       char_to_utf8_vec_.push_back(idx + Length());
       current_char_pos++;
@@ -57,7 +58,7 @@ void TTString::AppendString(const char* data, uint32_t length) {
     utf8_to_char_vec_.emplace_back(current_char_pos - 1);
   }
   char_to_utf8_vec_.shrink_to_fit();
-  string_ += data;
+  string_.append(data, idx);
 }
 std::u32string TTString::ToUTF32() const {
   const auto* start = Data() + CharPosToUtf8Pos(0);
