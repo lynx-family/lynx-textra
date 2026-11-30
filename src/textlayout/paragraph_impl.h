@@ -78,9 +78,7 @@ class ParagraphImpl : public Paragraph {
                                uint32_t char_count) const override {
     return GetContent(start_char, char_count).ToString();
   }
-  void SetParagraphStyle(const ParagraphStyle* paragraph_style) override {
-    paragraph_style_ = paragraph_style->GetImpl();
-  }
+  void SetParagraphStyle(const ParagraphStyle* paragraph_style) override;
   using Paragraph::AddTextRun;
   void AddTextRun(const Style* style, const char* content,
                   uint32_t length) override {
@@ -104,6 +102,7 @@ class ParagraphImpl : public Paragraph {
                          uint32_t len) const override;
   void SaveStyle() override;
   void RestoreStyle() override;
+  bool HasSavedStyle() const;
   float GetMaxIntrinsicWidth() const override;
   float GetMinIntrinsicWidth() const override;
 
@@ -192,6 +191,10 @@ class ParagraphImpl : public Paragraph {
 #endif
 
  protected:
+  // The caller must validate the nonempty UTF-8 input before appending.
+  void AppendValidatedTextRun(const StyleImpl& style, const char* content,
+                              uint32_t length);
+
   ParagraphStyleImpl paragraph_style_;
   ParagraphStyle paragraph_style_wrapper_;
   bool style_transformed_;

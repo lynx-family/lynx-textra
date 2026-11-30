@@ -35,9 +35,10 @@ typedef struct textra_line_layout_event {
  * mutation. region is borrowed and allows read-only queries of appended lines.
  * get_ranges may invoke the supplied writer, but no other layout operations.
  * Input top is proposed line top; output top must be finite and >= input top.
- * No emitted ranges means no horizontal space at that top. on_line initializes
- * inout_flow to NORMAL; callback may set a defined flow value, independently of
- * its returned API status. Unknown flow values return UNSUPPORTED.
+ * No emitted ranges stops the region without consuming the current line.
+ * on_line initializes inout_flow to NORMAL; callback may set a defined flow
+ * independently of its returned API status. Unknown flow values return
+ * UNSUPPORTED.
  */
 typedef struct textra_layout_page_callbacks {
   uint32_t struct_size;

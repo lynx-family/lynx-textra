@@ -74,6 +74,7 @@ class L_EXPORT Paragraph {
   virtual void ApplyStyleInRange(const Style& style, uint32_t start,
                                  uint32_t len) const = 0;
   virtual void SaveStyle() = 0;
+  // GENERAL: restoring an empty saved-style stack is a no-op.
   virtual void RestoreStyle() = 0;
   virtual float GetMaxIntrinsicWidth() const = 0;
   virtual float GetMinIntrinsicWidth() const = 0;
@@ -84,6 +85,9 @@ class L_EXPORT Paragraph {
 
   /**
    * @brief Query character style by char index
+   * Layout attributes come from the appended run; paint attributes include
+   * current range edits and save/restore. Run ranges are half-open. For GENERAL
+   * paragraphs, an out-of-range index resets the output style to its defaults.
    * @param char_idx the index of character in paragraph
    * @param style A Style object to store the query result
    */

@@ -365,6 +365,7 @@ class StyleManager {
   }
   void SaveStyle();
   void RestoreStyle();
+  bool HasSavedStyle() const { return !style_state_stack_.empty(); }
 
   StyleImpl GetStyle(const uint32_t index) const;
   void GetStyleRange(StyleRange* style_range, uint32_t start_char,
