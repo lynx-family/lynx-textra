@@ -193,6 +193,8 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_style_copy_text_shadows(
     const textra_style_t* style, textra_text_shadow_t* buffer,
     uint32_t capacity, uint32_t* out_count);
 /* Shadow capacity/count are elements; NULL/zero is a successful size query.
+ * Setting NULL/zero stores an explicit empty list; unset_attribute restores
+ * inheritance.
  * BUFFER_TOO_SMALL updates out_count and writes no array elements.
  * Arbitrary C++ Painter objects and internal ShapeStyle caches are
  * intentionally not part of the C ABI; use colors/gradients/shadows for
