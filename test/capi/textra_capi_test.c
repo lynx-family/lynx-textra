@@ -137,7 +137,9 @@ static void test_font_features(void) {
 }
 
 static void test_context_shaper_cache(void) {
-  CHECK(textra_get_abi_version_major() == 2u);
+  CHECK(textra_get_abi_version_major() == 1u);
+  CHECK(textra_get_abi_version_minor() >= 2u);
+  textra_text_layout_clear_shape_cache();
   textra_text_context_t *first = NULL, *second = NULL;
   textra_shaper_cache_t* cache = (textra_shaper_cache_t*)1;
   OK(textra_text_context_create(&first));

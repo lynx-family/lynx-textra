@@ -15,6 +15,8 @@ namespace ttoffice {
 namespace tttext {
 
 struct ShaperCache {
+  static ShaperCache& ForContext(TTTextContext* context);
+
   explicit ShaperCache(bool thread_safe)
       : shape_cache_(thread_safe)
 #if defined(ENABLE_CTSHAPER) || defined(ENABLE_CTSHAPER_SKITY)

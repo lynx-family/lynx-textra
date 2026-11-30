@@ -38,7 +38,6 @@
 
 #include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
 #include "src/textlayout/shaper_cache.h"
-#include "src/textlayout/tttext_context_impl.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/u_8_string.h"
 
@@ -446,15 +445,10 @@ CTFontRef ShaperCoreText::GetOrCreateSafeFont(const FontDescriptor& fd,
 #endif
 
   const ShapeStyle cache_key(fd, text_size);
-  auto* shaper_cache =
-      context_ != nullptr ? context_->GetImpl().GetShaperCache() : nullptr;
-  auto* cache =
-      shaper_cache != nullptr ? &shaper_cache->system_font_cache_ : nullptr;
+  auto& cache = ShaperCache::ForContext(context_).system_font_cache_;
   CoreTextFontCache::Epoch epoch = 0;
-  if (cache != nullptr) {
-    if (auto font = cache->Find(cache_key, &epoch)) {
-      return font;
-    }
+  if (auto font = cache.Find(cache_key, &epoch)) {
+    return font;
   }
 
   CTFontRef base_font = nullptr;
@@ -513,8 +507,7 @@ CTFontRef ShaperCoreText::GetOrCreateSafeFont(const FontDescriptor& fd,
     return nullptr;
   }
 
-  return cache != nullptr ? cache->AddToCache(cache_key, safe_font, epoch)
-                          : safe_font;
+  return cache.AddToCache(cache_key, safe_font, epoch);
 }
 
 void ShaperCoreText::ProcessBidirection(const char32_t* text, uint32_t length,

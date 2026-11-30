@@ -103,12 +103,9 @@ ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
   const ShapeKey key(text, length, shape_style, rtl, backend_,
                      font_collection_.typeface_cache_,
                      context_ && context_->IsAndroidMetricsRound());
-  auto* shaper_cache =
-      context_ != nullptr ? context_->GetImpl().GetShaperCache() : nullptr;
-  auto* cache =
-      shaper_cache != nullptr && !context_->GetImpl().IsShapeCacheDisabled()
-          ? &shaper_cache->shape_cache_
-          : nullptr;
+  auto* cache = context_ && context_->GetImpl().IsShapeCacheDisabled()
+                    ? nullptr
+                    : &ShaperCache::ForContext(context_).shape_cache_;
   ShapeCache::Epoch cache_epoch = 0;
   auto result = cache != nullptr ? cache->Find(key, &cache_epoch) : nullptr;
   if (result == nullptr) {

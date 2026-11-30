@@ -149,6 +149,8 @@ void TestSharedShaperCache() {
   };
   auto result = shape(first);
   CHECK(result && shape(second) == result);
+  textra_text_layout_clear_shape_cache();
+  CHECK(shape(second) == result);
   OK(textra_text_context_clear_font_cache(first));
   CHECK(shape(second) == result);
   OK(textra_text_context_clear_shape_cache(first));

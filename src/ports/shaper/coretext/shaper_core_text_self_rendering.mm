@@ -33,7 +33,6 @@
 
 #include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
 #include "src/textlayout/shaper_cache.h"
-#include "src/textlayout/tttext_context_impl.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/u_8_string.h"
 
@@ -150,7 +149,7 @@ bool ShaperCoreTextSelfRendering::FontCoversStringRangeExactly(
 
 ShaperCoreTextSelfRendering::ShaperCoreTextSelfRendering(
     FontmgrCollection& font_collection) noexcept
-    : TTShaper(font_collection) {};
+    : TTShaper(font_collection){};
 
 ShaperCoreTextSelfRendering::~ShaperCoreTextSelfRendering() = default;
 
@@ -205,14 +204,10 @@ CTFontRef ShaperCoreTextSelfRendering::CreateSafeFontWithOrderedFamilyList(
 CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
     const FontDescriptor& fd, float text_size) const {
   const ShapeStyle cache_key(fd, text_size);
-  auto* shaper_cache =
-      context_ != nullptr ? context_->GetImpl().GetShaperCache() : nullptr;
-  auto* cache = shaper_cache != nullptr ? &shaper_cache->font_cache_ : nullptr;
+  auto& cache = ShaperCache::ForContext(context_).font_cache_;
   CoreTextFontCache::Epoch epoch = 0;
-  if (cache != nullptr) {
-    if (auto font = cache->Find(cache_key, &epoch)) {
-      return font;
-    }
+  if (auto font = cache.Find(cache_key, &epoch)) {
+    return font;
   }
 
   CTFontRef base_font = nullptr;
@@ -284,8 +279,7 @@ CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
     return nullptr;
   }
 
-  return cache != nullptr ? cache->AddToCache(cache_key, safe_font, epoch)
-                          : safe_font;
+  return cache.AddToCache(cache_key, safe_font, epoch);
 }
 
 void ShaperCoreTextSelfRendering::ProcessBidirection(
@@ -297,7 +291,7 @@ void ShaperCoreTextSelfRendering::ProcessBidirection(
 
 class CTShapingResult : public PlatformShapingResultReader {
  public:
-  CTShapingResult() {};
+  CTShapingResult(){};
 
  public:
   uint32_t GlyphCount() const override {

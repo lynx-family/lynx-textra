@@ -250,6 +250,10 @@ textra_text_layout_preload(textra_rendering_backend_t backend) {
                                                     : TEXTRA_STATUS_UNSUPPORTED;
 }
 
+void TEXTRA_CALL textra_text_layout_clear_shape_cache(void) {
+  tt::TextLayout::ClearShapeCache();
+}
+
 textra_status_t TEXTRA_CALL
 textra_layout_region_create(const textra_layout_region_options_t* options,
                             textra_layout_region_t** out_region) {

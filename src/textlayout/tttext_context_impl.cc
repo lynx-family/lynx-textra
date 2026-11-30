@@ -81,6 +81,14 @@ TTTextContext::TTTextContext() : impl_(std::make_unique<TTTextContextImpl>()) {}
 
 TTTextContext::~TTTextContext() = default;
 
+ShaperCache& ShaperCache::ForContext(TTTextContext* context) {
+  auto* cache = context ? context->GetImpl().GetShaperCache() : nullptr;
+  if (cache) return *cache;
+  // Shapers can run during static initialization and teardown.
+  static auto* const global_cache = new ShaperCache(true);
+  return *global_cache;
+}
+
 std::shared_ptr<ShaperCache> TTTextContext::CreateShaperCache(
     bool thread_safe) {
   return std::make_shared<ShaperCache>(thread_safe);

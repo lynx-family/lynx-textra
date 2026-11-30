@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 #include <textra/font_info.h>
+#include <textra/platform_helper.h>
 
 #include <thread>
 
@@ -337,21 +338,61 @@ TEST(ShapeCache, ContextOnlyOwnsExplicitlyAssignedCache) {
   EXPECT_TRUE(cache.expired());
 }
 
-TEST(ShapeCache, NullCacheDisablesCaching) {
+TEST(ShapeCache, UnboundShapersShareTheGlobalCache) {
   TTTextContext context;
-  context.SetShaperCache(TTTextContext::CreateShaperCache());
   CacheTestShaper shaper;
-  shaper.SetContext(context);
   ShapeStyle style(FontDescriptor(), 12.f);
-  auto cached = shaper.ShapeText(U"uncached", 8, &style, false);
+  const auto shape = [&] {
+    return shaper.ShapeText(U"global", 6, &style, false);
+  };
+  auto global = shape();
+  shaper.SetContext(context);
+  EXPECT_EQ(shape(), global);
+  context.EnableFeature(kDisableShapeCache, true);
+  EXPECT_NE(shape(), global);
+  context.EnableFeature(kDisableShapeCache, false);
+
+  auto cache = TTTextContext::CreateShaperCache();
+  context.SetShaperCache(cache);
+  auto local = shape();
+  EXPECT_NE(local, global);
   context.SetShaperCache(nullptr);
-  auto first = shaper.ShapeText(U"uncached", 8, &style, false);
-  EXPECT_NE(first, cached);
-  EXPECT_NE(shaper.ShapeText(U"uncached", 8, &style, false), first);
-  EXPECT_EQ(shaper.shape_count, 3u);
+  EXPECT_EQ(shape(), global);
   TextLayout::ClearShapeCache(context);
+  auto next = shape();
+  EXPECT_NE(next, global);
+  TextLayout::ClearShapeCache();
+  EXPECT_NE(shape(), next);
+  context.SetShaperCache(cache);
+  EXPECT_EQ(shape(), local);
+}
+
+#if defined(TTTEXT_OS_MAC) && defined(ENABLE_CTSHAPER)
+TEST(ShapeCache, GlobalClearPreservesSystemFontsAndEvictsSelfRenderingFonts) {
+  TTTextContext context;
+  TextLayout::ClearFontCache(context);
+  context.EnableFeature(kDisableShapeCache, true);
+  auto& cache = ShaperCache::ForContext(&context);
+  FontmgrCollection fonts(PlatformHelper::CreateFontManager());
+  ShapeStyle style(FontDescriptor(), 12.f);
+  for (auto backend :
+       {RenderingBackend::kMacOS, RenderingBackend::kMacOSSelfRendering}) {
+    auto shaper = TTShaper::CreateShaper(&fonts, backend);
+    shaper->SetContext(context);
+    ASSERT_GT(shaper->ShapeText(U"abc", 3, &style, false)->GlyphCount(), 0u);
+  }
+  CoreTextFontCache::Epoch epoch = 0;
+  auto self_rendering_font = cache.font_cache_.Find(style, &epoch);
+  ASSERT_NE(self_rendering_font, nullptr);
+  CFRelease(self_rendering_font);
+  TextLayout::ClearShapeCache();
+  EXPECT_EQ(cache.font_cache_.Find(style, &epoch), nullptr);
+  auto system_font = cache.system_font_cache_.Find(style, &epoch);
+  ASSERT_NE(system_font, nullptr);
+  CFRelease(system_font);
   TextLayout::ClearFontCache(context);
 }
+#endif
 
 #if defined(ENABLE_CTSHAPER) || defined(ENABLE_CTSHAPER_SKITY)
 TEST_P(ShapeCacheTest, ClearsShapingAndFontCachesIndependently) {

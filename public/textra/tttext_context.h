@@ -92,15 +92,16 @@ class L_EXPORT TTTextContext {
 
   void EnableFeature(FeatureOption feature_option, bool value);
 
-  // Contexts start without a cache. Creates opaque shaping and font caches
-  // without locking by default. Use thread_safe=true when sharing a cache
-  // across threads; this does not make the contexts thread-safe.
+  // Creates a cache for shaping results and platform fonts. Use
+  // thread_safe=true when sharing a cache across threads. Operations on each
+  // context still require external serialization.
   static std::shared_ptr<ShaperCache> CreateShaperCache(
       bool thread_safe = false);
 
   // Shared caches require the same fonts, shaper type and shaping settings.
-  // Configure before layout. Passing nullptr disables caching.
+  // Configure before layout. Passing nullptr restores the default global cache.
   void SetShaperCache(std::shared_ptr<ShaperCache> cache);
+  // Returns the attached cache, or nullptr when using the global cache.
   std::shared_ptr<ShaperCache> GetShaperCache() const;
 
   // Layout state getters/setters

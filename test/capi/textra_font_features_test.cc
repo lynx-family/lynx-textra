@@ -203,10 +203,10 @@ int main() {
         auto a = RenderCpp(cpp, backend, font, cache, cases[index], single);
         auto b =
             RenderC(c, options.backend, font, c_cache, cases[index], single);
-        auto uncached =
+        auto global =
             RenderC(c, options.backend, font, nullptr, cases[index], single);
         Equal(a, b);
-        Equal(b, uncached);
+        Equal(b, global);
         outputs.push_back(std::move(b));
         ++comparisons;
       }
@@ -218,6 +218,7 @@ int main() {
     textra_shaper_cache_destroy(c_cache);
     textra_text_layout_destroy(c);
   }
+  tt::TextLayout::ClearShapeCache();
   CFRelease(font);
   std::printf("OpenType C/C++ pixel, metric and cache comparisons passed: %u\n",
               comparisons);

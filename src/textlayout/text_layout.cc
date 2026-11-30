@@ -19,7 +19,6 @@
 #include "src/textlayout/style/style_manager.h"
 #include "src/textlayout/text_layout_impl.h"
 #include "src/textlayout/tt_shaper.h"
-#include "src/textlayout/tttext_context_impl.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/log_util.h"
 #include "src/textlayout/utils/u_8_string.h"
@@ -46,16 +45,20 @@ bool TextLayout::Preload(RenderingBackend backend) {
   return TTShaper::Preload(backend);
 }
 
+void TextLayout::ClearShapeCache() {
+  auto& cache = ShaperCache::ForContext(nullptr);
+  cache.ClearShapeCache();
+#if defined(ENABLE_CTSHAPER)
+  cache.font_cache_.Clear();
+#endif
+}
+
 void TextLayout::ClearShapeCache(TTTextContext& context) {
-  if (auto* cache = context.GetImpl().GetShaperCache()) {
-    cache->ClearShapeCache();
-  }
+  ShaperCache::ForContext(&context).ClearShapeCache();
 }
 
 void TextLayout::ClearFontCache(TTTextContext& context) {
-  if (auto* cache = context.GetImpl().GetShaperCache()) {
-    cache->ClearFontCache();
-  }
+  ShaperCache::ForContext(&context).ClearFontCache();
 }
 
 LayoutResult TextLayout::LayoutEx(Paragraph* para, LayoutRegion* page,
