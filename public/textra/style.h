@@ -392,6 +392,7 @@ class L_EXPORT Style {
    * the list.
    *
    * Value: std::vector<TextShadow>, default empty vector (no shadows).
+   * Setting an empty list explicitly clears inherited shadows.
    *
    * @see TextShadow struct for individual shadow properties.
    */

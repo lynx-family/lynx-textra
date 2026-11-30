@@ -7,13 +7,13 @@
 
 #include <textra/capi/textra_layout_page_listener.h>
 
-/* Region owns lines and retains all contributing paragraphs, engine resources
- * and delegates. It prevents paragraph edits and fresh layout of an already
- * referenced paragraph. Appending continuation with the same engine/context
- * is the only permitted layout of that paragraph while regions reference it.
- * Clear drops lines/dependency references and resets measured size/overflow,
- * retaining dimensions, line pitch and callbacks. A continuation context can
- * still retain/lock its paragraph until reset or completion.
+/* Region owns lines and borrows every contributing paragraph and engine.
+ * The caller keeps them alive and unchanged while the lines are in use.
+ * Continuation may append with the same engine/features; discard old results
+ * before editing or rebinding a contributing paragraph. These requirements
+ * are caller-managed; the region does not retain or lock paragraphs/engines.
+ * Clear drops lines and resets measured size/overflow, retaining dimensions,
+ * line pitch and callbacks. Contexts and cached positions remain independent.
  *
  * Layout errors may leave partial lines in a region and advance its context;
  * after failure clear the region and reset the context before reuse. Previously

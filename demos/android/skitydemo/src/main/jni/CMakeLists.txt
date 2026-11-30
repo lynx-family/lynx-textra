@@ -17,6 +17,7 @@ add_library(skity_demo SHARED
 
 set(textlayout_root_path ${PROJECT_SOURCE_DIR}/../../../../../..)
 target_include_directories(skity_demo PRIVATE
+        ${textlayout_root_path}
         ${textlayout_root_path}/third_party/icu/source/common
         ${textlayout_root_path}/public
 )

@@ -22,6 +22,7 @@
 #include <limits>
 #include <memory>
 #include <new>
+#include <optional>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -29,6 +30,7 @@
 
 #include "src/capi/textra_backend_adapters.h"
 #include "src/capi/textra_platform_internal.h"
+#include "src/textlayout/style_attributes.h"
 
 namespace textra_capi {
 namespace tt = ttoffice::tttext;
@@ -124,7 +126,6 @@ inline void Fail(textra_status_t status) {
 
 struct textra_canvas : textra_capi::RefCounted {
   std::unique_ptr<textra_capi::tt::ICanvasHelper> impl;
-  uint32_t backend = 0;
 };
 struct textra_typeface : textra_capi::RefCounted {
   std::shared_ptr<textra_capi::tt::IFontManager> manager;
@@ -169,80 +170,50 @@ struct textra_paragraph_style : textra_capi::RefCounted {
   textra_capi::Ref<textra_run_delegate> ellipsis;
   bool break_allowed = false;
 };
-struct textra_text_layout : textra_capi::RefCounted {
+namespace textra_capi {
+struct ParagraphStyleSnapshot {
+  Ref<textra_typeface> typeface;
+  Ref<textra_run_delegate> ellipsis;
+  tt::Indent indent;
+  bool break_allowed = false;
+};
+}  // namespace textra_capi
+struct textra_text_layout {
   textra_capi::tt::FontmgrCollection fonts;
   std::unique_ptr<textra_capi::tt::TextLayout> impl;
   uint32_t backend = 0;
 };
-namespace textra_capi {
-struct StyleSpan {
-  uint32_t start, end;
-  tt::Style style;
-};
-void Overlay(tt::Style& destination, const tt::Style& source);
-tt::Style EffectiveStyle(const textra_paragraph*, uint32_t index);
-}  // namespace textra_capi
 struct textra_paragraph : textra_capi::RefCounted {
-  std::unique_ptr<textra_capi::tt::Paragraph> impl;
-  textra_capi::Ref<textra_paragraph_style> style;
+  textra_text_layout* engine = nullptr;
+  std::unique_ptr<textra_capi::ParagraphStyleSnapshot> style;
+  textra_capi::Ref<textra_typeface> first_typeface;
   std::vector<textra_capi::Ref<textra_typeface>> typefaces;
-  std::vector<std::shared_ptr<textra_capi::Delegate>> delegates;
-  textra_capi::Ref<textra_text_layout> single_engine;
-  uint32_t locks = 0;
-  uint64_t revision = 0;
-  std::vector<textra_capi::StyleSpan> spans;
-  std::vector<std::vector<textra_capi::StyleSpan>> saved_spans;
+  // Owned by the concrete handle, which embeds its core paragraph.
+  textra_capi::tt::Paragraph* impl = nullptr;
+  std::array<bool, 7> features{};
   bool valid_layout = false;
-  const void* metrics_region = nullptr;
   bool has_text = false;
 };
-struct textra_text_context : textra_capi::RefCounted {
+struct textra_text_context {
   textra_capi::tt::TTTextContext impl;
   std::array<bool, 7> features{{true, false, true, false, false, false, false}};
-  textra_capi::Ref<textra_paragraph> paragraph;
-  textra_capi::Ref<textra_text_layout> engine;
-  uint64_t revision = 0;
+  textra_paragraph* paragraph = nullptr;
+  textra_text_layout* engine = nullptr;
   uint32_t position = 0;
   bool used = false;
-  bool locked = false;
   bool failed = false;
   bool bottom_explicit = false;
-  std::weak_ptr<int> previous_region;
-  ~textra_text_context();
-  void Unbind();
+  uint64_t previous_region_id = 0;
 };
-struct textra_layout_position : textra_capi::RefCounted {
-  textra_capi::Ref<textra_paragraph> paragraph;
-  textra_capi::Ref<textra_text_layout> engine;
+struct textra_layout_position {
+  textra_paragraph* paragraph = nullptr;
+  textra_text_layout* engine = nullptr;
   std::array<bool, 7> features;
   std::pair<uint32_t, uint32_t> position;
-  uint64_t revision = 0;
   uint32_t codepoint_offset = 0;
 };
 namespace textra_capi {
-struct Dependency {
-  Ref<textra_paragraph> paragraph;
-  Ref<textra_text_layout> engine;
-  Dependency(textra_paragraph* p, textra_text_layout* e)
-      : paragraph(p), engine(e) {
-    ++p->locks;
-  }
-  ~Dependency() { --paragraph->locks; }
-};
-class Region;
-}  // namespace textra_capi
-struct textra_layout_region : textra_capi::RefCounted {
-  std::shared_ptr<int> identity = std::make_shared<int>(0);
-  textra_layout_page_callbacks_t callbacks{};
-  void* userdata = nullptr;
-  bool adopted = false;
-  float width = 0, height = 0, pitch = 0;
-  uint32_t width_mode = 0, height_mode = 0;
-  std::vector<std::unique_ptr<textra_capi::Dependency>> dependencies;
-  std::unique_ptr<textra_capi::Region> impl;
-  ~textra_layout_region();
-};
-namespace textra_capi {
+uint64_t NextRegionId();
 class PageListener final : public tt::LayoutPageListener {
  public:
   textra_layout_region* owner;
@@ -254,14 +225,9 @@ class Region final : public tt::LayoutRegion {
  public:
   textra_layout_region* owner;
   PageListener listener;
-  explicit Region(textra_layout_region* o)
-      : tt::LayoutRegion(
-            o->width, o->height, static_cast<tt::LayoutMode>(o->width_mode),
-            static_cast<tt::LayoutMode>(o->height_mode), &listener),
-        owner(o),
-        listener(o) {
-    SetLinePitch(o->pitch);
-  }
+  float range_height_floor = 0;
+  explicit Region(textra_layout_region* o);
+  void Clear();
   std::vector<std::array<float, 2>> GetRangeList(float*, float, float,
                                                  float) override;
 };
@@ -271,6 +237,16 @@ class DrawerListener final : public tt::LayoutDrawerListener {
   uint32_t FetchThemeColor(tt::ThemeCategory, const tt::TTColor&) override;
 };
 }  // namespace textra_capi
+struct textra_layout_region {
+  uint64_t identity = textra_capi::NextRegionId();
+  textra_layout_page_callbacks_t callbacks{};
+  void* userdata = nullptr;
+  bool adopted = false;
+  float width = 0, height = 0, pitch = 0;
+  uint32_t width_mode = 0, height_mode = 0;
+  mutable std::optional<textra_capi::Region> impl;
+  ~textra_layout_region();
+};
 struct textra_layout_drawer : textra_capi::RefCounted {
   textra_capi::Ref<textra_canvas> canvas;
   textra_layout_drawer_callbacks_t callbacks{};
@@ -280,13 +256,6 @@ struct textra_layout_drawer : textra_capi::RefCounted {
   ~textra_layout_drawer();
 };
 namespace textra_capi {
-textra_status_t Editable(textra_paragraph* p, bool general = false);
-void Invalidate(textra_paragraph* p);
-std::unique_ptr<textra_paragraph_style> Clone(const textra_paragraph_style*);
-std::unique_ptr<textra_style> Clone(const textra_style*);
-textra_status_t CheckFonts(const textra_paragraph*, const textra_text_layout*);
-textra_status_t Draw(textra_layout_drawer*, const textra_layout_region*,
-                     const textra_paragraph*, uint32_t line,
-                     const textra_text_range_t*, float x, float y);
+textra_paragraph* GetParagraphHandle(tt::Paragraph* paragraph);
 }  // namespace textra_capi
 #endif  // SRC_CAPI_TEXTRA_INTERNAL_H_

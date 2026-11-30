@@ -176,15 +176,16 @@ inline int RunSkityBackendTest(
       CHECK(!std::memcmp(
           pixels.data(),
           static_cast<uint8_t*>(skity_bitmap_get_pixels(bitmap.get())), size));
+      OK(textra_text_context_reset(context));
       textra_paragraph_destroy(fallback);
     }
   }
   textra_layout_drawer_destroy(drawer);
   textra_text_context_destroy(context);
-  textra_text_layout_destroy(layout);
   textra_paragraph_destroy(paragraph);
   textra_style_destroy(style);
   textra_font_descriptor_destroy(descriptor);
+  textra_text_layout_destroy(layout);
   CFRelease(ct_font);
   textra_text_layout_clear_shape_cache();
   std::puts(backend == TEXTRA_RENDERING_BACKEND_SKITY

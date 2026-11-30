@@ -631,7 +631,6 @@ source_set("capi") {
     "capi/textra_callbacks.cc",
     "capi/textra_canvas_proxy.h",
     "capi/textra_common.cc",
-    "capi/textra_draw_adapter.cc",
     "capi/textra_drawer.cc",
     "capi/textra_enum_checks.h",
     "capi/textra_font.cc",
