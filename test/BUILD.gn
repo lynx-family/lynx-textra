@@ -211,18 +211,26 @@ if (is_mac) {
 
 executable("capi_test") {
   testonly = true
-  sources = [ "capi/textra_capi_test.c" ]
+  sources = [
+    "capi/textra_capi_test.c",
+    "capi/textra_draw_regression_test.c",
+    "capi/textra_layout_regression_test.c",
+    "capi/textra_style_regression_test.cc",
+    "capi/textra_wrap_regression_test.c",
+  ]
   deps = [ "//src:capi" ]
   if (is_mac) {
     frameworks = [
       "AppKit.framework",
       "CoreText.framework",
+      "CoreGraphics.framework",
     ]
   }
   if (is_ios) {
     frameworks = [
       "UIKit.framework",
       "CoreText.framework",
+      "CoreGraphics.framework",
       "CoreFoundation.framework",
       "Foundation.framework",
     ]

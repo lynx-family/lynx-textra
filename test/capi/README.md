@@ -20,6 +20,13 @@ SKITY_CORETEXT for manager ownership checks and requires CoreText shaping suppor
 Platform behavior and compiled-backend requirements are unchanged. Test targets
 are defined in `test/BUILD.gn`, not the production `src/BUILD.gn`.
 
+`capi_test` includes effective-style queries, C/C++ run-style comparisons,
+default-font ownership, versioned backend option prefixes, continuation binding
+isolation, and visible delegate callbacks. On Apple platforms it also runs
+native/self-rendering layout and wrap-around regressions. Style queries use the
+same effective paint attributes and run layout snapshots as C++; empty style
+restore is a no-op in both APIs. Partial-range drawing behavior is unchanged.
+
 ## Rendering comparisons
 
 `ios_comparison.hpp`, `mac_comparison.hpp` and `skity_comparison.hpp` compare

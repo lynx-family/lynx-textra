@@ -247,9 +247,9 @@ void CallbackCanvas::DrawArcTo(float start_x, float start_y, float mid_x,
 void CallbackCanvas::DrawText(const ITypefaceHelper* typeface, const char* text,
                               uint32_t text_bytes, float x, float y,
                               Painter* painter) {
-  auto face = static_cast<const CallbackTypeface*>(typeface);
   auto callback = callbacks_.draw_text;
   if (!callback) return;
+  auto face = static_cast<const CallbackTypeface*>(typeface);
   PaintView paint_view(painter);
   callback(userdata_, native_canvas_, face->NativeObject(), text, text_bytes, x,
            y, painter ? &paint_view.value : nullptr);
@@ -260,9 +260,9 @@ void CallbackCanvas::DrawGlyphs(const ITypefaceHelper* typeface,
                                 const char* text, uint32_t text_bytes,
                                 float origin_x, float origin_y, float* x,
                                 float* y, Painter* painter) {
-  auto face = static_cast<const CallbackTypeface*>(typeface);
   auto callback = callbacks_.draw_glyphs;
   if (!callback) return;
+  auto face = static_cast<const CallbackTypeface*>(typeface);
   PaintView paint_view(painter);
   callback(userdata_, native_canvas_, face->NativeObject(), glyph_count, glyphs,
            text, text_bytes, origin_x, origin_y, x, y,
@@ -309,13 +309,33 @@ void CallbackCanvas::DrawRoundRect(float left, float top, float right,
 textra_status_t TEXTRA_CALL textra_canvas_create(
     const textra_canvas_options_t* options, textra_canvas_t** out) {
   *out = nullptr;
-  auto resolved = *options;
-  resolved.backend =
-      static_cast<uint32_t>(tt::backend::ResolveBackend(options->backend));
+  if (!ValidStruct(options) ||
+      StructSize(options) < offsetof(textra_canvas_options_t, native_canvas) +
+                                sizeof(options->native_canvas))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  textra_canvas_options_t resolved{};
+  resolved.struct_size = sizeof(resolved);
+  resolved.backend = static_cast<uint32_t>(
+      tt::backend::ResolveBackend(TEXTRA_READ(options, backend, uint32_t{0})));
+  resolved.flags = TEXTRA_READ(options, flags, uint32_t{0});
+  resolved.native_canvas =
+      TEXTRA_READ(options, native_canvas, static_cast<void*>(nullptr));
+  resolved.callbacks =
+      TEXTRA_READ(options, callbacks,
+                  static_cast<const textra_backend_canvas_api_t*>(nullptr));
+  resolved.userdata =
+      TEXTRA_READ(options, userdata, static_cast<void*>(nullptr));
+  if (resolved.callbacks) {
+    if (!ValidStruct(resolved.callbacks) ||
+        StructSize(resolved.callbacks) < sizeof(uint32_t) * 2)
+      return TEXTRA_STATUS_INVALID_ARGUMENT;
+    if (TEXTRA_READ(resolved.callbacks, version, uint32_t{0}) !=
+        TEXTRA_CANVAS_API_VERSION)
+      return TEXTRA_STATUS_UNSUPPORTED;
+  }
   auto object = std::make_unique<textra_canvas>();
   object->impl = tt::PlatformHelper::CreateCanvasHelper(resolved);
   if (!object->impl) return TEXTRA_STATUS_UNSUPPORTED;
-  object->backend = resolved.backend;
   *out = object.release();
   return TEXTRA_STATUS_OK;
 }

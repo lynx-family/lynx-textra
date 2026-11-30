@@ -51,6 +51,10 @@ ParagraphImpl::ParagraphImpl()
       resolved_write_direction_(WriteDirection::kLTR),
       shaper_(nullptr) {}
 ParagraphImpl::~ParagraphImpl() = default;
+void ParagraphImpl::SetParagraphStyle(const ParagraphStyle* paragraph_style) {
+  paragraph_style_ = paragraph_style->GetImpl();
+  style_manager_->SetParagraphStyle(GetDefaultStyleImpl());
+}
 WriteDirection ParagraphImpl::ResolveWriteDirection(
     WriteDirection direction, const std::vector<uint8_t>& bidi_level) {
   if (direction != WriteDirection::kAuto) {
@@ -96,25 +100,29 @@ void ParagraphImpl::AddTextRun(const StyleImpl& style, const char* content,
     LogUtil::W("textlayout AddTextRun discard content.empty()");
     return;
   }
-  if (!base::CheckValidUTF8String(content)) {
-    LogUtil::E("textlayout AddTextRun discard not valid utf8 string :%s",
-               content);
+  if (!base::CheckValidUTF8String(content, length, true)) {
+    LogUtil::E("textlayout AddTextRun discard not valid utf8 string");
     return;
   }
   if (ghost_text) {
     TTASSERT(false);
   } else {
-    auto start_char_pos = GetCharCount();
-    auto end_char_pos = AddTextContent({content, length});
-    TTASSERT(end_char_pos > start_char_pos);
-    if (start_char_pos >= end_char_pos) {
-      return;
-    }
-    style_manager_->ApplyStyleInRange(style, start_char_pos,
-                                      end_char_pos - start_char_pos);
-    run_lst_.emplace_back(std::make_unique<BaseRun>(
-        this, style, start_char_pos, end_char_pos, RunType::kTextRun));
+    AppendValidatedTextRun(style, content, length);
   }
+}
+void ParagraphImpl::AppendValidatedTextRun(const StyleImpl& style,
+                                           const char* content,
+                                           uint32_t length) {
+  auto start_char_pos = GetCharCount();
+  auto end_char_pos = AddTextContent({content, length});
+  TTASSERT(end_char_pos > start_char_pos);
+  if (start_char_pos >= end_char_pos) {
+    return;
+  }
+  style_manager_->ApplyStyleInRange(style, start_char_pos,
+                                    end_char_pos - start_char_pos);
+  run_lst_.emplace_back(std::make_unique<BaseRun>(
+      this, style, start_char_pos, end_char_pos, RunType::kTextRun));
 }
 /**
  * @brief Append a ObjectRun to paragraph, backed by the Style and RunDelegate.
@@ -491,6 +499,9 @@ void ParagraphImpl::ApplyStyleInRange(const Style& style, const CharPos start,
 }
 void ParagraphImpl::SaveStyle() { style_manager_->SaveStyle(); }
 void ParagraphImpl::RestoreStyle() { style_manager_->RestoreStyle(); }
+bool ParagraphImpl::HasSavedStyle() const {
+  return style_manager_->HasSavedStyle();
+}
 float ParagraphImpl::GetMaxIntrinsicWidth() const {
   if (!formated_) return 0;
   float max_width = 0;
@@ -649,15 +660,26 @@ std::pair<uint32_t, uint32_t> ParagraphImpl::RefineGraphemeByGlyphs(
 }
 
 void ParagraphImpl::QueryStyle(uint32_t char_idx, Style* style) {
-  if (style == nullptr) return;
-  style->Reset();
-  for (auto& run : run_lst_) {
-    if (run->GetStartCharPos() <= char_idx &&
-        run->GetEndCharPos() >= char_idx) {
-      *style = run->GetLayoutStyle();
-      return;
-    }
+  if (!style) return;
+  for (const auto& run : run_lst_) {
+    if (char_idx < run->GetStartCharPos() || char_idx >= run->GetEndCharPos())
+      continue;
+    auto result = style_manager_->GetStyle(char_idx);
+    // Layout attributes belong to the appended run's snapshot; paint
+    // attributes come from the current ranges, including edits and restores.
+    const auto& layout = run->GetLayoutStyle();
+    result.font_descriptor_ = layout.font_descriptor_;
+    result.text_size_ = layout.text_size_;
+    result.text_scale_ = layout.text_scale_;
+    result.vertical_alignment_ = layout.vertical_alignment_;
+    result.word_spacing_ = layout.word_spacing_;
+    result.letter_spacing_ = layout.letter_spacing_;
+    constexpr AttrType layout_mask = (AttrType{1} << kLayoutAttrEnd) - 1;
+    result.flag_ = (result.flag_ & ~layout_mask) | (layout.flag_ & layout_mask);
+    *style = result;
+    return;
   }
+  *style = Style();
 }
 
 RunDelegate* ParagraphImpl::GetRunDelegateForChar(uint32_t char_index) const {

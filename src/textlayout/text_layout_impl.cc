@@ -355,13 +355,19 @@ bool TextLayoutImpl::CheckLineNeedRelayout(LayoutRegion* region,
   if (line->range_lst_.empty()) {
     list = region->GetRangeList(&next_line_top, range_height,
                                 line->GetStartIndent(), line->GetEndIndent());
-    TTASSERT(!list.empty());
+    if (list.empty() || FloatsLarger(next_line_top, region->GetPageHeight())) {
+      region->SetFullFilled(true);
+      return true;
+    }
     line->SetRangeLst(list);
   } else if (force_height_check ||
              FloatsLarger(new_height, line->GetLineHeight())) {
     list = region->GetRangeList(&next_line_top, range_height,
                                 line->GetStartIndent(), line->GetEndIndent());
-    TTASSERT(!list.empty());
+    if (list.empty() || FloatsLarger(next_line_top, region->GetPageHeight())) {
+      region->SetFullFilled(true);
+      return true;
+    }
     if (!line->IsEqualRangeList(list)) {
       // Line reflow
       line->SetRangeLst(list);
@@ -381,7 +387,15 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
   auto metrics = LayoutMetrics(-line->GetMaxAscent(), line->GetMaxDescent());
   auto new_height = TryAddRun(metrics, run);
 
-  if (CheckLineNeedRelayout(region, line, new_height, next_line_top)) {
+  bool relayout =
+      CheckLineNeedRelayout(region, line, new_height, next_line_top);
+  line->UpdateLineTop(next_line_top);
+  if (relayout) {
+    if (region->IsFullFilled()) {
+      line->ClearForRelayout();
+      *result = LayoutResult::kBreakPage;
+      return line->GetStartLayoutPosition();
+    }
     *result = LayoutResult::kRelayoutLine;
     return position;
   }
@@ -413,8 +427,15 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
       line->UpdateLine(line_break_pos, metrics.GetMaxAscent(),
                        metrics.GetMaxDescent(), d_height);
       line->AdjustInlineObjectLineBox();
-      if (CheckLineNeedRelayout(region, line, line->GetLineHeight(),
-                                next_line_top, true)) {
+      relayout = CheckLineNeedRelayout(region, line, line->GetLineHeight(),
+                                       next_line_top, true);
+      line->UpdateLineTop(next_line_top);
+      if (relayout) {
+        if (region->IsFullFilled()) {
+          line->ClearForRelayout();
+          *result = LayoutResult::kBreakPage;
+          return line->GetStartLayoutPosition();
+        }
         *result = LayoutResult::kRelayoutLine;
         return position;
       }
@@ -445,7 +466,11 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
       auto list =
           region->GetRangeList(&next_line_top, line->GetLineHeight(),
                                line->GetStartIndent(), line->GetEndIndent());
-      if (FloatsLarger(next_line_top, region->GetPageHeight())) {
+      if (list.empty() ||
+          FloatsLarger(next_line_top, region->GetPageHeight()) ||
+          (!FloatsLarger(next_line_top, line->GetLineTop()) &&
+           line->IsEqualRangeList(list))) {
+        region->SetFullFilled(true);
         *result = LayoutResult::kBreakPage;
       } else {
         *result = LayoutResult::kRelayoutLine;
@@ -467,8 +492,15 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
     line->UpdateLine(break_pos, metrics.GetMaxAscent(), metrics.GetMaxDescent(),
                      d_height);
     line->AdjustInlineObjectLineBox();
-    if (CheckLineNeedRelayout(region, line, line->GetLineHeight(),
-                              next_line_top, true)) {
+    relayout = CheckLineNeedRelayout(region, line, line->GetLineHeight(),
+                                     next_line_top, true);
+    line->UpdateLineTop(next_line_top);
+    if (relayout) {
+      if (region->IsFullFilled()) {
+        line->ClearForRelayout();
+        *result = LayoutResult::kBreakPage;
+        return line->GetStartLayoutPosition();
+      }
       *result = LayoutResult::kRelayoutLine;
       return position;
     }

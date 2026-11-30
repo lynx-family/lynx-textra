@@ -78,7 +78,7 @@ textra_status_t TEXTRA_CALL textra_font_descriptor_copy_family(
 
 textra_status_t TEXTRA_CALL textra_font_descriptor_set_font_style(
     textra_font_descriptor_t* descriptor, const textra_font_style_t* style) {
-  if (!descriptor || !style || style->weight < 1 ||
+  if (!descriptor || !style || style->weight < TEXTRA_FONT_WEIGHT_INVISIBLE ||
       style->weight > TEXTRA_FONT_WEIGHT_EXTRA_BLACK ||
       style->width < TEXTRA_FONT_WIDTH_ULTRA_CONDENSED ||
       style->width > TEXTRA_FONT_WIDTH_ULTRA_EXPANDED)

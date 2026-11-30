@@ -35,7 +35,9 @@ TEXTRA_EXTERN_C_BEGIN
 TEXTRA_API textra_status_t TEXTRA_CALL textra_text_line_get_metrics(
     const textra_layout_region_t* region, uint32_t line_index,
     textra_text_line_metrics_t* out_metrics);
-/* Returns an owned reference to the contributing paragraph. */
+/* Returns an owned reference to the contributing paragraph. The caller must
+ * keep that paragraph alive before this call; the region only borrows it.
+ * Release the returned reference with textra_paragraph_destroy. */
 TEXTRA_API textra_status_t TEXTRA_CALL textra_text_line_get_paragraph(
     const textra_layout_region_t* region, uint32_t line_index,
     textra_paragraph_t** out_paragraph);
