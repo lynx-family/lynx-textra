@@ -16,6 +16,7 @@ namespace ttoffice {
 namespace tttext {
 class LayoutRegion;
 class LayoutPosition;
+class ShapeCache;
 class TextLayoutImpl;
 class TTTextContextImpl;
 /**
@@ -90,6 +91,18 @@ class L_EXPORT TTTextContext {
   void SetAndroidMetricsRound(bool enabled);
 
   void EnableFeature(FeatureOption feature_option, bool value);
+
+  // Creates a cache for shaping results and platform fonts. Use
+  // thread_safe=true when sharing a cache across threads. Operations on each
+  // context still require external serialization.
+  static std::shared_ptr<ShapeCache> CreateShaperCache(
+      bool thread_safe = false);
+
+  // Shared caches require the same fonts, shaper type and shaping settings.
+  // Configure before layout. Passing nullptr restores the default global cache.
+  void SetShaperCache(std::shared_ptr<ShapeCache> cache);
+  // Returns the attached cache, or nullptr when using the global cache.
+  std::shared_ptr<ShapeCache> GetShaperCache() const;
 
   // Layout state getters/setters
  public:

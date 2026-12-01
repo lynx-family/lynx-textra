@@ -39,6 +39,25 @@ C++ callers supplying custom I* implementations are responsible for compatibilit
 Skity do not silently switch to CoreText or platform shaping if HarfBuzz is
 unavailable. Shaping cache entries are separated by rendering backend.
 
+## Context-owned shaper caches (ABI 1.2)
+
+Contexts use the thread-safe global cache by default. Create a separate cache with
+`textra_shaper_cache_create` and attach it before layout with
+`textra_text_context_set_shaper_cache`. Each attached context keeps its own
+reference across reset, so the caller can destroy its handle after attachment.
+Pass NULL to return to the global cache. Share an explicit cache only across
+contexts using the same fonts, shaper and shaping settings. For cross-thread
+sharing, pass `TEXTRA_TRUE` at creation and serialize operations on each context.
+`TEXTRA_FEATURE_DISABLE_SHAPE_CACHE` bypasses shaping-result reuse while
+keeping the platform font cache available.
+
+`textra_text_layout_clear_shape_cache()` clears global shaping results and
+CoreText self-rendering font entries. `textra_text_context_clear_shape_cache`
+applies the same operation to the attached cache, or to the global cache when
+none is attached. This affects all contexts sharing that cache. Both operations
+preserve CoreText system font entries.
+`textra_text_layout_clear_font_cache` clears the layout's font-manager lookups.
+
 ## Self-rendering selection (ABI 1.1)
 
 `textra_get_self_rendering_backend(preferred)` is the C counterpart of
@@ -222,8 +241,8 @@ adapter target, with no implementation macro. CMake/GN targets and direct-source
 integration are described in the [host build guide](/examples/capi/platform/README.md).
 Returned tables have static lifetime. Before successful owner
 initialization, the host owns the native wrapper and releases it on failure.
-The standalone self-render demo borrows its records and clears shaped-font
-caches before releasing the native objects.
+The standalone self-render demo releases the engine owners and clears the global
+cache before releasing the borrowed native objects.
 
 SKITY_CORETEXT supplies matching font and CTFont conversion callbacks and uses
 the built-in CoreText self-render shaper. Ordinary SKIA/SKITY use HarfBuzz and

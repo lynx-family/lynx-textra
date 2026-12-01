@@ -81,6 +81,10 @@ executable("TextLayoutLiteTest") {
     "GOLDEN_IMAGES_DIR=\"$golden_images_dir/\"",
   ]
 
+  if (use_lru_cache) {
+    defines += [ "USE_LRU_CACHE=1" ]
+  }
+
   cflags_cc = [
     "-Wno-unused-function",
     "-Wno-unused-private-field",
@@ -249,7 +253,10 @@ if (is_mac) {
   executable("backend_error_test") {
     testonly = true
     sources = [ "capi/textra_backend_error_test.mm" ]
-    deps = [ "//src:capi" ]
+    deps = [
+      "//src:capi",
+      "//src:textlayout",
+    ]
     cflags_objcc = [ "-fobjc-arc" ]
     frameworks = [
       "AppKit.framework",

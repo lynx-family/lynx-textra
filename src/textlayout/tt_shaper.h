@@ -13,6 +13,7 @@
 #include <textra/text_layout.h>
 #include <textra/tttext_context.h>
 
+#include <algorithm>
 #include <array>
 #include <memory>
 #include <string>
@@ -38,9 +39,6 @@ class TTShaper {
   static std::unique_ptr<TTShaper> CreateShaper(
       FontmgrCollection* font_collection, RenderingBackend backend);
   static bool Preload(RenderingBackend backend);
-  // Releases platform shaper font caches that outlive individual shapers.
-  // No-op on platforms whose shapers do not keep such a cache.
-  static void ClearFontCache();
 
   const FontmgrCollection& GetFontCollection() const noexcept {
     return font_collection_;
@@ -272,6 +270,72 @@ class ShapeResult {
   std::vector<std::array<float, 2>> position_;  // size equal to char count
   std::vector<uint32_t> c2glyph_indices_;       // size equal to char count
   std::vector<uint32_t> indices_;               // glyph id to char id map
+};
+
+using ShapeResultRef = std::shared_ptr<ShapeResult>;
+
+class ShapeResultPiece {
+ public:
+  ShapeResultPiece() = default;
+
+ public:
+  void InitWithShapeResult(const std::shared_ptr<ShapeResult>& result,
+                           const uint32_t& start_char_pos,
+                           const uint32_t& end_char_pos) {
+    result_ = result;
+    start_char_pos_ = start_char_pos;
+    end_char_pos_ = end_char_pos;
+  }
+
+  bool Valid() const { return CharCount() > 0; }
+  uint32_t CharCount() const { return end_char_pos_ - start_char_pos_; }
+  uint32_t GlyphCount() const {
+    if (CharCount() == 0 || result_ == nullptr || result_->GlyphCount() == 0) {
+      return 0;
+    }
+    // Account for non-1:1 char/glyph mappings. The two end-position
+    // calculations can each be biased for one-to-many or many-to-one
+    // mappings, so use the larger value to cover the full glyph range.
+    auto end_glyph_pos = std::max(result_->CharToGlyph(end_char_pos_ - 1) + 1,
+                                  result_->CharToGlyph(end_char_pos_));
+    return end_glyph_pos - result_->CharToGlyph(start_char_pos_);
+  }
+  const GlyphID& Glyphs(const uint32_t& glyph_idx) const {
+    return result_->Glyphs(result_->CharToGlyph(start_char_pos_) + glyph_idx);
+  }
+  const float* Advances(const uint32_t& glyph_idx) const {
+    return result_->Advances(result_->CharToGlyph(start_char_pos_) + glyph_idx);
+  }
+  const float* Positions(const uint32_t& glyph_idx) const {
+    return result_->Positions(result_->CharToGlyph(start_char_pos_) +
+                              glyph_idx);
+  }
+  const TypefaceRef& Font(const uint32_t& glyph_idx) const {
+    return result_->Font(result_->CharToGlyph(start_char_pos_) + glyph_idx);
+  }
+  const TypefaceRef& FontByCharId(const uint32_t& char_idx) const {
+    return result_->FontByCharId(char_idx + start_char_pos_);
+  }
+  uint32_t CharToGlyph(const uint32_t& char_idx) const {
+    return result_->CharToGlyph(char_idx + start_char_pos_) -
+           result_->CharToGlyph(start_char_pos_);
+  }
+  uint32_t GlyphToChar(const uint32_t& glyph_idx) const {
+    auto idx = glyph_idx + result_->CharToGlyph(start_char_pos_);
+    return result_->GlyphToChar(idx) - start_char_pos_;
+  }
+  bool IsRTL() const { return result_->IsRTL(); }
+
+  float MeasureWidth(uint32_t start_char, uint32_t char_count,
+                     float letter_spacing) const {
+    return result_->MeasureWidth(start_char_pos_ + start_char, char_count,
+                                 letter_spacing);
+  }
+
+ private:
+  std::shared_ptr<const ShapeResult> result_;
+  uint32_t start_char_pos_{};
+  uint32_t end_char_pos_{};
 };
 
 }  // namespace tttext

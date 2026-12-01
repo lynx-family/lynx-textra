@@ -19,7 +19,7 @@
 
 #include "src/ports/shaper/skshaper/script_run_iterator.h"
 #include "src/ports/shaper/skshaper/shaper_skshaper.h"
-#include "src/textlayout/shape_cache.h"
+#include "src/textlayout/tt_shaper.h"
 #include "test/mocks.h"
 
 namespace ttoffice {
