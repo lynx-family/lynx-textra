@@ -16,6 +16,7 @@ group("test") {
   if (is_mac) {
     deps += [
       ":backend_error_test",
+      ":capi_host_paint_test",
       ":font_features_test",
     ]
   }
@@ -279,6 +280,19 @@ if (is_mac) {
       "AppKit.framework",
       "CoreText.framework",
       "CoreGraphics.framework",
+    ]
+  }
+}
+
+if (is_mac) {
+  executable("capi_host_paint_test") {
+    testonly = true
+    sources = [ "capi/textra_host_paint_test.cc" ]
+    deps = [ "//src:capi" ]
+    frameworks = [
+      "AppKit.framework",
+      "CoreGraphics.framework",
+      "CoreText.framework",
     ]
   }
 }

@@ -9,7 +9,9 @@
 #include <algorithm>
 #include <cassert>
 #include <limits>
+#include <memory>
 #include <utility>
+#include <vector>
 
 #include "src/textlayout/dominate_baseline.h"
 #include "src/textlayout/internal/boundary_analyst.h"
@@ -785,6 +787,12 @@ void TextLineImpl::GetDrawerPieceCharTightLeftAndRight(DrawerPiece* piece,
                                                        float* left,
                                                        float* right) {
   auto* piece_run = piece->GetRun();
+  if (piece_run->GetRunDelegate()) {
+    *left = 0;
+    *right = piece_run->GetRunDelegate()->GetAdvance();
+    return;
+  }
+
   index -= piece_run->GetStartCharPos();
   if (index >= piece_run->GetCharCount()) {
     *left = 0;
@@ -814,6 +822,14 @@ void TextLineImpl::GetDrawerPieceCharRangeTightAscentAndDescent(
     DrawerPiece* piece, CharPos start, CharPos end, float* ascent,
     float* descent) {
   auto* piece_run = piece->GetRun();
+  // Inline objects have measured geometry, not a glyph shaping result.
+  if (piece_run->GetRunDelegate()) {
+    const auto metrics = piece_run->GetMetrics();
+    *ascent = metrics.GetMaxAscent();
+    *descent = metrics.GetMaxDescent();
+    return;
+  }
+
   auto piece_char_start = std::max(piece->GetStartCharPosInParagraph(), start) -
                           piece_run->GetStartCharPos();
   auto piece_char_end = std::min(piece->GetEndCharPosInParagraph(), end) -
@@ -895,6 +911,19 @@ uint32_t TextLineImpl::GetCharPosByCoordinateX(float x) const {
     return GetVisualRightCharPos(prev_drawer) - GetStartCharPos();
   }
   return GetCharCount();
+}
+
+bool TextLineImpl::GetDelegatePosition(const RunDelegate* delegate, float* x,
+                                       float* y) const {
+  for (const auto& piece : drawer_list_) {
+    if (piece->GetRun()->GetRunDelegate() == delegate) {
+      *x = piece->GetXOffset();
+      *y = GetLineTop() + piece->GetYOffsetInLine() +
+           piece->GetRun()->GetMetrics().GetMaxAscent();
+      return true;
+    }
+  }
+  return false;
 }
 
 void TextLineImpl::UpdateXMax(float width) {

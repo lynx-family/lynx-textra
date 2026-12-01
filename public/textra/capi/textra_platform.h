@@ -12,6 +12,9 @@
  * native_* is an SDK handle and the factory returns the original built-in I*.
  * Skia/Skity require an explicit backend and callback table; native_* is then
  * the callback object's opaque pointer. Tables are copied at construction.
+ * A canvas callback table may also be used with a compiled native backend;
+ * its draw font token follows textra_canvas.h. Font-manager/typeface callback
+ * tables still require a backend that supports custom font callbacks.
  * Callback success adopts one native reference; failure leaves it with the
  * caller. userdata/callback modules must outlive every dependent object/cache.
  * Native lifetimes follow the original platform: CGContext/OH canvas/LVGL layer
@@ -26,6 +29,10 @@ typedef struct textra_canvas_options {
   void* native_canvas;
   const textra_backend_canvas_api_t* callbacks;
   void* userdata;
+  /* Borrowed host context for inline delegates, independent of SDK callback
+   * userdata. NULL when absent. Keep alive through the canvas/drawer lifetime.
+   */
+  void* delegate_userdata;
 } textra_canvas_options_t;
 
 /* One font source. The TextLayout selects the backend for all four sources.
@@ -51,6 +58,13 @@ typedef struct textra_typeface_options {
 } textra_typeface_options_t;
 
 TEXTRA_EXTERN_C_BEGIN
+/* A standalone drawing canvas follows the same backend/ownership rules as a
+ * drawer canvas. Keep native objects and callback modules alive until its final
+ * destruction. Canvas operations are declared in textra_canvas_operations.h. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_canvas_create(
+    const textra_canvas_options_t* options, textra_canvas_t** out_canvas);
+TEXTRA_API void TEXTRA_CALL textra_canvas_destroy(textra_canvas_t* canvas);
+
 /* Select the compiled host-drawn shaping backend for SKIA or SKITY.
  * Prefer the requested SkShaper backend, then SKITY_CORETEXT when available.
  * The caller supplies compatible canvas/font callbacks, including native

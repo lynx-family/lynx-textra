@@ -30,6 +30,7 @@
 
 #include "src/capi/textra_backend_adapters.h"
 #include "src/capi/textra_platform_internal.h"
+#include "src/textlayout/style/host_paint.h"
 #include "src/textlayout/style_attributes.h"
 
 namespace textra_capi {
@@ -106,6 +107,8 @@ textra_status_t CopyString(const std::string& value, char* buffer,
 struct Operation {
   textra_status_t error = TEXTRA_STATUS_OK;
   textra_canvas_t* canvas = nullptr;
+  textra_canvas_t* delegate_canvas = nullptr;
+  std::vector<const textra_layout_region_t*> drawing_regions;
 };
 extern thread_local Operation* operation;
 struct OperationScope {
@@ -125,6 +128,11 @@ inline void Fail(textra_status_t status) {
 }  // namespace textra_capi
 
 struct textra_canvas : textra_capi::RefCounted {
+  bool callback_backed = false;
+  textra_rendering_backend_t backend = 0;
+  void* native_canvas = nullptr;
+  void* userdata = nullptr;
+  void* delegate_userdata = nullptr;
   std::unique_ptr<textra_capi::tt::ICanvasHelper> impl;
 };
 struct textra_typeface : textra_capi::RefCounted {
@@ -140,6 +148,9 @@ struct textra_font_descriptor : textra_capi::RefCounted {
 };
 struct textra_resolved_gradient : textra_capi::RefCounted {
   std::shared_ptr<const textra_capi::tt::ResolvedGradient> impl;
+};
+struct textra_host_paint : textra_capi::RefCounted {
+  std::shared_ptr<const textra_capi::tt::HostPaint> impl;
 };
 struct textra_style : textra_capi::RefCounted {
   textra_capi::tt::Style impl;
@@ -188,6 +199,7 @@ struct textra_paragraph : textra_capi::RefCounted {
   std::unique_ptr<textra_capi::ParagraphStyleSnapshot> style;
   textra_capi::Ref<textra_typeface> first_typeface;
   std::vector<textra_capi::Ref<textra_typeface>> typefaces;
+  std::vector<std::shared_ptr<textra_capi::Delegate>> delegates;
   // Owned by the concrete handle, which embeds its core paragraph.
   textra_capi::tt::Paragraph* impl = nullptr;
   std::array<bool, 7> features{};
@@ -244,6 +256,7 @@ struct textra_layout_region {
   bool adopted = false;
   float width = 0, height = 0, pitch = 0;
   uint32_t width_mode = 0, height_mode = 0;
+  uint32_t max_lines = 0;
   mutable std::optional<textra_capi::Region> impl;
   ~textra_layout_region();
 };

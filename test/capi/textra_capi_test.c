@@ -1123,6 +1123,24 @@ static void test_enum_options(void) {
     textra_resolved_gradient_destroy(gradient);
   }
   textra_resolved_gradient_t* gradient = NULL;
+  go.type = TEXTRA_GRADIENT_TYPE_RADIAL;
+  const float radii[][2] = {{0, 50}, {50, 0}, {0, 0}};
+  for (uint32_t i = 0; i < 3; ++i) {
+    go.radius_x = radii[i][0];
+    go.radius_y = radii[i][1];
+    OK(textra_resolved_gradient_create(&go, &gradient));
+    textra_resolved_gradient_destroy(gradient);
+    gradient = NULL;
+  }
+  go.radius_x = -1;
+  CHECK(textra_resolved_gradient_create(&go, &gradient) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(!gradient);
+  go.radius_x = NAN;
+  CHECK(textra_resolved_gradient_create(&go, &gradient) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(!gradient);
+  go.radius_x = 50;
   go.type = 0;
   CHECK(textra_resolved_gradient_create(&go, &gradient) ==
         TEXTRA_STATUS_UNSUPPORTED);

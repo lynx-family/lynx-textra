@@ -2,6 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <memory>
+#include <utility>
+
 #include "src/capi/textra_internal.h"
 
 using namespace textra_capi;
@@ -35,9 +38,6 @@ textra_status_t TEXTRA_CALL textra_resolved_gradient_create(
       !Finite(end.y) || !Finite(center.x) || !Finite(center.y) ||
       !Nonnegative(value->radius_x) || !Nonnegative(value->radius_y) ||
       !Finite(value->start_angle))
-    return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (type == TEXTRA_GRADIENT_TYPE_RADIAL &&
-      (value->radius_x == 0 || value->radius_y == 0))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (type == TEXTRA_GRADIENT_TYPE_LINEAR && start.x == end.x &&
       start.y == end.y)
