@@ -6,7 +6,8 @@ import sys
 import uuid
 from pathlib import Path
 
-from gate import run_rounds
+from gate import benchmark_digest
+from pr203_resident import collect
 from paired_build import build_pair
 from platform_build import HERE, artifacts, build, checkout, cleanup, execute, write_metadata
 
@@ -82,36 +83,20 @@ def diagnose(args):
             install(v, exe, REVISIONS[v], metadata[v])
         install('control', compiled[0], BASE, metadata['baseline'])
         assert hashes['control'] == hashes['baseline']
-        conditions = ['original-ab', 'original-aa', 'settled-ab', 'long-ab']
-        experiments = []
-        for name in conditions:
-            def config_for(app):
-                entry = dict(apps[app])
-                entry['command'] = [*entry['command'], '--record-delivery']
-                if name == 'settled-ab':
-                    entry['command'] = [*entry['command'], '--after-launch']
-                return entry
-            aa = name == 'original-aa'
-            config = dict(schema=1, platform='ios', backend='ios', fonts=[], timeout=60,
-                          benchmark_sha256=json.loads(metadata['baseline'].read_text())['benchmark'],
-                          aa_control=aa, baseline=config_for('baseline'),
-                          candidate=config_for('control' if aa else 'candidate'))
-            if name == 'long-ab':
-                config['iterations'] = 1200
-            experiments.append(run_rounds(config, cases, results/name))
-        # Each condition gets all 33 cases in gate order on every original round.
-        # Each occupies each position twice, with its immediate predecessors balanced.
-        orders = [(0,1,3,2), (1,2,0,3), (2,3,1,0), (3,0,2,1)]
-        for trial in range(8):
-            for index in orders[trial % 4]:
-                print(f"Round {trial+1}, {conditions[index]}", flush=True)
-                result = next(experiments[index])
-                assert result is None
-        for name, experiment in zip(conditions, experiments):
-            report = next(experiment)
-            log('## ' + name + '\n\n' + (results/name/'summary.md').read_text())
-            if report['issues'] or any(r['status'] not in ('pass','regression') for r in report['cases']):
-                raise RuntimeError(f'{name}: invalid data or inconsistent output')
+        def instrument(v, jobs):
+            tree = trees[v]
+            subprocess.run(['git', '-C', str(tree), 'apply', str(HERE/'pr203-phases.patch')], check=True)
+            subprocess.run([str(source/'buildtools/ninja/ninja'), '-C', str(out/(v+'-build')),
+                            '-j', str(jobs), 'perf_host'], check=True)
+            return out/(v+'-build')/'perf_host'
+        instrumented = build_pair(instrument, list(REVISIONS), args.jobs)
+        for v, exe in zip(REVISIONS, instrumented):
+            m = json.loads(metadata[v].read_text())
+            m['benchmark'] = benchmark_digest(trees[v]/'test/perf')
+            meta = out/(v+'-phases.metadata.json')
+            meta.write_text(json.dumps(m))
+            install(v+'-phases', exe, REVISIONS[v], meta)
+        collect(device, apps, cases, results, log)
     finally:
         subprocess.run(['xcrun','simctl','delete',device], check=False)
         for tree in trees.values():
