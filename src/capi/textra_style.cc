@@ -100,7 +100,7 @@ textra_status_t TEXTRA_CALL textra_style_create(textra_style_t** out_style) {
 textra_status_t TEXTRA_CALL textra_style_set_text_size(textra_style_t* style,
                                                        float value) {
   if (!style) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (!(Finite(value) && value > 0)) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (!Nonnegative(value)) return TEXTRA_STATUS_INVALID_ARGUMENT;
   style->impl.SetTextSize(value);
   return TEXTRA_STATUS_OK;
 }
