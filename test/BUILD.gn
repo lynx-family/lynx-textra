@@ -62,6 +62,7 @@ executable("TextLayoutLiteTest") {
   ]
 
   deps = [
+    "//src:capi",
     "//src:skshaper",
     "//src:textlayout",
     "//third_party/googletest:gmock",
