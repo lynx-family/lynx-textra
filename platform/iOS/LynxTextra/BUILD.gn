@@ -13,6 +13,11 @@ source_set("LynxTextra") {
   # backends into the native module's public umbrella header.
   public = []
   sources = [
+    "$root_path/public/textra/capi/host/capi_handle.h",
+    "$root_path/public/textra/capi/host/skia_callbacks.h",
+    "$root_path/public/textra/capi/host/skity_canvas_callbacks.h",
+    "$root_path/public/textra/capi/host/skity_font_callbacks.h",
+    "$root_path/public/textra/capi/host/skity_font_metrics.h",
     "$root_path/public/textra/platform/skia/skia_canvas_helper.h",
     "$root_path/public/textra/platform/skia/skia_font_manager.h",
     "$root_path/public/textra/platform/skia/skia_gradient.h",

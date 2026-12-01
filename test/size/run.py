@@ -66,11 +66,11 @@ def native_build(source, tree, output, platform, cpu, jobs, test_candidate=False
                                   for line in path.read_text().split('\n')))
     targets = [target]
     if test_candidate and platform == 'macos':
-        targets += ['backend_test', 'capi_test']
+        targets += ['backend_test', 'capi_test', 'capi_host_paint_test']
     subprocess.run([str(source / ('buildtools/ninja/ninja' + suffix)), '-C', str(output),
                     '-j', str(jobs)] + targets, check=True)
     if test_candidate and platform == 'macos':
-        for name in ('backend_test', 'capi_test'):
+        for name in ('backend_test', 'capi_test', 'capi_host_paint_test'):
             subprocess.run([str(output / name)], cwd=output, check=True)
     raw = output / filename
     if platform == 'macos':

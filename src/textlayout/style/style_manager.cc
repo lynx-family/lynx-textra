@@ -107,6 +107,12 @@ void StyleManager::ApplyStyleInRange(const StyleImpl& style,
       text_shadow_list_.push_back(style.GetTextShadowList());
       value = reinterpret_cast<AttributesRangeList::ValueType>(
           &text_shadow_list_.back());
+    } else if (id == kHostForegroundPaint) {
+      auto paint = std::find(host_paints_.begin(), host_paints_.end(),
+                             style.GetHostForegroundPaint());
+      if (paint == host_paints_.end())
+        paint = host_paints_.insert(paint, style.GetHostForegroundPaint());
+      value = reinterpret_cast<AttributesRangeList::ValueType>(&*paint);
     } else if (id == kForegroundGradient) {
       auto gradient = std::find(gradients_.begin(), gradients_.end(),
                                 style.GetForegroundGradient());
@@ -239,6 +245,9 @@ void StyleManager::SetStyle(StyleImpl* style, uint64_t value,
     case AttributeType::kTextShadowList:
       return style->SetTextShadowList(
           *reinterpret_cast<const TextShadowList*>(value));
+    case AttributeType::kHostForegroundPaint:
+      return style->SetHostForegroundPaint(
+          *reinterpret_cast<const std::shared_ptr<const HostPaint>*>(value));
     case AttributeType::kForegroundPainter:
       return style->SetForegroundPainter(reinterpret_cast<Painter*>(value));
     case AttributeType::kBackgroundPainter:
@@ -284,6 +293,8 @@ AttributesRangeList::ValueType StyleManager::GetStyleValue(
       return (uint64_t)style->GetItalic();
     case AttributeType::kTextShadowList:
       return reinterpret_cast<uint64_t>(&style->GetTextShadowList());
+    case AttributeType::kHostForegroundPaint:
+      return reinterpret_cast<uint64_t>(&style->GetHostForegroundPaint());
     case AttributeType::kForegroundPainter:
       return reinterpret_cast<uint64_t>(style->GetForegroundPainter());
     case AttributeType::kBackgroundPainter:

@@ -357,3 +357,106 @@ ordinary Skity adapter. SDK conversion/initialization remains host-compiled and
 is not linked into Textra. Owner initialization uses the public options APIs; legacy internal
 handle-binding/getter APIs and platform-specific test construction shims have
 been removed. Internal references adopt newly created resources directly.
+
+## Host foreground paint (ABI 1.2)
+
+Create a `textra_host_paint_t` for a copied/retained host paint and attach it
+with `textra_style_set_foreground_paint`. Styles, clones, paragraph defaults,
+appended runs and saved/range styles keep the resource alive. Destroying the
+caller handle does not invalidate those references. `NULL` clears an inherited
+paint; unsetting `FOREGROUND_PAINT` removes that override. Range resources may
+remain alive until paragraph destruction. The optional destroy callback runs
+once after the last reference is released; absent a callback the object is
+borrowed. The paint and callback module must remain immutable/alive as required
+by their users.
+
+A custom canvas adapter calls `textra_backend_paint_get_host_object` with the
+current callback's paint view. The returned object is borrowed for that call;
+Textra does not interpret its SDK type. Use it with the resolved text size/skew
+from the ordinary view so native shaders, filters and fill/stroke ordering stay
+under host control. The frozen paint-view layout and existing callbacks are
+unchanged. Native canvases cannot interpret host paint and report UNSUPPORTED.
+This does not add or change Unicode or Skity CoreText font adapters.
+
+Pure paint range edits, including colors, gradients and opaque paints, and
+style restoration preserve metrics, word/grapheme queries, existing regions
+and cached continuation positions. Content or layout-attribute changes still
+invalidate layout; shape-affecting range edits remain unsupported.
+
+
+## Nested host content and alignment (ABI 1.3)
+
+`textra_layout_region_get_delegate_position` returns the first visible
+occurrence of a run delegate, including a generated ellipsis. Its coordinates
+match the draw callback. The query examines that region's visible pieces;
+measuring an unused ellipsis or laying the same delegate out in another region
+does not make it visible here. `NOT_FOUND` clears the output point.
+
+`textra_layout_region_align_lines` reapplies paragraph alignment against a
+caller-selected available width. It does not reflow or alter the region's
+measured content dimensions. Call it between operations, for example after
+laying out unwrapped content before clipping it to the host width.
+`textra_text_line_set_horizontal_alignment` adjusts one line independently,
+including a Markdown paragraph's last-line override, while retaining paragraph
+configuration and measured region extents.
+
+`textra_layout_drawer_draw_region_at` draws a whole region at a host offset,
+saving/restoring canvas state without modifying layout coordinates.
+
+A run delegate draw callback may draw an already laid out child region using
+`textra_canvas_draw_region` and the exact borrowed callback canvas. This
+explicit operation saves/restores the canvas transform and shares the outer
+error state. Ordinary drawer reentry is still `BUSY`; layout and participating
+resource mutation remain forbidden. Cycles and nesting beyond 64 regions are
+rejected. Keep every child region, paragraph, font and engine alive throughout
+the outer draw. Propagate a failed nested-call status from the delegate.
+
+During that callback, `textra_canvas_get_native_context` exposes the resolved
+backend and the original native canvas/userdata pointers for host image or view
+drawing. These pointers and the canvas handle are borrowed for the active
+callback only. Access outside the callback returns `INVALID_STATE` and clears
+the outputs. An optional `delegate_userdata` field appended to canvas options
+provides an independent host context, available through
+`textra_canvas_get_delegate_userdata` with the same callback-only lifetime.
+Existing shorter options records default this field to null. This keeps host
+inline drawing separate from the SDK canvas callbacks' `userdata`; neither a
+frozen callback table nor a frozen drawing view changes layout.
+
+A custom canvas can also use a compiled native backend with its built-in font
+manager. Glyph/text callbacks receive call-borrowed native font tokens, rather
+than private C++ typeface objects: CTFontRef, OH_Drawing_Font*, lv_font_t*, or
+Android's registered font id encoded as a pointer-sized token. Custom font
+sources retain their existing callback-object convention. Native font callback
+canvases must not interpret a token as a C++ wrapper. Font-manager/typeface
+callback backend restrictions remain unchanged.
+
+Resolved radial gradients accept zero radii, preserving native handling of
+degenerate CSS gradients; negative and non-finite radii remain invalid.
+
+General layout refreshes run-delegate measurement callbacks before computing
+run metrics. This preserves placeholders measured by the host after paragraph
+construction and on subsequent layouts. Discard affected regions and cached
+continuation positions before changing geometry. Measurement failures fail the
+layout, invalidate paragraph results and require resetting the context.
+
+## Host markers and borders (ABI 1.3)
+
+`textra_canvas_create` / `textra_canvas_destroy` own a standalone canvas with the
+same native/callback ownership rules as a drawer canvas. Host drawing can use
+save/restore, translation, rectangular clipping, lines, rectangles, rounded
+rectangles and circles without depending on Textra's C++ canvas or painter
+classes. Paint options borrow a C style and carry an explicit cap. NULL paint
+uses transparent fill/stroke; a style supplies effective colors, text stroke,
+gradient, shadows and optional retained host paint.
+
+Calls are permitted outside layout/draw, or on the exact borrowed canvas in a
+run delegate draw callback. Other reentry is `BUSY`. Drawing callback failures
+propagate to C API results; restore/end-paint cleanup still runs after a drawing
+failure. Native SDK methods without a status channel remain outside that error
+translation. Failed drawing may leave partial output.
+
+A region's optional `max_lines` cap applies only during its layout and does not
+change the paragraph's persisted style. Zero leaves its configured cap alone.
+`textra_layout_region_apply_ellipsis` can truncate a completed visible line
+when later host blocks are hidden. It changes visible line geometry and grows
+the measured region extent if needed, preserving paragraph content/style.

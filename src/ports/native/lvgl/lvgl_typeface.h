@@ -31,6 +31,9 @@ class LVGLTypeface : public ITypefaceHelper {
                         GlyphID* glyphs) const override;
   uint32_t GetUnitsPerEm() const override;
 
+  void* GetNativeDrawFont(float font_size) const override {
+    return const_cast<lv_font_t*>(GetLvFont(font_size));
+  }
   virtual const lv_font_t* GetLvFont(float font_size) const {
     return LV_FONT_DEFAULT;
   }

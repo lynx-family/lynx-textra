@@ -45,6 +45,9 @@ class JavaTypeface final : public ITypefaceHelper {
   size_t GetFontDataSize() const override;
   int GetFontIndex() const override;
   uint32_t GetUnitsPerEm() const override;
+  void* GetNativeDrawFont(float) const override {
+    return reinterpret_cast<void*>(static_cast<uintptr_t>(GetUniqueId()));
+  }
   uint16_t UnicharToGlyph(Unichar codepoint,
                           uint32_t variationSelector = 0) const override;
   void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
