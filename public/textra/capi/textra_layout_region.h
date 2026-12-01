@@ -6,9 +6,11 @@
 #define PUBLIC_TEXTRA_CAPI_TEXTRA_LAYOUT_REGION_H_
 
 #include <textra/capi/textra_layout_page_listener.h>
+#include <textra/capi/textra_run_delegate.h>
 
 /* Region owns lines and borrows every contributing paragraph and engine.
- * The caller keeps them alive and unchanged while the lines are in use.
+ * The caller keeps them alive with unchanged content/layout attributes while
+ * the lines are in use. Pure paint range edits between operations are allowed.
  * Continuation may append with the same engine/features; discard old results
  * before editing or rebinding a contributing paragraph. These requirements
  * are caller-managed; the region does not retain or lock paragraphs/engines.
@@ -29,6 +31,9 @@ typedef struct textra_layout_region_options {
   float line_pitch;                 /* Default 0 (no grid). */
   const textra_layout_page_callbacks_t* callbacks;
   void* userdata;
+  /* Optional per-region line cap. Zero leaves the paragraph's configured cap
+   * unchanged; a positive value uses the smaller cap for this layout only. */
+  uint32_t max_lines;
 } textra_layout_region_options_t;
 
 typedef struct textra_layout_region_metrics {
@@ -52,6 +57,30 @@ textra_layout_region_clear(textra_layout_region_t* region);
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_layout_region_get_metrics(const textra_layout_region_t* region,
                                  textra_layout_region_metrics_t* out_metrics);
+
+/* Reapply the paragraph's horizontal alignment to a new available width,
+ * without reflowing or changing the region's measured content dimensions.
+ * Discards no lines. Call only between layout/draw operations. This supports
+ * clipped, unwrapped content whose alignment width differs from its layout
+ * width. width must be finite in [0, 1000000]. */
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_layout_region_align_lines(textra_layout_region_t* region, float width);
+/* Position of the first visible occurrence of delegate, including generated
+ * ellipsis. Coordinates match its draw callback (region-local x and top).
+ * Does not use the delegate's last placement in another region. NOT_FOUND
+ * initializes out_position to zero; an inactive ellipsis is not visible. */
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_layout_region_get_delegate_position(
+    const textra_layout_region_t* region, const textra_run_delegate_t* delegate,
+    textra_point_t* out_position);
+
+/* Apply the paragraph's configured ellipsis to a laid out line, including
+ * a complete paragraph followed by hidden Markdown content. Updates region
+ * extents with the resulting line; the existing measured width never shrinks.
+ * Paragraph content and configured style are unchanged. Call only between
+ * operations, with all borrowed paragraph/font resources alive. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_region_apply_ellipsis(
+    textra_layout_region_t* region, uint32_t line_index);
 
 TEXTRA_EXTERN_C_END
 

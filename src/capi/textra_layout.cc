@@ -2,10 +2,15 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <algorithm>
+#include <memory>
+#include <string>
+
 #include "src/capi/textra_callback_utils.h"
 #include "src/capi/textra_internal.h"
 #include "src/textlayout/layout_position.h"
 #include "src/textlayout/paragraph_impl.h"
+#include "src/textlayout/text_line_impl.h"
 #include "src/textlayout/utils/u_8_string.h"
 
 using namespace textra_capi;
@@ -297,6 +302,7 @@ textra_layout_region_create(const textra_layout_region_options_t* options,
   result->width = TEXTRA_READ(options, width, 0.0f);
   result->height = TEXTRA_READ(options, height, 0.0f);
   result->pitch = TEXTRA_READ(options, line_pitch, 0.0f);
+  result->max_lines = TEXTRA_READ(options, max_lines, 0u);
   result->width_mode =
       TEXTRA_READ(options, width_mode, textra_layout_mode_t{0});
   result->height_mode =
@@ -396,6 +402,22 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
   paragraph->valid_layout = false;
   paragraph->engine = layout;
   paragraph->features = context->features;
+  // Placeholder sizes are host-measured after paragraph construction. Refresh
+  // callback metrics for every layout, before the core updates run metrics.
+  for (const auto& delegate : paragraph->delegates) {
+    auto status = delegate->Measure();
+    if (status) return status;
+  }
+  // A host page may have fewer lines available than this paragraph. Keep
+  // this layout-only cap out of its persisted style and paint validity.
+  struct LineCapGuard {
+    tt::ParagraphStyle& style;
+    uint32_t original;
+    ~LineCapGuard() { style.SetMaxLines(original); }
+  } cap{paragraph->impl->GetParagraphStyle(),
+        paragraph->impl->GetParagraphStyle().GetMaxLines()};
+  if (region->max_lines)
+    cap.style.SetMaxLines(std::min(cap.original, region->max_lines));
   const auto result =
       layout->impl->LayoutEx(paragraph->impl, &*region->impl, context->impl);
   auto* impl = static_cast<tt::ParagraphImpl*>(paragraph->impl);
@@ -510,4 +532,66 @@ textra_status_t TEXTRA_CALL textra_text_line_hit_test(
   *out_char_index =
       std::max(line->GetStartCharPos(), std::min(index, line->GetEndCharPos()));
   return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL
+textra_layout_region_align_lines(textra_layout_region_t* region, float width) {
+  if (!region || !Nonnegative(width) || width > tt::LAYOUT_MAX_UNITS)
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (operation) return TEXTRA_STATUS_BUSY;
+  for (uint32_t i = 0; i < region->impl->GetLineCount(); ++i) {
+    auto* line = region->impl->GetLine(i);
+    line->UpdateXMax(width);
+    line->ApplyAlignment();
+  }
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_layout_region_get_delegate_position(
+    const textra_layout_region_t* region, const textra_run_delegate_t* delegate,
+    textra_point_t* out_position) {
+  if (!out_position) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  *out_position = {};
+  if (!region || !delegate) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  for (uint32_t i = 0; i < region->impl->GetLineCount(); ++i) {
+    auto* line = static_cast<tt::TextLineImpl*>(region->impl->GetLine(i));
+    if (line->GetDelegatePosition(delegate->impl.get(), &out_position->x,
+                                  &out_position->y))
+      return TEXTRA_STATUS_OK;
+  }
+  return TEXTRA_STATUS_NOT_FOUND;
+}
+
+textra_status_t TEXTRA_CALL textra_layout_region_apply_ellipsis(
+    textra_layout_region_t* region, uint32_t line_index) {
+  if (!region) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (operation) return TEXTRA_STATUS_BUSY;
+  auto* line = region->impl->GetLine(line_index);
+  if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+  auto* paragraph = GetParagraphHandle(line->GetParagraph());
+  if (!paragraph || !paragraph->valid_layout)
+    return TEXTRA_STATUS_INVALID_STATE;
+  OperationScope scope;
+  line->StripByEllipsis(nullptr);
+  if (scope.local.error) return scope.local.error;
+  tt::TTTextContext context;
+  region->impl->UpdateLayoutedSize(line, context);
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_text_line_set_horizontal_alignment(
+    textra_layout_region_t* region, uint32_t line_index,
+    textra_horizontal_alignment_t alignment) {
+  if (!region || alignment > TEXTRA_HORIZONTAL_ALIGNMENT_END)
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (operation) return TEXTRA_STATUS_BUSY;
+  auto* line = region->impl->GetLine(line_index);
+  if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+  auto* paragraph = GetParagraphHandle(line->GetParagraph());
+  if (!paragraph || !paragraph->valid_layout)
+    return TEXTRA_STATUS_INVALID_STATE;
+  OperationScope scope;
+  line->ModifyHorizontalAlignment(
+      static_cast<tt::ParagraphHorizontalAlignment>(alignment));
+  return scope.local.error;
 }

@@ -87,7 +87,7 @@
 #endif
 
 #define TEXTRA_ABI_VERSION_MAJOR 1u
-#define TEXTRA_ABI_VERSION_MINOR 1u
+#define TEXTRA_ABI_VERSION_MINOR 3u
 
 typedef int32_t textra_status_t;
 #define TEXTRA_STATUS_OK ((textra_status_t)0)
@@ -110,6 +110,7 @@ typedef struct textra_canvas textra_canvas_t;
 typedef struct textra_typeface textra_typeface_t;
 typedef struct textra_font_descriptor textra_font_descriptor_t;
 typedef struct textra_style textra_style_t;
+typedef struct textra_host_paint textra_host_paint_t;
 typedef struct textra_paragraph_style textra_paragraph_style_t;
 typedef struct textra_paragraph textra_paragraph_t;
 typedef struct textra_text_context textra_text_context_t;

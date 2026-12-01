@@ -108,8 +108,8 @@ jobs:
           source tools/envsetup.sh
           python3 -m unittest discover -s test/capi -p 'test_*.py'
           gn gen out/macos_release --args='is_debug=false use_flutter_cxx=false'
-          ninja -C out/macos_release lynxtextra backend_test capi_test
-          (cd out/macos_release && ./backend_test && ./capi_test)
+          ninja -C out/macos_release lynxtextra backend_test capi_test capi_host_paint_test
+          (cd out/macos_release && ./backend_test && ./capi_test && ./capi_host_paint_test)
         if: github.event_name == 'pull_request'
       - name: Build shared demo, test and Skity artifacts
         run: |-

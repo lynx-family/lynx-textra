@@ -15,11 +15,13 @@
  * affected results before editing or starting a different layout. Regions,
  * contexts and positions neither retain nor lock paragraphs/engines. Keep the
  * shaping engine alive through paragraph destruction.
- * Mutation entry points do not check whether layout/drawing is active; callers
- * serialize edits and keep active inputs unchanged.
- * Queries returning styles produce owned copies, never mutable internal views.
- * Range editing supports paint attributes. Font descriptor, size, scale,
- * vertical alignment, word/letter spacing edits return UNSUPPORTED because the
+ * Pure paint range edits and save/restore preserve layout geometry, analysis
+ * queries and cached continuation positions. Apply them only between
+ * operations. Mutation entry points do not check whether layout/drawing is
+ * active; callers serialize edits and keep active inputs unchanged. Queries
+ * returning styles produce owned copies, never mutable internal views. Range
+ * editing supports paint attributes. Font descriptor, size, scale, vertical
+ * alignment, word/letter spacing edits return UNSUPPORTED because the
  * underlying C++ range editor cannot reshape them. Rebuild a paragraph instead.
  *
  * SINGLE_LINE accepts one nonempty text run and layout_single_line only.
@@ -76,8 +78,9 @@ TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_query_style(const textra_paragraph_t* paragraph,
                              uint32_t char_index, textra_style_t** out_style);
 /* Metrics describe the most recent successful layout. Clearing/destroying its
- * region preserves these values and paragraph analysis queries. Editing the
- * paragraph or a failed layout invalidates them until layout succeeds again.
+ * region preserves these values and paragraph analysis queries. Content or
+ * layout-style changes and failed layout invalidate them until layout succeeds
+ * again; pure paint range edits and restore_style preserve them.
  */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_get_metrics(const textra_paragraph_t* paragraph,

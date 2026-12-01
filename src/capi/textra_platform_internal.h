@@ -13,8 +13,6 @@
 #endif
 TEXTRA_EXTERN_C_BEGIN
 TEXTRA_CAPI_INTERNAL textra_status_t TEXTRA_CALL
-textra_canvas_create(const textra_canvas_options_t*, textra_canvas_t**);
-TEXTRA_CAPI_INTERNAL textra_status_t TEXTRA_CALL
 textra_typeface_create(const textra_typeface_options_t*, textra_typeface_t**);
 TEXTRA_EXTERN_C_END
 #undef TEXTRA_CAPI_INTERNAL

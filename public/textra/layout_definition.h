@@ -56,6 +56,7 @@ enum AttributeType : AttrType {
   kDecorationGapLength,
   kDecorationSideMargin,
   kForegroundGradient,
+  kHostForegroundPaint,
   kStyleManagerAttrEnd,
   kMaxAttrType = kStyleManagerAttrEnd,
   kExtraAttrStart = 128,
