@@ -6,7 +6,6 @@ import sys
 import uuid
 from pathlib import Path
 
-from gate import benchmark_digest
 from pr203_resident import collect
 from paired_build import build_pair
 from platform_build import HERE, artifacts, build, checkout, cleanup, execute, write_metadata
@@ -69,33 +68,52 @@ def diagnose(args):
             return build(source, trees[version], out / (version + '-build'), ARGS, jobs)
         compiled = build_pair(stock, list(REVISIONS), args.jobs)
         def install(name, binary, revision, meta):
-            identifier = namespace + '.' + name
+            identifier = namespace + ('.baseline' if name == 'baseline' else '.comparison')
             app = out / (name + '.app')
             archive = ios_app(binary, meta, identifier, app)
-            subprocess.run(['xcrun', 'simctl', 'install', device, str(app)], check=True)
+            if name == 'baseline':
+                subprocess.run(['xcrun','simctl','install',device,str(app)],check=True)
             apps[name] = dict(revision=revision, protocol='jsonl', artifacts=artifacts([archive, meta]),
                               command=[sys.executable, str(HERE/'app_adapter.py'), '--platform', 'ios',
                                        '--device', device, '--package', identifier])
             hashes[name] = section_hash(app/'perf_host')
+            apps[name].update(path=str(app), text_hash=hashes[name])
             log(f'{name} native code SHA-256: {hashes[name]}')
 
         for v, exe in zip(REVISIONS, compiled):
             install(v, exe, REVISIONS[v], metadata[v])
         install('control', compiled[0], BASE, metadata['baseline'])
         assert hashes['control'] == hashes['baseline']
-        def instrument(v, jobs):
-            tree = trees[v]
-            subprocess.run(['git', '-C', str(tree), 'apply', str(HERE/'pr203-phases.patch')], check=True)
-            subprocess.run([str(source/'buildtools/ninja/ninja'), '-C', str(out/(v+'-build')),
-                            '-j', str(jobs), 'perf_host'], check=True)
-            return out/(v+'-build')/'perf_host'
-        instrumented = build_pair(instrument, list(REVISIONS), args.jobs)
-        for v, exe in zip(REVISIONS, instrumented):
-            m = json.loads(metadata[v].read_text())
-            m['benchmark'] = benchmark_digest(trees[v]/'test/perf')
-            meta = out/(v+'-phases.metadata.json')
-            meta.write_text(json.dumps(m))
-            install(v+'-phases', exe, REVISIONS[v], meta)
+        tree = trees['candidate']
+        core = Path('src/ports/shaper/coretext/shaper_core_text.mm')
+        header = core.with_suffix('.h')
+        original = (tree/core).read_text()
+        guard = '#ifdef USE_UIKIT\n  if (UseDefaultFontPool(fd, text_size)) return nullptr;\n#endif'
+        def once(text, old, new):
+            if text.count(old) != 1:
+                raise ValueError('unexpected source: '+old)
+            return text.replace(old,new)
+        def cold_padding(words):
+            # This branch is bypassed by the default font descriptor in every case.
+            return once(original, '  const ShapeStyle cache_key(fd, text_size);',
+                        '  __asm__ volatile(".rept '+str(words)+'\\n nop\\n .endr");\n'
+                        '  const ShapeStyle cache_key(fd, text_size);')
+        isolated = once(original,guard,'')
+        isolated = once(isolated,'CTFontRef ShaperCoreText::GetOrCreateSafeFont(',
+                        '__attribute__((noinline)) CTFontRef ShaperCoreText::GetOrCreateSafeFont(')
+        isolated = once(isolated,'  CTFontRef safe_font = GetOrCreateSafeFont(fd, text_size);',
+                        guard.replace('return nullptr;', 'return attributes;')+
+                        '\n  CTFontRef safe_font = GetOrCreateSafeFont(fd, text_size);')
+        variants = {'pad16':cold_padding(16), 'pad48':cold_padding(48), 'isolated':isolated,
+                    'reference':once(original,'  auto style = key.style_;','  const auto& style = key.style_;'),
+                    'base-coretext':(trees['baseline']/core).read_text()}
+        for name, source_text in variants.items():
+            (tree/core).write_text(source_text)
+            if name == 'base-coretext':
+                (tree/header).write_bytes((trees['baseline']/header).read_bytes())
+            subprocess.run([str(source/'buildtools/ninja/ninja'), '-C', str(out/'candidate-build'),
+                            '-j', '2', 'perf_host'],check=True)
+            install(name,out/'candidate-build'/'perf_host',HEAD,metadata['candidate'])
         collect(device, apps, cases, results, log)
     finally:
         subprocess.run(['xcrun','simctl','delete',device], check=False)

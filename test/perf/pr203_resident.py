@@ -30,39 +30,41 @@ def invoke(directory, case, revision, benchmark, iterations):
 
 
 def collect(device, apps, cases, output, log):
-    modes = {'resident-ab': ('baseline', 'candidate', 100),
-             'resident-aa': ('baseline', 'control', 100),
-             'resident-long-ab': ('baseline', 'candidate', 1200),
-             'resident-timed-ab': ('baseline-phases', 'candidate-phases', 100)}
-    directories = {}
-    for name, app in apps.items():
-        bundle = app['command'][-1]
-        container = execute(['xcrun','simctl','get_app_container',device,bundle,'data'])
-        directories[name] = Path(container)/'Documents'
-        directories[name].mkdir(exist_ok=True)
+    from pr203_diagnosis import section_hash
+    modes = {'stock': 'candidate', 'same-base': 'control', 'pad16': 'pad16',
+             'pad48': 'pad48', 'isolated': 'isolated', 'reference': 'reference',
+             'base-coretext': 'base-coretext', 'stock-repeat': 'candidate'}
     state = json.loads(execute(['xcrun','simctl','list','devices','--json']))['devices']
     runtime = next(k for k,devices in state.items() if any(d['udid']==device for d in devices))
     log('Simulator runtime: ' + runtime)
     records = collections.defaultdict(list)
     identities = {}
     signatures = {}
-    orders = [(0,1,3,2), (1,2,0,3), (2,3,1,0), (3,0,2,1)]
+    first_order = (0,1,7,2,6,3,5,4)
     for trial in range(8):
         rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
-        for index in orders[trial%4]:
+        for index in [(i+trial)%8 for i in first_order]:
             mode = list(modes)[index]
-            a,b,iterations = modes[mode]
+            a,b,iterations = 'baseline',modes[mode],100
+            comparison = apps[b]
+            execute(['xcrun','simctl','install',device,comparison['path']])
+            bundle = comparison['command'][-1]
+            installed = Path(execute(['xcrun','simctl','get_app_container',device,bundle,'app']))
+            if section_hash(installed/'perf_host') != comparison['text_hash']:
+                raise RuntimeError('installed machine code mismatch: '+mode)
             pair = [('baseline',a),('candidate',b)]
             for role, name in pair if trial%2==0 else reversed(pair):
                 app = apps[name]
                 bundle = app['command'][-1]
                 benchmark = json.loads(Path(app['artifacts'][1]['path']).read_text())['benchmark']
+                documents = Path(execute(['xcrun','simctl','get_app_container',device,bundle,'data']))/'Documents'
+                documents.mkdir(exist_ok=True)
                 execute(['xcrun','simctl','launch',device,bundle])
                 try:
                     # The first complete request is a round-trip readiness check and is discarded.
-                    invoke(directories[name], rotated[0], app['revision'], benchmark, 10)
+                    invoke(documents, rotated[0], app['revision'], benchmark, 10)
                     for case in rotated:
-                        response = invoke(directories[name], case, app['revision'], benchmark, iterations)
+                        response = invoke(documents, case, app['revision'], benchmark, iterations)
                         if response['output']['missing'] or response['output'] != signatures.setdefault(case['id'], response['output']):
                             raise ValueError('glyph output mismatch for '+case['id'])
                         ident = response['identity']
