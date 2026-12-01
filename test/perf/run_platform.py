@@ -158,6 +158,9 @@ def main():
     parser.add_argument('--source',type=Path,default=HERE.parents[1])
     parser.add_argument('--device',help='optional existing simulator; CI auto-selects/creates one')
     args = parser.parse_args()
+    if args.platform == 'ios' and os.environ.get('GITHUB_REF_NAME') == 'diag/pr203-ios-shaping-20261201':
+        from pr203_diagnosis import diagnose
+        return diagnose(args)
     source,output = args.source.resolve(),args.output.resolve()
     if not all(re.fullmatch('[0-9a-f]{40}',x) for x in [args.baseline,args.candidate]):
         parser.error('full commit SHAs are required')

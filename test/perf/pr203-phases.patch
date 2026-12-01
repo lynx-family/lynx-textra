@@ -1,0 +1,89 @@
+--- a/src/ports/shaper/coretext/shaper_core_text.mm
++++ b/src/ports/shaper/coretext/shaper_core_text.mm
+@@ -35,5 +35,10 @@
+ #include <array>
+ #include <cmath>
++#include <chrono>
+ #include <mutex>
++
++// This benchmark host issues one request at a time on the main thread.
++unsigned long long textra_diagnostic_ns[7]{};
++unsigned long long textra_diagnostic_default_font_calls{};
+ 
+ #include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
+@@ -442,5 +447,8 @@
+                                               float text_size) const {
+ #ifdef USE_UIKIT
+-  if (UseDefaultFontPool(fd, text_size)) return nullptr;
++  if (UseDefaultFontPool(fd, text_size)) {
++    ++textra_diagnostic_default_font_calls;
++    return nullptr;
++  }
+ #endif
+ 
+@@ -578,9 +586,15 @@
+ void ShaperCoreText::OnShapeText(const ShapeKey& key,
+                                  ShapeResult* result) const {
++  using Clock = std::chrono::steady_clock;
++  const auto start = Clock::now();
+   CFDictionaryRef attributes = GenerateAttributes(key);
++  const auto attributes_done = Clock::now();
+   const EncodedShapeText encoded(key.text_, tmp_buf_, SHAPER_BUFF_SIZE);
+   const auto* u16_char_map = encoded.Map();
++  const auto encoding_done = Clock::now();
+   auto cfa = GenerateAttributeString(encoded, attributes, key.style_);
++  const auto string_done = Clock::now();
+   auto line = CTLineCreateWithAttributedString(cfa);
++  const auto line_done = Clock::now();
+   CFArrayRef array_ref = CTLineGetGlyphRuns(line);
+   auto array_count = CFArrayGetCount(array_ref);
+@@ -652,8 +666,18 @@
+                            static_cast<int32_t>(char_count), is_rtl);
+   }
++  const auto runs_done = Clock::now();
+   result->AppendPlatformShapingResult(ct_result);
++  const auto append_done = Clock::now();
+   CFRelease(attributes);
+   CFRelease(cfa);
+   CFRelease(line);
++  const auto release_done = Clock::now();
++  const Clock::time_point marks[] = {start, attributes_done, encoding_done,
++                                     string_done, line_done, runs_done,
++                                     append_done, release_done};
++  for (size_t i = 0; i < 7; ++i) {
++    textra_diagnostic_ns[i] += static_cast<unsigned long long>(
++        std::chrono::duration_cast<std::chrono::nanoseconds>(marks[i+1] - marks[i]).count());
++  }
+ }
+ 
+--- a/test/perf/shaping_benchmark.cc
++++ b/test/perf/shaping_benchmark.cc
+@@ -4,4 +4,7 @@
+ // Test-only stdin/stdout adapter; mobile hosts must initialize their runtime.
+ #include "test/perf/shaping_benchmark.h"
++
++extern unsigned long long textra_diagnostic_ns[7];
++extern unsigned long long textra_diagnostic_default_font_calls;
+ 
+ #include <textra/fontmgr_collection.h>
+@@ -312,4 +315,6 @@
+   for (int batch = 0; batch < request["batches"].GetInt(); ++batch) {
+     double shaping = 0, cleanup = 0, total = 0;
++    std::fill_n(textra_diagnostic_ns, 7, 0);
++    textra_diagnostic_default_font_calls = 0;
+     const auto iterations = request["iterations"].GetInt();
+     if (iterations < 1) return 2;
+@@ -326,4 +331,13 @@
+     }
+     out.StartObject();
++    static const char* const phase_names[] = {
++        "attributes", "utf16", "attributed_string", "ct_line", "glyph_runs",
++        "append_result", "release_coretext"};
++    for (size_t i = 0; i < 7; ++i) {
++      out.Key(phase_names[i]);
++      out.Double(static_cast<double>(textra_diagnostic_ns[i]) / (1000.0 * iterations));
++    }
++    out.Key("default_font_calls");
++    out.Uint64(textra_diagnostic_default_font_calls);
+     out.Key("shape");
+     out.Double(shaping / iterations);
