@@ -5,9 +5,11 @@
 #include <textra/capi/textra.h>
 #include <textra/layout_region.h>
 #include <textra/paragraph.h>
+#include <textra/style.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 
 #define CHECK(condition)                                                   \
   do {                                                                     \
@@ -20,6 +22,44 @@
 
 namespace {
 namespace tt = ttoffice::tttext;
+
+void TestZeroTextSizePreservesPresence() {
+  tt::Style cpp;
+  cpp.SetTextSize(0);
+  textra_style_t* style = nullptr;
+  OK(textra_style_create(&style));
+  OK(textra_style_set_text_size(style, 0));
+  float size = -1;
+  OK(textra_style_get_text_size(style, &size));
+  CHECK(size == cpp.GetTextSize());
+  textra_bool_t present = TEXTRA_FALSE;
+  OK(textra_style_has_attribute(style, TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE,
+                                &present));
+  CHECK(present);
+  const float invalid[] = {-1, std::numeric_limits<float>::infinity(),
+                           std::numeric_limits<float>::quiet_NaN()};
+  for (float value : invalid) {
+    CHECK(textra_style_set_text_size(style, value) ==
+          TEXTRA_STATUS_INVALID_ARGUMENT);
+    OK(textra_style_get_text_size(style, &size));
+    CHECK(size == 0);
+  }
+  textra_style_t* copy = nullptr;
+  OK(textra_style_clone(style, &copy));
+  OK(textra_style_get_text_size(copy, &size));
+  CHECK(size == 0);
+  OK(textra_style_has_attribute(copy, TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE,
+                                &present));
+  CHECK(present);
+  OK(textra_style_unset_attribute(copy, TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE));
+  OK(textra_style_has_attribute(copy, TEXTRA_STYLE_ATTRIBUTE_TEXT_SIZE,
+                                &present));
+  CHECK(!present);
+  OK(textra_style_get_text_size(copy, &size));
+  CHECK(size == tt::Style().GetTextSize());
+  textra_style_destroy(copy);
+  textra_style_destroy(style);
+}
 
 void TestDefaultRegionPreservesTop() {
   tt::LayoutRegion region(100, 100);
@@ -603,6 +643,7 @@ void TestSavePreservesLayoutMetrics(bool hanging) {
 }  // namespace
 
 extern "C" void test_style_regressions(void) {
+  TestZeroTextSizePreservesPresence();
   TestDefaultRegionPreservesTop();
   TestParagraphStyleCopies();
   TestEffectiveStyleQuery();
