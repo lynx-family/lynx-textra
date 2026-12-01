@@ -84,12 +84,6 @@ bool TTShaper::Preload(RenderingBackend backend) {
   return true;
 }
 
-void TTShaper::ClearFontCache() {
-#if defined(ENABLE_CTSHAPER)
-  ShaperCoreTextSelfRendering::ClearSafeFontCache();
-#endif
-}
-
 TTShaper::TTShaper(FontmgrCollection font_collection) noexcept
     : font_collection_(font_collection), context_(nullptr) {}
 TTShaper::~TTShaper() = default;
@@ -109,12 +103,11 @@ ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
   const ShapeKey key(text, length, shape_style, rtl, backend_,
                      font_collection_.typeface_cache_,
                      context_ && context_->IsAndroidMetricsRound());
-  const auto disable_shape_cache =
-      context_ != nullptr && context_->GetImpl().IsShapeCacheDisabled();
-  ShapeCache::Epoch cache_epoch = 0;
-  auto result = disable_shape_cache
+  auto* cache = context_ && context_->GetImpl().IsShapeCacheDisabled()
                     ? nullptr
-                    : ShapeCache::GetInstance().Find(key, &cache_epoch);
+                    : &ShapeCache::ForContext(context_);
+  ShapeCache::Epoch cache_epoch = 0;
+  auto result = cache != nullptr ? cache->Find(key, &cache_epoch) : nullptr;
   if (result == nullptr) {
     result = std::make_shared<ShapeResult>(length, rtl);
     OnShapeText(key, result.get());
@@ -130,8 +123,8 @@ ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
         result->advances_[result->CharToGlyph(k)][1] = 0;
       }
     }
-    if (!disable_shape_cache) {
-      ShapeCache::GetInstance().AddToCache(key, result, cache_epoch);
+    if (cache != nullptr) {
+      cache->AddToCache(key, result, cache_epoch);
     }
   }
   TTASSERT(result != nullptr);

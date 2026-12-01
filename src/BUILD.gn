@@ -227,6 +227,7 @@ source_set("textlayout") {
   public = textlayout_public_headers
   friend = [
     ":skshaper",
+    "//test:backend_error_test",
     "//test:script_shaping_test",
   ]
 
@@ -327,6 +328,7 @@ source_set("textlayout") {
 
     sources += [
       "$prj_root/src/ports/shaper/coretext/default_font_policy.h",
+      "$prj_root/src/ports/shaper/coretext/font_cache.h",
       "$prj_root/src/ports/shaper/coretext/font_feature_settings.h",
       "$prj_root/src/ports/shaper/coretext/shape_text_encoding.h",
       "$prj_root/src/ports/shaper/coretext/shaper_core_text.h",
