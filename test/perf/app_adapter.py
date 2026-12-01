@@ -47,7 +47,7 @@ def android(adb, device, package, request, timeout):
     raise TimeoutError('Android benchmark did not respond')
 
 
-def ios(device, package, request, timeout, settle=False, record_delivery=False):
+def ios(device, package, request, timeout):
     container = Path(call(['xcrun','simctl','get_app_container',device,package,'data'], text=True).strip())
     directory = container/'Documents'
     directory.mkdir(exist_ok=True)
@@ -55,23 +55,16 @@ def ios(device, package, request, timeout, settle=False, record_delivery=False):
     output.unlink(missing_ok=True)
     temporary = directory/('request-'+uuid.uuid4().hex+'.tmp')
     temporary.write_text(json.dumps(request))
-    if not settle:
-        temporary.replace(directory/'request.json')
+    temporary.replace(directory/'request.json')
     # SpringBoard's first launch after simulator boot can exceed the generic
     # command limit. Startup is outside measured shaping and response polling;
     # keep it bounded without retrying a request that may already be running.
     call(['xcrun','simctl','launch',device,package], text=True, timeout=30)
-    launch_done = time.time_ns()
-    if settle:
-        time.sleep(0.50)
-        temporary.replace(directory/'request.json')
     deadline = time.monotonic()+timeout
     while time.monotonic() < deadline:
         if output.exists():
             response = json.loads(output.read_text())
             if response.get('request_id') == request['request_id']:
-                if record_delivery:
-                    response['ms_after_launch_return'] = (output.stat().st_mtime_ns - launch_done) / 1e6
                 return response
             if 'error' in response:
                 raise RuntimeError(str(response))
@@ -84,8 +77,6 @@ def main():
     parser.add_argument('--platform', choices=['android','ios'], required=True)
     parser.add_argument('--device', required=True)
     parser.add_argument('--package', required=True)
-    parser.add_argument('--after-launch', action='store_true')
-    parser.add_argument('--record-delivery', action='store_true')
     parser.add_argument('--adb', default='adb')
     parser.add_argument('--timeout', type=float, default=20)
     args = parser.parse_args()
@@ -100,7 +91,7 @@ def main():
             request = json.loads(line)
             response = (android(args.adb,args.device,args.package,request,args.timeout)
                         if args.platform=='android' else
-                        ios(args.device,args.package,request,args.timeout,args.after_launch,args.record_delivery))
+                        ios(args.device,args.package,request,args.timeout))
             response['identity']['device'] = args.platform+'-simulator:'+args.device
             response['identity']['os'] = fingerprint
             print(json.dumps(response), flush=True)

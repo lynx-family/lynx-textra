@@ -198,10 +198,6 @@ def classify(before, after, policy):
 
 
 def run(config, cases, output):
-    return next(report for report in run_rounds(config, cases, output) if report is not None)
-
-
-def run_rounds(config, cases, output):
     validate_config(config)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'config.json').write_text(json.dumps(config, indent=2))
@@ -254,7 +250,6 @@ def run_rounds(config, cases, output):
                 adapter.close()
                 adapter.stderr.close()
         print(f'paired round {trial + 1}/{rounds}', flush=True)
-        yield None
     summary = []
     for case in cases:
         name = case['id']
@@ -297,7 +292,7 @@ def run_rounds(config, cases, output):
         lines += ['', 'Execution/identity/input errors (see issues.json):']
         lines += ['- ' + json.dumps(issue, ensure_ascii=False) for issue in issues]
     (output / 'summary.md').write_text('\n'.join(lines) + '\n')
-    yield report
+    return report
 
 
 def main():
