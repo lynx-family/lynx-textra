@@ -7,6 +7,7 @@
 
 #include <textra/capi/textra_backend.h>
 #include <textra/capi/textra_canvas.h>
+#include <textra/capi/textra_canvas_operations.h>
 #include <textra/capi/textra_common.h>
 #include <textra/capi/textra_font.h>
 #include <textra/capi/textra_font_manager.h>

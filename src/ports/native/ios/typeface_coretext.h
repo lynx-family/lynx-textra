@@ -140,6 +140,9 @@ class TypefaceCoreText : public ITypefaceHelper {
   };
 
   CTFontRef GetFontRef() const { return font_ref_; }
+  void* GetNativeDrawFont(float) const override {
+    return const_cast<void*>(static_cast<const void*>(font_ref_));
+  }
 
  private:
   CTFontRef font_ref_ = nullptr;

@@ -1,6 +1,10 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #include "src/capi/textra_internal.h"
 
 namespace textra_capi {
@@ -11,8 +15,9 @@ textra_status_t Delegate::Measure() {
   textra_run_metrics_t value{sizeof(value), 0, 0, 0};
   auto status = callbacks.measure(userdata, &value);
   if (status) return status;
-  if (!Finite(value.ascent) || value.ascent > 0 ||
-      !Nonnegative(value.descent) || !Nonnegative(value.advance))
+  if (!Finite(value.ascent) || !Finite(value.descent) ||
+      value.descent < value.ascent || !Finite(value.descent - value.ascent) ||
+      !Nonnegative(value.advance))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   metrics = value;
   return TEXTRA_STATUS_OK;
@@ -23,7 +28,10 @@ void Delegate::Draw(tt::ICanvasHelper*, float x, float y) {
     Fail(TEXTRA_STATUS_UNSUPPORTED);
     return;
   }
+  auto* previous = operation->delegate_canvas;
+  operation->delegate_canvas = operation->canvas;
   Fail(callbacks.draw(userdata, operation->canvas, x, y));
+  operation->delegate_canvas = previous;
 }
 
 namespace {

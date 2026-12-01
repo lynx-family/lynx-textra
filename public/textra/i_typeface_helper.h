@@ -99,6 +99,14 @@ class ITypefaceHelper : public std::enable_shared_from_this<ITypefaceHelper> {
     em_height->SetDescent(info.GetDescent());
   }
 
+ public:
+  // Borrowed drawing token for callback canvases. Native platform faces return
+  // their SDK handle (Android returns the registered font id as a pointer-sized
+  // token). Custom backend faces return their callback object. Unknown legacy
+  // implementations may decline by returning nullptr.
+  virtual void* GetNativeDrawFont(float font_size) const { return nullptr; }
+
+ protected:
   uint32_t unique_id_;
   class FontStyle font_style_;
   std::unordered_map<float, FontInfo> font_info_cache_;

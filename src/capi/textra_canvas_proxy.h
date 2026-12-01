@@ -113,6 +113,11 @@ class CanvasProxy final : public tt::ICanvasHelper {
                   float origin_x, float origin_y, float* x, float* y,
                   tt::Painter* painter) override {
     if (operation && operation->error) return;
+    if (tt::current_host_paint && operation && operation->canvas &&
+        !operation->canvas->callback_backed) {
+      Fail(TEXTRA_STATUS_UNSUPPORTED);
+      return;
+    }
     target->DrawGlyphs(font, glyph_count, glyphs, text, text_bytes, origin_x,
                        origin_y, x, y, painter);
   }
