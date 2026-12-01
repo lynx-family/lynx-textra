@@ -682,7 +682,7 @@ CFDictionaryRef ShaperCoreText::GenerateAttributes(const ShapeKey& key) const {
   CFMutableDictionaryRef attributes = CFDictionaryCreateMutable(
       kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks,
       &kCFTypeDictionaryValueCallBacks);
-  auto style = key.style_;
+  const auto& style = key.style_;
   auto text_size = style.GetFontSize();
   auto& fd = style.GetFontDescriptor();
   CTFontRef safe_font = GetOrCreateSafeFont(fd, text_size);
