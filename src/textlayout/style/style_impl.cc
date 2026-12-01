@@ -62,6 +62,7 @@ StyleImpl& StyleImpl::operator=(const StyleImpl& other) {
   vertical_alignment_ = other.vertical_alignment_;
   word_spacing_ = other.word_spacing_;
   letter_spacing_ = other.letter_spacing_;
+  host_foreground_paint_ = other.host_foreground_paint_;
   fg_painter_ = other.fg_painter_;
   bg_painter_ = other.bg_painter_;
   word_break_ = other.word_break_;

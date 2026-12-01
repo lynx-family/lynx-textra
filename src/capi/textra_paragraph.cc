@@ -2,6 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <algorithm>
+#include <memory>
+
 #include "src/capi/textra_internal.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/single_line_paragraph_impl.h"
@@ -159,6 +162,9 @@ textra_status_t TEXTRA_CALL textra_paragraph_add_shape_run(
   RetainRunTypeface(paragraph, style);
   paragraph->impl->AddShapeRun(style ? &style->impl : nullptr, delegate->impl,
                                is_float != 0);
+  if (std::find(paragraph->delegates.begin(), paragraph->delegates.end(),
+                delegate->impl) == paragraph->delegates.end())
+    paragraph->delegates.push_back(delegate->impl);
   paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
@@ -176,6 +182,9 @@ textra_status_t TEXTRA_CALL textra_paragraph_add_ghost_shape_run(
   RetainRunTypeface(paragraph, style);
   paragraph->impl->AddGhostShapeRun(style ? &style->impl : nullptr,
                                     delegate->impl);
+  if (std::find(paragraph->delegates.begin(), paragraph->delegates.end(),
+                delegate->impl) == paragraph->delegates.end())
+    paragraph->delegates.push_back(delegate->impl);
   paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
@@ -197,7 +206,6 @@ textra_status_t TEXTRA_CALL textra_paragraph_apply_style(
   if (range->start == range->end) return TEXTRA_STATUS_OK;
   paragraph->impl->ApplyStyleInRange(style->impl, range->start,
                                      range->end - range->start);
-  paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
 
@@ -219,7 +227,6 @@ textra_paragraph_restore_style(textra_paragraph_t* paragraph) {
   if (!static_cast<tt::ParagraphImpl*>(paragraph->impl)->HasSavedStyle())
     return TEXTRA_STATUS_OK;
   paragraph->impl->RestoreStyle();
-  paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
 

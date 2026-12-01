@@ -67,6 +67,7 @@ class AGTypefaceHelper : public ITypefaceHelper {
   }
 
   OH_Drawing_Font* GetTypeface() const { return font_; }
+  void* GetNativeDrawFont(float) const override { return font_; }
 
  private:
   OH_Drawing_Font* font_;

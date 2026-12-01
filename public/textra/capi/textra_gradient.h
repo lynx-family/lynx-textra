@@ -10,10 +10,10 @@
 /* Resolved gradients use drawing coordinates. Input stops are frozen records;
  * colors/positions are copied at creation. At least two finite, nondecreasing
  * positions in [0,1] are required; duplicate positions are allowed.
- * Linear: start/end. Radial: center, radius_x/y > 0. Conic: center and angle
- * in degrees (0 points up, positive clockwise). Unused fields are zero.
- * This accepts resolved geometry; CSS parsing/unit resolution stays with
- * caller.
+ * Linear: start/end. Radial: center, radius_x/y >= 0 (zero preserves native
+ * degenerate-gradient behavior). Conic: center and angle in degrees (0 points
+ * up, positive clockwise). Unused fields are zero. This accepts resolved
+ * geometry; CSS parsing/unit resolution stays with caller.
  */
 typedef struct textra_gradient_stop {
   uint32_t argb;

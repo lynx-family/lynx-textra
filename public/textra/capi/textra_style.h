@@ -50,6 +50,7 @@ typedef uint32_t textra_style_attribute_t;
 #define TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_GRADIENT \
   ((textra_style_attribute_t)22)
 #define TEXTRA_STYLE_ATTRIBUTE_TEXT_SHADOWS ((textra_style_attribute_t)23)
+#define TEXTRA_STYLE_ATTRIBUTE_FOREGROUND_PAINT ((textra_style_attribute_t)24)
 
 /* Frozen shadow record; blur radius is nonnegative layout units. */
 typedef struct textra_text_shadow {
@@ -66,6 +67,15 @@ textra_style_create(textra_style_t** out_style);
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_style_clone(const textra_style_t* source, textra_style_t** out_style);
 TEXTRA_API void TEXTRA_CALL textra_style_destroy(textra_style_t* style);
+/* Retains the opaque paint. NULL explicitly clears inherited host painting;
+ * unset_attribute removes that override. Clone and paragraph/default/range
+ * styles retain it, including saved styles. Range resources may be kept until
+ * paragraph destruction. get returns a new owned handle or NULL; destroy the
+ * returned handle normally. No C++ Painter or SDK object layout is exported. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_style_set_foreground_paint(
+    textra_style_t* style, const textra_host_paint_t* paint);
+TEXTRA_API textra_status_t TEXTRA_CALL textra_style_get_foreground_paint(
+    const textra_style_t* style, textra_host_paint_t** out_paint);
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_style_reset(textra_style_t* style);
 TEXTRA_API textra_status_t TEXTRA_CALL textra_style_has_attribute(
