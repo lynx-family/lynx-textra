@@ -89,6 +89,7 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_style_get_font_descriptor(
     const textra_style_t* style, textra_font_descriptor_t** out_descriptor);
 /* get_font_descriptor returns an owned copy, never a mutable internal alias. */
 
+/* Finite nonnegative layout units. Zero is explicit, unlike unset. */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_style_set_text_size(textra_style_t* style, float value);
 TEXTRA_API textra_status_t TEXTRA_CALL
