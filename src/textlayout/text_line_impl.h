@@ -85,6 +85,8 @@ class TextLineImpl : public TextLine {
   bool StripContentByWidth(float space);
   void AppendGhostRun(std::unique_ptr<BaseRun> ghost_run);
   TTStringPiece GetText() const;
+  bool GetDelegatePosition(const RunDelegate* delegate, float* x,
+                           float* y) const;
 
  public:
   void GetBoundingRectByCharRange(float bounding_rect[4],

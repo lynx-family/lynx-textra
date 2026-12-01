@@ -8,15 +8,19 @@
 #include <textra/capi/textra_types.h>
 
 /* Non-text run callback contract:
- * measure is required; draw is optional for measurement-only content. If draw
- * is absent, drawing visible delegate content returns UNSUPPORTED.
- * The library copies complete known callback fields, never retains the table.
- * version must be 1. Missing optional fields are NULL. On successful creation,
- * userdata follows the common callback ownership rules; destroy is called
- * exactly once on final release if present. Failure leaves it with the caller.
- * Callbacks execute synchronously on the calling thread, must not throw, and
- * must not reenter layout/draw or mutate participating resources. They may
- * return status failures; those propagate out of the enclosing operation.
+ * measure is required and runs at creation/append and again before each
+ * general paragraph layout. A host may update placeholder geometry after
+ * discarding affected regions and continuation positions. draw is optional for
+ * measurement-only content. If draw is absent, drawing visible delegate content
+ * returns UNSUPPORTED. The library copies complete known callback fields, never
+ * retains the table. version must be 1. Missing optional fields are NULL. On
+ * successful creation, userdata follows the common callback ownership rules;
+ * destroy is called exactly once on final release if present. Failure leaves it
+ * with the caller. Callbacks execute synchronously on the calling thread, must
+ * not throw, and must not reenter layout/draw or mutate participating
+ * resources, except for the explicit textra_canvas_draw_region nested drawing
+ * operation. They may return status failures; those propagate out of the
+ * enclosing operation.
  *
  * Delegates must keep geometry and draw-visible state unchanged while used by
  * a live region or a valid single-line result. Callback canvas is borrowed and
@@ -24,6 +28,10 @@
  * userdata's own backend context; no C++ canvas methods are exported through
  * this handle.
  */
+/* ascent/descent are signed baseline-relative top/bottom coordinates. Both
+ * must be finite, descent >= ascent, with a finite height. A raised box may
+ * have a negative descent; a lowered box may have a positive ascent. advance
+ * is finite and nonnegative. */
 typedef struct textra_run_metrics {
   uint32_t struct_size;
   float ascent;  /* Signed relative to baseline, normally <= 0. */

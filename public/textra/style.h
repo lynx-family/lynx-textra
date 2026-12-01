@@ -430,6 +430,8 @@ class L_EXPORT Style {
   static constexpr AttrType VerticalAlignmentFlag = 1u << (kVerticalAlignment);
   static constexpr AttrType WordSpacingFlag = 1u << (kWordSpacing);
   static constexpr AttrType LetterSpacingFlag = 1u << (kLetterSpacing);
+  static constexpr AttrType HostForegroundPaintFlag = 1u
+                                                      << kHostForegroundPaint;
   static constexpr AttrType ForegroundPainterFlag = 1u << (kForegroundPainter);
   static constexpr AttrType BackgroundPainterFlag = 1u << (kBackgroundPainter);
   static constexpr AttrType WordBreakFlag = 1u << (kWordBreak);

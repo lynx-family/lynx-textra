@@ -10,6 +10,27 @@
  * ownership and versioning follow textra_backend.h. All non-table views are
  * frozen V1 records; initialize struct_size and unused fields before calls. */
 
+/* Opaque host rendering resource (for example a retained/copied SkPaint).
+ * Creation adopts one reference only on success. destroy, when present, runs
+ * exactly once after the handle and every retained style/paragraph reference
+ * are released. NULL destroy borrows paint/userdata through those lifetimes.
+ * Keep the object immutable while used by layout or drawing. Textra neither
+ * reads nor modifies its SDK-specific contents. Available since ABI 1.2. */
+typedef struct textra_host_paint_options {
+  uint32_t struct_size;
+  void* paint; /* Required; interpreted only by the host canvas adapter. */
+  void* userdata;
+  void(TEXTRA_CALL* destroy)(void* userdata, void* paint);
+} textra_host_paint_options_t;
+
+TEXTRA_EXTERN_C_BEGIN
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_host_paint_create(const textra_host_paint_options_t* options,
+                         textra_host_paint_t** out_paint);
+TEXTRA_API void TEXTRA_CALL
+textra_host_paint_destroy(textra_host_paint_t* paint);
+TEXTRA_EXTERN_C_END
+
 typedef struct textra_backend_gradient_view {
   uint32_t struct_size;
   textra_gradient_type_t type;
@@ -35,6 +56,21 @@ typedef struct textra_backend_paint {
   uint32_t shadow_count;
   const textra_backend_gradient_view_t* gradient;
 } textra_backend_paint_t;
+
+TEXTRA_EXTERN_C_BEGIN
+/* Only the exact call-borrowed paint view passed to a synchronous canvas draw
+ * callback is accepted. Returns the borrowed host paint, or NULL for ordinary
+ * styles. After the callback returns the view/object must not be retained.
+ * Calls outside that callback return INVALID_STATE. Existing frozen records and
+ * callback signatures are unchanged. An adapter that supports opaque paints
+ * queries this and applies the returned object together with resolved text
+ * size/skew from the paint view; its SDK decides shader/filter/pass behavior.
+ * Native canvas adapters cannot interpret host objects and return UNSUPPORTED
+ * when such text is drawn. Available since ABI 1.2. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_backend_paint_get_host_object(
+    const textra_backend_paint_t* paint, void** out_object);
+TEXTRA_EXTERN_C_END
+
 /* Fixed-width path kind values, matching the existing C ABI. */
 typedef uint32_t textra_path_kind_t;
 #define TEXTRA_PATH_KIND_LINES ((textra_path_kind_t)0)
@@ -63,6 +99,11 @@ typedef struct textra_backend_path {
  * textra_run_callbacks_t.draw independently of this Canvas callback table. */
 #define TEXTRA_CANVAS_API_VERSION ((uint32_t)2)
 
+/* draw_text/draw_glyphs receive the font callback object for custom fonts.
+ * Built-in native fonts provide a borrowed SDK handle: CTFontRef on Apple,
+ * OH_Drawing_Font* on Harmony, lv_font_t* on LVGL, or Android's registered
+ * font-id encoded as a pointer-sized token (convert with uintptr_t). No private
+ * C++ typeface object is passed. The token is call-borrowed. */
 typedef struct textra_backend_canvas_api {
   uint32_t struct_size, version;
   void(TEXTRA_CALL* destroy)(void* userdata, void* canvas);

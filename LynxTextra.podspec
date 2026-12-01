@@ -21,7 +21,8 @@ Pod::Spec.new do |s|
   s.subspec "LynxTextra" do |sp|
     sp.header_mappings_dir    = "public"
     sp.preserve_paths         = "public/textra/platform/**/*.h",
-                                "public/textra/capi/platform/**/*"
+                                "public/textra/capi/platform/**/*",
+                                "public/textra/capi/host/*.h"
     sp.public_header_files    = "public/textra/capi/*.h",
                                 "public/textra/font_info.h",
                                 "public/textra/fontmgr_collection.h",
@@ -50,6 +51,7 @@ Pod::Spec.new do |s|
                                 "public/textra/tttext_context.h"
 
     sp.private_header_files   = "public/textra/capi/platform/**/*.{h,hpp}",
+                                "public/textra/capi/host/*.h",
                                 "public/textra/platform/skia/*.{h,hpp}",
                                 "public/textra/platform/skity/*.{h,hpp}",
                                 "src/capi/*.h",
@@ -67,6 +69,7 @@ Pod::Spec.new do |s|
 
     sp.source_files           = "public/textra/capi/*.h",
                                 "public/textra/capi/platform/**/*.{h,hpp}",
+                                "public/textra/capi/host/*.h",
                                 "src/capi/*.{cc,h}",
                                 "src/ports/native/native_helpers.h",
                                 "src/ports/native/ios.mm",

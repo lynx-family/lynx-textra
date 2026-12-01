@@ -57,6 +57,15 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_text_line_hit_test(
     const textra_layout_region_t* region, uint32_t line_index, float x,
     uint32_t* out_char_index);
 
+/* Change only this laid out line's horizontal placement/justification.
+ * Paragraph configuration and region measured extents remain unchanged.
+ * Call between operations while contributing paragraph resources remain valid.
+ */
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_text_line_set_horizontal_alignment(
+    textra_layout_region_t* region, uint32_t line_index,
+    textra_horizontal_alignment_t alignment);
+
 TEXTRA_EXTERN_C_END
 
 #endif  // PUBLIC_TEXTRA_CAPI_TEXTRA_TEXT_LINE_H_
