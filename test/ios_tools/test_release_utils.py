@@ -3,11 +3,15 @@
 # LICENSE file in the root directory of this source tree.
 
 import importlib.util
+import io
+import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest import mock
+from contextlib import redirect_stdout
 import json
 import plistlib
 import zipfile
@@ -19,6 +23,223 @@ MODULE = importlib.util.spec_from_file_location(
 )
 release_utils = importlib.util.module_from_spec(MODULE)
 MODULE.loader.exec_module(release_utils)
+
+
+class FakeGithub:
+    """Exercise gh's HTTP envelope without any external GitHub request."""
+    repository = "lynx-family/lynx-textra"
+    source_sha = "a" * 40
+    tag = "0.0.0-alpha.207.20261202.1"
+
+    def __init__(self):
+        self.tags = {}
+        self.tag_objects = {}
+        self.releases = {}
+        self.commits = {self.source_sha: self.source_sha, "main": self.source_sha}
+        self.requests = []
+        self.lost_responses = set()
+        self.failed_requests = {}
+
+    def seed(self, sha=None, *, prerelease=True, draft=False, target=None):
+        self.tags[self.tag] = {"type": "commit", "sha": sha or self.source_sha}
+        self.releases[self.tag] = {
+            "tag_name": self.tag, "target_commitish": target or self.source_sha,
+            "prerelease": prerelease, "draft": draft,
+        }
+
+    def __call__(self, arguments, *, input, text, stdout, stderr):
+        assert arguments[:3] == ["gh", "api", "--include"]
+        method = arguments[arguments.index("--method") + 1]
+        endpoint = arguments[arguments.index("--method") + 2]
+        assert endpoint.startswith("repos/" + self.repository + "/")
+        path = endpoint.removeprefix("repos/" + self.repository + "/")
+        payload = json.loads(input) if input is not None else None
+        self.requests.append((method, path, payload))
+        if (method, path) in self.failed_requests:
+            status, data = self.failed_requests[(method, path)], {"message": "Request failed"}
+        elif method == "GET" and path.startswith("commits/"):
+            ref = path.removeprefix("commits/")
+            status, data = (200, {"sha": self.commits[ref]}) if ref in self.commits else (404, {})
+        elif method == "GET" and path.startswith("git/ref/tags/"):
+            tag = path.removeprefix("git/ref/tags/")
+            status, data = (200, {"object": self.tags[tag]}) if tag in self.tags else (404, {})
+        elif method == "GET" and path.startswith("git/tags/"):
+            sha = path.removeprefix("git/tags/")
+            status, data = (200, {"object": self.tag_objects[sha]}) if sha in self.tag_objects else (404, {})
+        elif method == "GET" and path.startswith("releases/tags/"):
+            tag = path.removeprefix("releases/tags/")
+            status, data = (200, self.releases[tag]) if tag in self.releases else (404, {})
+        elif method == "POST" and path == "git/refs":
+            tag = payload["ref"].removeprefix("refs/tags/")
+            if tag in self.tags:
+                status, data = 422, {"message": "Reference already exists"}
+            else:
+                self.tags[tag] = {"type": "commit", "sha": payload["sha"]}
+                status, data = 201, {"object": self.tags[tag]}
+        elif method == "POST" and path == "releases":
+            tag = payload["tag_name"]
+            if tag in self.releases:
+                status, data = 422, {"message": "Release already exists"}
+            else:
+                self.releases[tag] = {key: value for key, value in payload.items() if key != "make_latest"}
+                status, data = 201, self.releases[tag]
+        else:
+            raise AssertionError("Unexpected GitHub request: " + repr((method, path, payload)))
+        response = "HTTP/2.0 " + str(status) + " Status\r\nContent-Type: application/json\r\n\r\n" + json.dumps(data)
+        failed = status >= 400 or (method, path) in self.lost_responses
+        return subprocess.CompletedProcess(arguments, 1 if failed else 0, response, "Lost response" if failed else "")
+
+
+class PrepareValidationTest(unittest.TestCase):
+    def setUp(self):
+        self.github = FakeGithub()
+        self.patch = mock.patch.object(subprocess, "run", side_effect=self.github)
+        self.run = self.patch.start()
+        self.addCleanup(self.patch.stop)
+        self.environment = mock.patch.dict(os.environ, {"GH_TOKEN": "workflow-test-token"})
+        self.environment.start()
+        self.addCleanup(self.environment.stop)
+
+    def prepare(self, **overrides):
+        arguments = {"repository": self.github.repository, "tag": self.github.tag,
+                     "source_sha": self.github.source_sha}
+        arguments.update(overrides)
+        return release_utils.prepare_validation(**arguments)
+
+    def writes(self):
+        return [request for request in self.github.requests if request[0] == "POST"]
+
+    def test_creates_exact_commit_tag_and_non_latest_prerelease(self):
+        self.assertEqual(self.prepare(), {"tag": self.github.tag,
+                                         "version": self.github.tag,
+                                         "checkout_ref": self.github.source_sha})
+        tag_write, release_write = self.writes()
+        self.assertEqual(tag_write[1:], ("git/refs", {"ref": "refs/tags/" + self.github.tag,
+                                                     "sha": self.github.source_sha}))
+        self.assertEqual(release_write[1], "releases")
+        self.assertIs(release_write[2]["prerelease"], True)
+        self.assertIs(release_write[2]["draft"], False)
+        self.assertEqual(release_write[2]["make_latest"], "false")
+        self.assertEqual(release_write[2]["target_commitish"], self.github.source_sha)
+
+    def test_rerun_reuses_identical_tag_and_prerelease_without_writes(self):
+        self.github.seed()
+        self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_existing_annotated_tag_is_peeled_to_its_commit(self):
+        self.github.seed()
+        annotation = "b" * 40
+        self.github.tags[self.github.tag] = {"type": "tag", "sha": annotation}
+        self.github.tag_objects[annotation] = {"type": "commit", "sha": self.github.source_sha}
+        self.prepare()
+        self.assertIn(("GET", "git/tags/" + annotation, None), self.github.requests)
+        self.assertEqual(self.writes(), [])
+
+    def test_existing_tag_at_another_commit_is_not_moved(self):
+        self.github.seed(sha="b" * 40)
+        with self.assertRaisesRegex(ValueError, "Refusing to move"):
+            self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_annotated_tag_cycles_are_rejected_without_writes(self):
+        self.github.seed()
+        annotation = "b" * 40
+        target = {"type": "tag", "sha": annotation}
+        self.github.tags[self.github.tag] = target
+        self.github.tag_objects[annotation] = target
+        with self.assertRaisesRegex(ValueError, "resolve to a commit"):
+            self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_release_without_matching_tag_is_not_repaired_by_creating_a_tag(self):
+        self.github.seed()
+        self.github.tags.clear()
+        with self.assertRaisesRegex(ValueError, "no matching tag"):
+            self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_optional_v_prefix_does_not_enter_the_pod_version(self):
+        self.github.tag = "v" + self.github.tag
+        result = self.prepare(source_sha=self.github.source_sha.upper())
+        self.assertEqual(result["version"], self.github.tag[1:])
+        self.assertEqual(result["checkout_ref"], self.github.source_sha)
+
+    def test_stable_or_draft_release_cannot_impersonate_validation(self):
+        for state in ({"prerelease": False}, {"draft": True}):
+            self.github.seed(**state)
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "published prerelease"):
+                self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_release_target_must_resolve_to_the_same_commit(self):
+        self.github.seed(target="main")
+        self.prepare()
+        self.github.commits["main"] = "b" * 40
+        with self.assertRaisesRegex(ValueError, "different source"):
+            self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_tag_and_release_create_errors_are_confirmed_without_retrying(self):
+        self.github.lost_responses = {("POST", "git/refs"), ("POST", "releases")}
+        self.prepare()
+        self.assertEqual(len(self.writes()), 2)
+
+    def test_failed_tag_creation_without_a_remote_tag_fails(self):
+        self.github.failed_requests[("POST", "git/refs")] = 500
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare()
+        self.assertEqual(len(self.writes()), 1)
+        self.assertEqual(self.github.releases, {})
+
+    def test_failed_release_creation_without_a_remote_release_fails(self):
+        self.github.failed_requests[("POST", "releases")] = 500
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare()
+        self.assertEqual(len(self.writes()), 2)
+        self.assertEqual(self.github.releases, {})
+
+    def test_permission_or_network_failure_does_not_mean_missing_tag(self):
+        for status in (403, 500):
+            self.github.failed_requests[("GET", "git/ref/tags/" + self.github.tag)] = status
+            with self.subTest(status=status), self.assertRaises(subprocess.CalledProcessError):
+                self.prepare()
+        self.assertEqual(self.writes(), [])
+
+    def test_unknown_source_commit_does_not_create_anything(self):
+        with self.assertRaises(subprocess.CalledProcessError):
+            self.prepare(source_sha="b" * 40)
+        self.assertEqual(self.writes(), [])
+
+    def test_invalid_inputs_fail_before_any_request(self):
+        cases = [{"tag": "1.0.0"}, {"tag": "0.0.0"}, {"tag": "0.0.0-alpha.release"},
+                 {"tag": "0.0.0-alpha.01"}, {"tag": "0.0.0-alpha.1\nversion=bad"},
+                 {"source_sha": "main"}, {"source_sha": "a" * 39},
+                 {"repository": "https://github.com/lynx-family/lynx-textra"},
+                 {"repository": "../.."}]
+        for arguments in cases:
+            with self.subTest(arguments=arguments), self.assertRaises(ValueError):
+                self.prepare(**arguments)
+        self.run.assert_not_called()
+
+    def test_missing_explicit_token_does_not_fall_back_to_personal_gh_auth(self):
+        with mock.patch.dict(os.environ, {"GH_TOKEN": ""}):
+            with self.assertRaisesRegex(ValueError, "GH_TOKEN"):
+                self.prepare()
+        self.run.assert_not_called()
+
+    def test_cli_emits_the_plan_and_workflow_outputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "outputs"
+            with mock.patch.object(sys, "argv", ["release_utils.py", "prepare-validation",
+                                                "--tag", self.github.tag,
+                                                "--repository", self.github.repository,
+                                                "--source-sha", self.github.source_sha,
+                                                "--github-output", str(output)]), redirect_stdout(io.StringIO()) as stream:
+                release_utils.main()
+            self.assertEqual(json.loads(stream.getvalue())["checkout_ref"], self.github.source_sha)
+            self.assertIn("version=" + self.github.tag + "\n", output.read_text())
+            self.assertNotIn("workflow-test-token", stream.getvalue() + output.read_text())
 
 
 class ReleasePlanTest(unittest.TestCase):

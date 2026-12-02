@@ -4,8 +4,9 @@
 # LICENSE file in the root directory of this source tree.
 """Install and link the release XCFramework in an independent iOS consumer.
 
-Run from the repository root or the iOS demo directory. The supplied spec must
-reference the downloadable binary archive; no checkout source files are used.
+Run from the repository root or the iOS demo directory. Verify an explicit
+binary Podspec before publication, or install a version through a Specs index
+after publication. No checkout source files are used.
 Build logs and a machine-readable report remain in --output-dir (or a new
 temporary directory). This checks packaging and linking, not device rendering.
 """
@@ -26,6 +27,7 @@ from release_utils import check_deployment_targets
 
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_GEMFILE = ROOT / "demos/darwin/ios/TextlayoutDemo/Gemfile"
+DEFAULT_SPECS_URL = "https://github.com/lynx-family/Specs.git"
 PROJECT_SCRIPT = """\
 require 'xcodeproj'
 project = Xcodeproj::Project.new('BinaryConsumer.xcodeproj')
@@ -77,6 +79,19 @@ int main() {
 }
 """
 
+SPECS_RESOLUTION_SCRIPT = """\
+require 'cocoapods'
+require 'json'
+sources = Pod::Config.instance.sources_manager.all.select do |candidate|
+  candidate.url.to_s.sub(%r{/$}, '') == ARGV.fetch(0).sub(%r{/$}, '')
+end
+abort 'The requested Specs index was not installed unambiguously' unless sources.one?
+source = sources.first
+spec = source.specification('LynxTextra', ARGV.fetch(1))
+puts JSON.generate({'spec' => spec.to_hash, 'checksum' => spec.checksum,
+                    'source_url' => source.url})
+"""
+
 
 def check_spec(spec):
     """Reject source-pod input so the smoke cannot accidentally pass on source."""
@@ -109,16 +124,92 @@ def ruby_string(value):
     return json.dumps(str(value), ensure_ascii=False).replace("#", "\\#")
 
 
+def canonical_spec(spec):
+    return json.dumps(spec, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def check_installed_spec(installed, expected, version):
+    check_spec(installed)
+    if installed["version"] != version:
+        raise ValueError("CocoaPods installed a different version")
+    if canonical_spec(installed) != canonical_spec(expected):
+        raise ValueError("CocoaPods installed a different Podspec than the expected release")
+
+
+def check_specs_lock(lock, version, specs_url, checksum):
+    """Require proof that CocoaPods resolved the root Pod from this index."""
+    if "LynxTextra" in lock.get("EXTERNAL SOURCES", {}):
+        raise ValueError("Specs validation must not resolve an external or local Podspec")
+    selected_sources = [url for url, pods in lock.get("SPEC REPOS", {}).items()
+                        if "LynxTextra" in pods]
+    if selected_sources != [specs_url.rstrip("/")]:
+        raise ValueError("Podfile.lock does not resolve LynxTextra from the requested Specs index")
+    if "LynxTextra (" + version + ")" not in lock.get("PODS", []):
+        raise ValueError("Podfile.lock does not contain the exact requested version")
+    if lock.get("SPEC CHECKSUMS", {}).get("LynxTextra") != checksum:
+        raise ValueError("The installed lock checksum does not match the requested index Podspec")
+
+
+def make_podfile(deployment_target, *, direct_spec=None, specs_version=None,
+                 specs_url=DEFAULT_SPECS_URL):
+    lines = []
+    if specs_version:
+        lines.append("source " + ruby_string(specs_url))
+    lines.extend([
+        "source 'https://cdn.cocoapods.org/'",
+        "platform :ios, " + ruby_string(deployment_target),
+        "use_frameworks! :linkage => :static",
+        "project 'BinaryConsumer.xcodeproj'",
+        "target 'BinaryConsumer' do",
+    ])
+    if specs_version:
+        lines.append("  pod 'LynxTextra', " + ruby_string(specs_version)
+                     + ", :source => " + ruby_string(specs_url))
+    elif direct_spec:
+        lines.append("  pod 'LynxTextra', :podspec => " + ruby_string(direct_spec))
+    else:
+        raise ValueError("A binary Podspec or Specs version is required")
+    return "\n".join(lines + ["end", ""])
+
+
+def check_specs_url(value):
+    url = urlsplit(value)
+    if (url.scheme != "https" or not url.netloc or url.username or url.password
+            or url.query or url.fragment or any(char.isspace() for char in value)):
+        raise ValueError("The Specs index must use an HTTPS URL without credentials")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--spec", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--spec", type=Path,
+                      help="Binary Podspec to validate before publication")
+    mode.add_argument("--specs-version",
+                      help="Exact released version to install from the Specs index")
+    parser.add_argument("--specs-url", default=DEFAULT_SPECS_URL)
+    parser.add_argument("--expected-spec", type=Path,
+                        help="Expected release Podspec JSON (required with --specs-version)")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--gemfile", type=Path, default=DEFAULT_GEMFILE)
     parser.add_argument("--deployment-target", default="15.0")
     args = parser.parse_args(argv)
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", args.deployment_target):
         parser.error("--deployment-target must be an iOS version")
-    args.spec = args.spec.resolve(strict=True)
+    if args.specs_version:
+        if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?",
+                            args.specs_version):
+            parser.error("--specs-version must be an exact release version")
+        if args.expected_spec is None:
+            parser.error("--expected-spec is required with --specs-version")
+        try:
+            check_specs_url(args.specs_url)
+        except ValueError as error:
+            parser.error(str(error))
+        args.expected_spec = args.expected_spec.resolve(strict=True)
+    else:
+        args.spec = args.spec.resolve(strict=True)
+        if args.expected_spec is not None:
+            parser.error("--expected-spec is only used with --specs-version")
     args.gemfile = args.gemfile.resolve(strict=True)
     output = args.output_dir or Path(tempfile.mkdtemp(prefix="textra-ios-binary-"))
     output = output.resolve()
@@ -132,7 +223,10 @@ def main(argv=None):
     env["CP_REPOS_DIR"] = str(output / "cocoapods-repos")
     env["CP_CACHE_DIR"] = str(output / "cocoapods-cache")
     report = {
-        "input_spec": str(args.spec),
+        "mode": "specs" if args.specs_version else "podspec",
+        "input_spec": str(args.spec) if args.spec else None,
+        "expected_spec": str(args.expected_spec) if args.expected_spec else None,
+        "specs_url": args.specs_url if args.specs_version else None,
         "deployment_target": args.deployment_target,
         "architectures": {"iphoneos": "arm64", "iphonesimulator": "arm64"},
         "checks": [],
@@ -156,34 +250,52 @@ def main(argv=None):
         return result.stdout if capture else None
 
     try:
-        if args.spec.suffix == ".json":
+        if args.specs_version:
+            spec = json.loads(args.expected_spec.read_text(encoding="utf-8"))
+        elif args.spec.suffix == ".json":
             spec = json.loads(args.spec.read_text(encoding="utf-8"))
         else:
             spec = json.loads(run(["bundle", "exec", "pod", "ipc", "spec", str(args.spec)],
                                   "read-spec", capture=True))
         check_spec(spec)
+        if args.specs_version and spec["version"] != args.specs_version:
+            raise ValueError("The expected Podspec does not have the requested Specs version")
         report["name"] = spec["name"]
         report["version"] = spec["version"]
         report["source"] = spec["source"]
-        normalized_spec = output / "LynxTextra.podspec.json"
-        normalized_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+        normalized_spec = None
+        if not args.specs_version:
+            normalized_spec = output / "LynxTextra.podspec.json"
+            normalized_spec.write_text(json.dumps(spec, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
         (output / "create_project.rb").write_text(PROJECT_SCRIPT, encoding="utf-8")
         (output / "main.mm").write_text(CONSUMER_SOURCE, encoding="utf-8")
-        podfile = "\n".join([
-            "source 'https://cdn.cocoapods.org/'",
-            "platform :ios, " + ruby_string(args.deployment_target),
-            "use_frameworks! :linkage => :static",
-            "project 'BinaryConsumer.xcodeproj'",
-            "target 'BinaryConsumer' do",
-            "  pod 'LynxTextra', :podspec => " + ruby_string(normalized_spec),
-            "end", "",
-        ])
+        podfile = make_podfile(args.deployment_target, direct_spec=normalized_spec,
+                              specs_version=args.specs_version, specs_url=args.specs_url)
         (output / "Podfile").write_text(podfile, encoding="utf-8")
         run(["bundle", "exec", "ruby", "create_project.rb", args.deployment_target], "create-project")
-        run(["bundle", "exec", "pod", "install"], "pod-install")
-        installed_spec = output / "Pods/Local Podspecs/LynxTextra.podspec.json"
-        if json.loads(installed_spec.read_text(encoding="utf-8"))["source"] != spec["source"]:
-            raise RuntimeError("CocoaPods installed a different archive source")
+        install = ["bundle", "exec", "pod", "install"]
+        if args.specs_version:
+            install.append("--repo-update")
+        run(install, "pod-install")
+        if args.specs_version:
+            resolution = json.loads(run([
+                "bundle", "exec", "ruby", "-e", SPECS_RESOLUTION_SCRIPT,
+                args.specs_url, args.specs_version,
+            ], "read-resolved-spec", capture=True))
+            if resolution["source_url"].rstrip("/") != args.specs_url.rstrip("/"):
+                raise ValueError("CocoaPods read the Podspec from a different index URL")
+            installed = resolution["spec"]
+            lock = json.loads(run([
+                "bundle", "exec", "ruby", "-rjson", "-ryaml", "-e",
+                "puts JSON.generate(YAML.safe_load_file('Podfile.lock'))",
+            ], "read-installed-lock", capture=True))
+            check_specs_lock(lock, args.specs_version, args.specs_url, resolution["checksum"])
+            report["resolved_specs_source"] = args.specs_url
+            report["resolved_spec_checksum"] = resolution["checksum"]
+        else:
+            installed_spec = output / "Pods/Local Podspecs/LynxTextra.podspec.json"
+            installed = json.loads(installed_spec.read_text(encoding="utf-8"))
+        check_installed_spec(installed, spec, args.specs_version or spec["version"])
         framework = output / "Pods/LynxTextra/LynxTextra.xcframework"
 
         def load_plist(path):

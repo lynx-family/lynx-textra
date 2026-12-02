@@ -14,6 +14,7 @@ import plistlib
 import re
 import subprocess
 import tempfile
+from urllib.parse import quote
 import zipfile
 
 
@@ -22,6 +23,132 @@ VERSION_RE = re.compile(
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\Z"
 )
 REPOSITORY_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
+VALIDATION_TAG_RE = re.compile(r"v?(0\.0\.0-alpha\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*)\Z")
+COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}\Z")
+
+
+def github_api(repository, path, *, method="GET", payload=None, missing_ok=False):
+    """Only an HTTP 404 may mean an optional resource is absent."""
+    command = ["gh", "api", "--include", "--method", method,
+               f"repos/{repository}/{path}"]
+    if payload is not None:
+        command += ["--input", "-"]
+    response = subprocess.run(command, input=json.dumps(payload) if payload is not None else None,
+                              text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    status = re.match(r"HTTP/\S+\s+([0-9]{3})\b", response.stdout)
+    if missing_ok and method == "GET" and status and status.group(1) == "404":
+        return None
+    if response.returncode:
+        raise subprocess.CalledProcessError(response.returncode, command,
+                                            output=response.stdout, stderr=response.stderr)
+    if not status or not 200 <= int(status.group(1)) < 300:
+        raise ValueError("GitHub API did not return a successful HTTP response")
+    sections = re.split(r"\r?\n\r?\n", response.stdout, maxsplit=1)
+    if len(sections) != 2:
+        raise ValueError("GitHub API response has no body separator")
+    return json.loads(sections[1])
+
+
+def tag_commit(repository, reference):
+    """Peel lightweight or annotated tags, refusing non-commit objects."""
+    seen = set()
+    target = reference.get("object", {})
+    for _ in range(16):
+        kind, sha = target.get("type"), target.get("sha", "")
+        if not isinstance(sha, str) or not COMMIT_RE.fullmatch(sha):
+            break
+        sha = sha.lower()
+        if kind == "commit":
+            return sha
+        if kind != "tag" or sha in seen:
+            break
+        seen.add(sha)
+        target = github_api(repository, "git/tags/" + sha).get("object", {})
+    raise ValueError("Validation tag must resolve to a commit")
+
+
+def require_validation_release(repository, data, tag, source_sha):
+    if (not isinstance(data, dict) or data.get("tag_name") != tag
+            or data.get("draft") is not False or data.get("prerelease") is not True):
+        raise ValueError("Existing validation release must be a published prerelease")
+    target = data.get("target_commitish")
+    if not isinstance(target, str) or not target:
+        raise ValueError("Validation release has no target commit")
+    if COMMIT_RE.fullmatch(target):
+        actual_sha = target.lower()
+    else:
+        actual_sha = github_api(repository, "commits/" + quote(target, safe="")).get("sha")
+    if actual_sha != source_sha:
+        raise ValueError("Validation release targets a different source commit")
+
+
+def create_then_confirm(repository, path, payload, read_path):
+    """An ambiguous write is resolved by reading, never a second blind write."""
+    write_error = None
+    try:
+        github_api(repository, path, method="POST", payload=payload)
+    except (subprocess.CalledProcessError, ValueError) as error:
+        write_error = error
+    actual = github_api(repository, read_path, missing_ok=True)
+    if actual is None:
+        if write_error is not None:
+            raise write_error
+        raise ValueError("Created GitHub resource could not be confirmed")
+    return actual
+
+
+def prepare_validation(repository, tag, source_sha):
+    """Create an isolated prerelease using the run's own GITHUB_TOKEN.
+
+    The workflow must set GH_TOKEN to github.token, not an App or personal token:
+    repository-token release events do not recursively trigger other releases.
+    """
+    version = VALIDATION_TAG_RE.fullmatch(tag)
+    if (not REPOSITORY_RE.fullmatch(repository)
+            or any(part in (".", "..") for part in repository.split("/"))):
+        raise ValueError("Invalid GitHub repository")
+    if not version:
+        raise ValueError("Validation requires a 0.0.0-alpha.<numbers> prerelease tag")
+    if not COMMIT_RE.fullmatch(source_sha):
+        raise ValueError("Validation source must be a full 40-character commit SHA")
+    if not os.environ.get("GH_TOKEN"):
+        raise ValueError("GH_TOKEN must explicitly contain the workflow's GITHUB_TOKEN")
+    source_sha = source_sha.lower()
+    if github_api(repository, "commits/" + source_sha).get("sha") != source_sha:
+        raise ValueError("Validation source commit could not be confirmed")
+
+    tag_path = "git/ref/tags/" + tag
+    release_path = "releases/tags/" + tag
+    reference = github_api(repository, tag_path, missing_ok=True)
+    existing = github_api(repository, release_path, missing_ok=True)
+    if reference is not None and tag_commit(repository, reference) != source_sha:
+        raise ValueError("Refusing to move an existing validation tag")
+    if existing is not None:
+        require_validation_release(repository, existing, tag, source_sha)
+        if reference is None:
+            raise ValueError("Existing validation release has no matching tag")
+
+    if reference is None:
+        reference = create_then_confirm(
+            repository, "git/refs", {"ref": "refs/tags/" + tag, "sha": source_sha}, tag_path
+        )
+        if tag_commit(repository, reference) != source_sha:
+            raise ValueError("Created validation tag points to a different commit")
+    if existing is None:
+        existing = create_then_confirm(repository, "releases", {
+            "tag_name": tag,
+            "target_commitish": source_sha,
+            "name": "iOS Specs publish validation " + tag,
+            "body": "Isolated iOS publication verification for source commit " + source_sha + ".",
+            "draft": False,
+            "prerelease": True,
+            "make_latest": "false",
+        }, release_path)
+    require_validation_release(repository, existing, tag, source_sha)
+    final_reference = github_api(repository, tag_path)
+    if tag_commit(repository, final_reference) != source_sha:
+        raise ValueError("Validation tag changed during release preparation")
+    return {"tag": tag, "version": version.group(1), "checkout_ref": source_sha}
 
 
 def resolve(tag, repository_path):
@@ -145,6 +272,11 @@ def main():
     plan.add_argument("--tag", required=True)
     plan.add_argument("--repository-path", type=Path, default=Path.cwd())
     plan.add_argument("--github-output", type=Path)
+    validation = commands.add_parser("prepare-validation")
+    validation.add_argument("--tag", required=True)
+    validation.add_argument("--repository", required=True)
+    validation.add_argument("--source-sha", required=True)
+    validation.add_argument("--github-output", type=Path)
     restore = commands.add_parser("restore-archive")
     restore.add_argument("--repository", required=True)
     restore.add_argument("--tag", required=True)
@@ -160,6 +292,8 @@ def main():
     args = parser.parse_args()
     if args.command == "resolve":
         result = resolve(args.tag, args.repository_path)
+    elif args.command == "prepare-validation":
+        result = prepare_validation(args.repository, args.tag, args.source_sha)
     elif args.command == "restore-archive":
         restored = restore_archive(args.repository, args.tag, args.directory)
         result = {"restored": str(restored).lower()}

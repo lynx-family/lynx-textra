@@ -81,6 +81,13 @@ Specs publisher uses `pod repo push --local-only` with normal validation, follow
 by an authenticated Git push. It does not modify CocoaPods or disable lint.
 The resulting index entry is `LynxTextra/<version>/LynxTextra.podspec.json`.
 
+After publishing, a second independent consumer installs the exact version from
+the Specs URL. Its Podfile uses only the fixed version and `:source`, with no
+`:path` or `:podspec` override. A fresh `pod install --repo-update` must resolve
+the requested index in `Podfile.lock`, and the installed Podspec must match the
+generated release JSON in full before the device/simulator builds run. This
+checks that the published index can actually deliver the intended binary.
+
 Before uploading, the archive's SHA256, device/simulator arm64 slices, and
 framework `MinimumOSVersion` values are checked against the Podspec. A binary
 requiring a newer OS than the declared minimum is rejected. The independent
@@ -93,6 +100,31 @@ Publish a new version to correct a released package. A retry after an upload or
 Specs push failure should use the same tag and matching artifacts. The workflow
 reuses an existing ZIP for the selected release, compares any existing assets
 before upload, and does not replace a published ZIP with a freshly rebuilt one.
+
+## Validate the complete publishing path before merging
+
+Manually dispatch **Build and Release SDK** from the candidate branch with:
+
+- `platform`: `ios`
+- `validation`: `true`
+- `tag`: a new reserved test version such as `0.0.0-alpha.207.20261202.1`
+
+Validation accepts only `0.0.0-alpha.` followed by numeric dot-separated
+components. It creates a tag at the selected workflow commit and a non-latest
+prerelease, then runs the normal iOS archive, asset, Specs publication, and
+from-Specs consumer checks. The repository's own `GITHUB_TOKEN` creates the tag
+and prerelease inside that run; these token-generated events do not start a
+second release workflow, so this iOS validation does not publish Android/Maven
+artifacts. Do not create the test release in the browser or with a personal/App
+token to launch this validation, because the regular release event would also
+start the other configured release jobs.
+
+The GitHub App settings above must already be available, including write access
+to the target Specs repository. Test releases and Specs versions are real,
+immutable published records; choose an unused test version. A successful normal
+PR build or a local bare-repository test does not establish that this external
+publishing path succeeded. Check the specific validation run through its final
+from-Specs install and build step.
 
 ## Validate a binary locally
 
@@ -120,6 +152,23 @@ builds Textra sources. CocoaPods home, Specs repositories, and archive caches ar
 isolated under the output directory. Logs and `report.json` remain there.
 The temporary consumer targets iOS 15.0 by default (`--deployment-target` can
 override it); this does not change the SDK's deployment target.
+
+After a version is published, verify the Specs index itself instead of passing a
+local Podspec as the dependency:
+
+```sh
+python3 tools/ios_tools/verify_binary_pod.py \
+  --specs-version 0.0.0-alpha.207.20261202.1 \
+  --specs-url https://github.com/lynx-family/Specs.git \
+  --expected-spec out/ios-release/LynxTextra.podspec.json \
+  --deployment-target 12.0 \
+  --output-dir /tmp/textra-ios-specs-check
+```
+
+`--expected-spec` is required in this mode and is used only for verification; it
+is never supplied as a CocoaPods dependency override. The declared version,
+HTTP archive/checksum, all other Podspec attributes, and resolved Specs source
+must agree with the installed version. Both modes use isolated CocoaPods state.
 
 To also run the full CocoaPods validator on a current Xcode installation:
 

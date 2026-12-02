@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing published release tag (for example v1.2.3-alpha.1)
+        description: Existing release tag, or a new 0.0.0-alpha.<numeric identifiers> validation tag
         required: true
         type: string
       platform:
@@ -14,6 +14,10 @@ on:
         type: choice
         default: ios
         options: [ios, all]
+      validation:
+        description: Create a non-latest test prerelease and validate the real iOS publication end to end
+        type: boolean
+        default: false
 
 concurrency:
   group: textra-release-${{ github.event.release.tag_name || inputs.tag }}
@@ -21,20 +25,48 @@ concurrency:
 
 jobs:
   resolve-release:
-    runs-on: lynx-ubuntu-22.04-medium
+    runs-on: ubuntu-22.04
     permissions:
-      contents: read
+      contents: write
     outputs:
-      tag: ${{ steps.plan.outputs.tag }}
-      version: ${{ steps.plan.outputs.version }}
-      checkout_ref: ${{ steps.plan.outputs.checkout_ref }}
+      tag: ${{ steps.validation.outputs.tag || steps.plan.outputs.tag }}
+      version: ${{ steps.validation.outputs.version || steps.plan.outputs.version }}
+      checkout_ref: ${{ steps.validation.outputs.checkout_ref || steps.plan.outputs.checkout_ref }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
           fetch-depth: 0
           fetch-tags: true
           persist-credentials: false
+      - name: Validate publication test configuration
+        if: github.event_name == 'workflow_dispatch' && inputs.validation
+        env:
+          SELECTED_PLATFORM: ${{ inputs.platform }}
+          SPECS_APP_ID: ${{ vars.SPECS_REPO_APP_ID }}
+          SPECS_APP_KEY_AVAILABLE: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          if [ "$SELECTED_PLATFORM" != 'ios' ]; then
+            echo 'Publication validation only supports platform=ios.' >&2
+            exit 1
+          fi
+          if [ -z "$SPECS_APP_ID" ] || [ "$SPECS_APP_KEY_AVAILABLE" != 'true' ]; then
+            echo 'Configure SPECS_REPO_APP_ID and SPECS_REPO_APP_PRIVATE_KEY before creating a validation release.' >&2
+            exit 1
+          fi
+      - name: Prepare isolated publication validation release
+        if: github.event_name == 'workflow_dispatch' && inputs.validation
+        id: validation
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          # The repository token prevents recursive release/push workflows.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/ios_tools/release_utils.py prepare-validation \
+            --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" \
+            --source-sha "$GITHUB_SHA"
       - name: Resolve version and source commit from release tag
+        if: github.event_name != 'workflow_dispatch' || !inputs.validation
         id: plan
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
@@ -231,6 +263,14 @@ jobs:
         run: |
           python3 "$GITHUB_WORKSPACE/tools/ios_tools/publish_specs.py" \
             --spec "$GITHUB_WORKSPACE/out/ios-release/LynxTextra.podspec.json"
+      - name: Install and link the published version from Specs
+        run: |
+          python3 tools/ios_tools/verify_binary_pod.py \
+            --specs-version "$VERSION" \
+            --specs-url https://github.com/lynx-family/Specs.git \
+            --expected-spec out/ios-release/LynxTextra.podspec.json \
+            --deployment-target "$IOS_DEPLOYMENT_TARGET" \
+            --output-dir "$RUNNER_TEMP/textra-ios-specs-consumer"
       - name: Save release validation logs
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
@@ -239,4 +279,5 @@ jobs:
           path: |
             out/ios-release/*.podspec*
             ${{ runner.temp }}/textra-ios-consumer
+            ${{ runner.temp }}/textra-ios-specs-consumer
           if-no-files-found: ignore
