@@ -35,7 +35,8 @@ target_link_libraries(TextLayoutLiteTest PRIVATE
 
 target_sources(TextLayoutLiteTest PRIVATE ${PROJECT_SOURCE_DIR}/demos/darwin/macos/skity_png.cc)
 target_sources(TextLayoutLiteTest PRIVATE
-        ${PROJECT_SOURCE_DIR}/test/skity_coretext_capi_test.cc)
+        ${PROJECT_SOURCE_DIR}/test/skity_coretext_capi_test.cc
+        ${PROJECT_SOURCE_DIR}/test/capi/skity_host_canvas_test.cc)
 
 # Compile the host adapter clients as C in separate translation units. Skity's
 # static binary requires a C++ linker, but no C++ adapter source is compiled.
