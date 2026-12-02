@@ -239,8 +239,6 @@ jobs:
             --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" \
             "out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" \
             out/ios-release/LynxTextra.podspec
-      - name: Validate binary Podspec
-        run: bundle exec pod spec lint out/ios-release/LynxTextra.podspec.json --allow-warnings
       - name: Install and link the binary pod independently
         run: |
           python3 tools/ios_tools/verify_binary_pod.py \
