@@ -4,10 +4,49 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing published release tag (for example v1.2.3-alpha.1)
+        required: true
+        type: string
+      platform:
+        description: Platforms to publish
+        type: choice
+        default: ios
+        options: [ios, all]
+
+concurrency:
+  group: textra-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
+  resolve-release:
+    runs-on: lynx-ubuntu-22.04-medium
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.plan.outputs.tag }}
+      version: ${{ steps.plan.outputs.version }}
+      checkout_ref: ${{ steps.plan.outputs.checkout_ref }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+          persist-credentials: false
+      - name: Resolve version and source commit from release tag
+        id: plan
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: python3 tools/ios_tools/release_utils.py resolve --tag "$RELEASE_TAG"
+
   github-android-release:
+    needs: resolve-release
+    if: github.event_name == 'release' || inputs.platform == 'all'
     runs-on: lynx-ubuntu-22.04-large
+    env:
+      TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
+      VERSION: ${{ needs.resolve-release.outputs.version }}
     permissions:
       contents: write
     timeout-minutes: 60
@@ -18,6 +57,9 @@ jobs:
           python-version: "3.13"
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
+          persist-credentials: false
       - name: Install Common Dependencies
         uses: ./.github/actions/common-deps
       - name: Build AAR with Gradle
@@ -29,8 +71,6 @@ jobs:
           popd
       - name: Prepare AAR for Upload
         run: |
-          TAG_NAME=${{ github.event.release.tag_name }}
-          VERSION=${TAG_NAME#v}
           mkdir -p android-build
           find . -name "*release.aar" -exec cp {} android-build/lynxtextra-${TAG_NAME}.aar \;
 
@@ -38,15 +78,13 @@ jobs:
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: |
-            android-build/lynxtextra-${{ github.event.release.tag_name }}.aar
+            android-build/lynxtextra-${{ needs.resolve-release.outputs.tag }}.aar
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Build Android Release Artifact
         run: |
-          TAG_NAME=${{ github.event.release.tag_name }}
-          VERSION=${TAG_NAME#v}
           cd platform/android
           ./gradlew publish \
           -Pversion=${VERSION} \
@@ -67,48 +105,82 @@ jobs:
           artifact_path_list: ${{ steps.build_artifact.outputs.artifact_list }}
 
   github-ios-release:
-    runs-on: lynx-darwin-15.6.1-medium
+    needs: resolve-release
+    runs-on: macos-15
     env:
       LANG: en_US.UTF-8
+      # Pin an installed SDK that supports the binary package's iOS 12 minimum.
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      IOS_DEPLOYMENT_TARGET: "12.0"
+      TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
+      VERSION: ${{ needs.resolve-release.outputs.version }}
+      BUNDLE_GEMFILE: ${{ github.workspace }}/demos/darwin/ios/TextlayoutDemo/Gemfile
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     permissions:
       contents: write
-    timeout-minutes: 30
+    timeout-minutes: 90
     steps:
       - name: Download Source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
         with:
-          fetch-depth: 2
-          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 1
+          ref: ${{ needs.resolve-release.outputs.checkout_ref }}
+          persist-credentials: false
+      - name: Python Setup
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: "3.13"
+      - name: Ruby Setup
+        uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b # v1
+        with:
+          ruby-version: "4.0.5"
+      - name: Inspect release toolchain
+        run: xcodebuild -version
       - name: Install Common Dependencies
         uses: ./.github/actions/common-deps
+        with:
+          cache-backend: github
       - name: Install Ruby dependencies
         working-directory: demos/darwin/ios/TextlayoutDemo
-        run: bundle install
+        run: SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
+      - name: Reuse immutable release archive on retry
+        id: archive
+        run: |
+          python3 tools/ios_tools/release_utils.py restore-archive \
+            --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" \
+            --directory out/ios-release
       - name: Build XCFramework
-        run: |        
+        if: steps.archive.outputs.restored != 'true'
+        run: |
+          set -eo pipefail
+          # Environment setup reads optional Android/Harmony variables.
           source tools/envsetup.sh
+          set -u
           pushd demos/darwin/ios/TextlayoutDemo
           source bundle_install.sh
-
-          TAG_NAME=${{ github.event.release.tag_name }}
-          export VERSION=${TAG_NAME#v}
-          export PODSPEC_URL="https://github.com/lynx-family/lynx-textra/releases/download/${TAG_NAME}/LynxTextra-${TAG_NAME}.xcframework.zip"
+          rm -rf build/ios.xcarchive build/sim.xcarchive LynxTextra.xcframework
 
           xcodebuild archive \
             -workspace TextlayoutDemo.xcworkspace \
             -scheme LynxTextra \
+            -configuration Release \
             -archivePath "./build/ios.xcarchive" \
-            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
             SKIP_INSTALL=NO \
-            BUILD_LIBRARIES_FOR_DISTRIBUTION=YES
+            BUILD_LIBRARIES_FOR_DISTRIBUTION=YES \
+            IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
 
           xcodebuild archive \
             -workspace TextlayoutDemo.xcworkspace \
             -scheme LynxTextra \
+            -configuration Release \
             -archivePath "./build/sim.xcarchive" \
-            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
             SKIP_INSTALL=NO \
-            BUILD_LIBRARIES_FOR_DISTRIBUTION=YES
+            BUILD_LIBRARIES_FOR_DISTRIBUTION=YES \
+            IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
+            ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
 
           xcodebuild -create-xcframework \
             -framework "./build/ios.xcarchive/Products/Library/Frameworks/LynxTextra.framework" \
@@ -116,23 +188,55 @@ jobs:
             -output "./LynxTextra.xcframework"
 
           cp "$GITHUB_WORKSPACE/LICENSE" ./LICENSE
-
-          zip -r ./LynxTextra-${TAG_NAME}.xcframework.zip LynxTextra.xcframework LICENSE
-          echo ${VERSION}
-          echo ${PODSPEC_URL}
-          ruby -rerb -e 'puts ERB.new(File.read("LynxTextra.podspec.erb")).result' > ./LynxTextra.podspec
-
-      - name: Upload to GitHub Release
-        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
-        with:
-          files: |
-            demos/darwin/ios/TextlayoutDemo/LynxTextra-${{ github.event.release.tag_name }}.xcframework.zip
-            demos/darwin/ios/TextlayoutDemo/LynxTextra.podspec
+          mkdir -p "$GITHUB_WORKSPACE/out/ios-release"
+          zip -r "$GITHUB_WORKSPACE/out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" LynxTextra.xcframework LICENSE
+      - name: Generate checksummed binary Podspec
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - name: Lint and Publish to CocoaPods
+          PODSPEC_URL: https://github.com/${{ github.repository }}/releases/download/${{ needs.resolve-release.outputs.tag }}/LynxTextra-${{ needs.resolve-release.outputs.tag }}.xcframework.zip
+        run: |
+          set -euo pipefail
+          export PODSPEC_SHA256="$(shasum -a 256 "out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" | awk '{print $1}')"
+          bundle exec ruby -rerb -e 'puts ERB.new(File.read("demos/darwin/ios/TextlayoutDemo/LynxTextra.podspec.erb")).result' > out/ios-release/LynxTextra.podspec
+          bundle exec pod ipc spec out/ios-release/LynxTextra.podspec > out/ios-release/LynxTextra.podspec.json
+          python3 tools/ios_tools/release_utils.py verify-archive \
+            --archive "out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" \
+            --spec out/ios-release/LynxTextra.podspec.json
+      - name: Upload or verify immutable GitHub Release assets
+        run: |
+          python3 tools/ios_tools/release_utils.py upload \
+            --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" \
+            "out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" \
+            out/ios-release/LynxTextra.podspec
+      - name: Validate binary Podspec
+        run: bundle exec pod spec lint out/ios-release/LynxTextra.podspec.json --allow-warnings
+      - name: Install and link the binary pod independently
+        run: |
+          python3 tools/ios_tools/verify_binary_pod.py \
+            --spec out/ios-release/LynxTextra.podspec.json \
+            --deployment-target "$IOS_DEPLOYMENT_TARGET" \
+            --output-dir "$RUNNER_TEMP/textra-ios-consumer"
+      - name: Create Specs repo GitHub App token
+        id: specs_app_token
+        uses: actions/create-github-app-token@bcd2ba49218906704ab6c1aa796996da409d3eb1 # v3
+        with:
+          app-id: ${{ vars.SPECS_REPO_APP_ID }}
+          private-key: ${{ secrets.SPECS_REPO_APP_PRIVATE_KEY }}
+          owner: lynx-family
+          repositories: Specs
+          permission-contents: write
+      - name: Publish to lynx-family Specs
         working-directory: demos/darwin/ios/TextlayoutDemo
         env:
-          COCOAPODS_TRUNK_TOKEN: ${{ secrets.REPO_LYNX_TEXTRA_COCOAPODS_TRUNK_TOKEN }}
+          SPECS_REPO_GITHUB_APP_TOKEN: ${{ steps.specs_app_token.outputs.token }}
         run: |
-          bundle exec pod trunk push LynxTextra.podspec --allow-warnings
+          python3 "$GITHUB_WORKSPACE/tools/ios_tools/publish_specs.py" \
+            --spec "$GITHUB_WORKSPACE/out/ios-release/LynxTextra.podspec.json"
+      - name: Save release validation logs
+        if: always()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: ios-release-validation-${{ needs.resolve-release.outputs.tag }}
+          path: |
+            out/ios-release/*.podspec*
+            ${{ runner.temp }}/textra-ios-consumer
+          if-no-files-found: ignore

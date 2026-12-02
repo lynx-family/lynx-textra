@@ -21,6 +21,7 @@ permissions:
       - cmake/**
       - CMakeLists.txt
       - tools/ci/habitat_cache_helper.py
+      - tools/ios_tools/**
       - .gn
       - config.gni
       - patches/**
@@ -55,6 +56,7 @@ jobs:
           fetch-depth: 0
       - run: python3 -m unittest discover -s test/perf -p 'test_*.py'
       - run: python3 -m unittest discover -s test/size -p 'test_*.py'
+      - run: python3 -m unittest discover -s test/ios_tools -p 'test_*.py'
       - name: Select performance coverage
         id: impact
         run: |-
