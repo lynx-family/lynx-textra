@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag, or a new 0.0.0-alpha.<numeric identifiers> validation tag
+        description: Existing release tag, or a new 0.0.1-alpha.<numeric identifiers> validation tag
         required: true
         type: string
       platform:

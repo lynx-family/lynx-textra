@@ -16,7 +16,7 @@ import verify_binary_pod as verifier
 def binary_spec():
     return {
         "name": "LynxTextra",
-        "version": "0.0.0-alpha.207.20261202.1",
+        "version": "0.0.1-alpha.207.20261202.1",
         "source": {"http": "https://example.invalid/LynxTextra.zip", "sha256": "a" * 64},
         "platforms": {"ios": "12.0"},
         "vendored_frameworks": "LynxTextra.xcframework",

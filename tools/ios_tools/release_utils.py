@@ -23,7 +23,8 @@ VERSION_RE = re.compile(
     r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\Z"
 )
 REPOSITORY_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
-VALIDATION_TAG_RE = re.compile(r"v?(0\.0\.0-alpha\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*)\Z")
+# A 0.0.0 prerelease is below CocoaPods' default external dependency floor (>= 0).
+VALIDATION_TAG_RE = re.compile(r"v?(0\.0\.1-alpha\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1-9][0-9]*))*)\Z")
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}\Z")
 
 
@@ -108,7 +109,7 @@ def prepare_validation(repository, tag, source_sha):
             or any(part in (".", "..") for part in repository.split("/"))):
         raise ValueError("Invalid GitHub repository")
     if not version:
-        raise ValueError("Validation requires a 0.0.0-alpha.<numbers> prerelease tag")
+        raise ValueError("Validation requires a 0.0.1-alpha.<numbers> prerelease tag")
     if not COMMIT_RE.fullmatch(source_sha):
         raise ValueError("Validation source must be a full 40-character commit SHA")
     if not os.environ.get("GH_TOKEN"):
