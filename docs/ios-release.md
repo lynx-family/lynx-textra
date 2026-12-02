@@ -77,8 +77,9 @@ build input, not the binary spec published to Specs.
 
 After the assets are available, validation installs the HTTP archive in a new
 consumer and builds it for iOS device arm64 and iOS Simulator arm64. A separate
-Specs publisher uses `pod repo push --local-only` with normal validation, followed
-by an authenticated Git push. It does not modify CocoaPods or disable lint.
+Specs publisher uses `pod repo push --local-only` with full CocoaPods lint,
+followed by an authenticated Git push. There is no separate preceding lint step.
+It does not modify CocoaPods or disable lint.
 The resulting index entry is `LynxTextra/<version>/LynxTextra.podspec.json`.
 
 After publishing, a second independent consumer installs the exact version from
