@@ -108,10 +108,12 @@ Manually dispatch **Build and Release SDK** from the candidate branch with:
 
 - `platform`: `ios`
 - `validation`: `true`
-- `tag`: a new reserved test version such as `0.0.0-alpha.207.20261202.1`
+- `tag`: a new reserved test version such as `0.0.1-alpha.207.20261202.1`
 
-Validation accepts only `0.0.0-alpha.` followed by numeric dot-separated
-components. It creates a tag at the selected workflow commit and a non-latest
+Validation accepts only `0.0.1-alpha.` followed by numeric dot-separated
+components. A `0.0.0` prerelease is below CocoaPods' default external dependency
+requirement of `>= 0` and cannot be used for this verification. Validation
+creates a tag at the selected workflow commit and a non-latest
 prerelease, then runs the normal iOS archive, asset, Specs publication, and
 from-Specs consumer checks. The repository's own `GITHUB_TOKEN` creates the tag
 and prerelease inside that run; these token-generated events do not start a
@@ -159,7 +161,7 @@ local Podspec as the dependency:
 
 ```sh
 python3 tools/ios_tools/verify_binary_pod.py \
-  --specs-version 0.0.0-alpha.207.20261202.1 \
+  --specs-version 0.0.1-alpha.207.20261202.1 \
   --specs-url https://github.com/lynx-family/Specs.git \
   --expected-spec out/ios-release/LynxTextra.podspec.json \
   --deployment-target 12.0 \

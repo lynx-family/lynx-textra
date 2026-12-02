@@ -29,7 +29,7 @@ class FakeGithub:
     """Exercise gh's HTTP envelope without any external GitHub request."""
     repository = "lynx-family/lynx-textra"
     source_sha = "a" * 40
-    tag = "0.0.0-alpha.207.20261202.1"
+    tag = "0.0.1-alpha.207.20261202.1"
 
     def __init__(self):
         self.tags = {}
@@ -212,8 +212,9 @@ class PrepareValidationTest(unittest.TestCase):
         self.assertEqual(self.writes(), [])
 
     def test_invalid_inputs_fail_before_any_request(self):
-        cases = [{"tag": "1.0.0"}, {"tag": "0.0.0"}, {"tag": "0.0.0-alpha.release"},
-                 {"tag": "0.0.0-alpha.01"}, {"tag": "0.0.0-alpha.1\nversion=bad"},
+        cases = [{"tag": "1.0.0"}, {"tag": "0.0.1"}, {"tag": "0.0.0-alpha.1"},
+                 {"tag": "0.0.1-alpha.release"}, {"tag": "0.0.1-alpha.01"},
+                 {"tag": "0.0.1-alpha.1\nversion=bad"},
                  {"source_sha": "main"}, {"source_sha": "a" * 39},
                  {"repository": "https://github.com/lynx-family/lynx-textra"},
                  {"repository": "../.."}]
