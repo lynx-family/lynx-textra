@@ -38,6 +38,9 @@ It supports a wide range of text layout features, including:
 
 See [demos/README.md](demos/README.md) for details.
 
+For iOS binary installation and release configuration, see
+[iOS binary distribution](docs/ios-release.md).
+
 ## Building
 
 See [platform/README.md](platform/README.md) for details.

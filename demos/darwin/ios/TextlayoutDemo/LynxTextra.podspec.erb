@@ -1,17 +1,24 @@
 Pod::Spec.new do |s|
   s.name             = 'LynxTextra'
-  s.version          = '<%= ENV["VERSION"] %>'
-  s.source           = { :http => '<%= ENV["PODSPEC_URL"] %>' }
+  s.version          = '<%= ENV.fetch("VERSION") %>'
+  s.source           = {
+    :http => '<%= ENV.fetch("PODSPEC_URL") %>',
+    :sha256 => '<%= ENV.fetch("PODSPEC_SHA256") %>'
+  }
   s.summary          = 'LynxTextra is a high-performance text layout engine.'
   s.description      = 'LynxTextra provides advanced text layout capabilities for mobile applications.'
   s.homepage         = 'https://github.com/lynx-family/lynx-textra'
-  s.license          = { :type => 'MIT', :file => 'LICENSE' }
+  s.license          = { :type => 'Apache-2.0', :file => 'LICENSE' }
   s.author           = { 'lynx' => 'lynx.authors@gmail.com' }
   s.static_framework = true
 
-  s.ios.deployment_target = '10.0'
+  s.ios.deployment_target = '<%= ENV.fetch("IOS_DEPLOYMENT_TARGET", "12.0") %>'
 
   s.vendored_frameworks = 'LynxTextra.xcframework'
+  # Public headers include one another using <textra/...> paths.
+  s.user_target_xcconfig = {
+    'HEADER_SEARCH_PATHS' => '$(inherited) "${PODS_XCFRAMEWORKS_BUILD_DIR}/LynxTextra/LynxTextra.framework/Headers"'
+  }
 
   s.frameworks = 'UIKit', 'CoreText'
 end
