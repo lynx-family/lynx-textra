@@ -215,6 +215,26 @@ inline const textra_backend_canvas_api_t& SkityCanvasCallbacks() {
       });
       return TEXTRA_STATUS_OK;
     };
+    api.draw_circle = [](void*, void* value, float x, float y, float radius,
+                         const textra_backend_paint_t* view) {
+      auto* canvas = static_cast<SkityCanvasContext*>(value)->canvas;
+      auto paint = MakeSkityPaint(*view);
+      DrawSkityPaint(*view, paint, [&](const skity::Paint& pass) {
+        canvas->DrawCircle(x, y, radius, pass);
+      });
+      return TEXTRA_STATUS_OK;
+    };
+    api.draw_round_rect = [](void*, void* value, float left, float top,
+                             float right, float bottom, float radius,
+                             const textra_backend_paint_t* view) {
+      auto* canvas = static_cast<SkityCanvasContext*>(value)->canvas;
+      auto paint = MakeSkityPaint(*view);
+      DrawSkityPaint(*view, paint, [&](const skity::Paint& pass) {
+        canvas->DrawRoundRect(skity::Rect::MakeLTRB(left, top, right, bottom),
+                              radius, radius, pass);
+      });
+      return TEXTRA_STATUS_OK;
+    };
     api.draw_glyphs = [](void*, void* value, void* face, uint32_t count,
                          const uint16_t* glyphs, const char*, uint32_t,
                          float origin_x, float origin_y, float* x, float* y,
