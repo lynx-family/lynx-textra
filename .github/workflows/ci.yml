@@ -55,6 +55,10 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
       - run: python3 -m unittest discover -s test/perf -p 'test_*.py'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: node --test test/size/test_comment.cjs
       - run: python3 -m unittest discover -s test/size -p 'test_*.py'
       - run: python3 -m unittest discover -s test/ios_tools -p 'test_*.py'
       - name: Select performance coverage
@@ -158,6 +162,14 @@ jobs:
           fi
           report="$RUNNER_TEMP/textra-size-macos/summary.md"
           if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload package size report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled() && github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: package-size-report-macos
+          path: ${{ runner.temp }}/textra-size-macos/report.json
+          retention-days: 14
       - name: Upload package size artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && !cancelled() && github.event_name == 'pull_request'
@@ -271,6 +283,14 @@ jobs:
           fi
           report="$RUNNER_TEMP/textra-size-android/summary.md"
           if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload package size report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled() && github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: package-size-report-android
+          path: ${{ runner.temp }}/textra-size-android/report.json
+          retention-days: 14
       - name: Upload package size artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && !cancelled() && github.event_name == 'pull_request'
@@ -508,6 +528,14 @@ jobs:
           fi
           report="$RUNNER_TEMP/textra-size-windows/summary.md"
           if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Upload package size report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always() && !cancelled() && github.event_name == 'pull_request'
+        continue-on-error: true
+        with:
+          name: package-size-report-windows
+          path: ${{ runner.temp }}/textra-size-windows/report.json
+          retention-days: 14
       - name: Upload package size artifacts
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always() && !cancelled() && github.event_name == 'pull_request'

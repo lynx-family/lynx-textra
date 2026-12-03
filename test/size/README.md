@@ -48,3 +48,24 @@ python3 test/size/run.py --platform macos \
   --output /tmp/textra-size-macos
 python3 -m unittest discover -s test/size -p 'test_*.py'
 ```
+
+## Pull request bot report
+
+`Package Size Report` listens for completed `Lynx Textra CI` pull-request runs.
+The three jobs upload small `package-size-report-{platform}` JSON artifacts in
+addition to the existing diagnostic binaries. A default-branch script validates
+and aggregates those files, recomputes deltas and the 10 KiB advisory threshold,
+and updates one `github-actions[bot]` comment marked `textra-size-report`.
+Missing, invalid or failed platform results are shown as **unavailable**; a
+failed CI run can still publish available measurements. Cancelled and superseded
+heads are skipped, as are older runs/attempts than the existing comment.
+
+Only the publisher receives `actions: read` and `pull-requests: write`. It resolves
+the open PR from trusted run metadata and checks its current head/base, never
+executes artifact contents, and uses the default-branch implementation with
+checkout credentials disabled. No PAT or separate bot service is needed.
+The workflow must first be merged into the default branch before GitHub can
+trigger it. After merge, validate a fork PR, a new push, a rerun, and a partial
+platform failure. iOS package sizes are not currently measured by this harness.
+
+Publisher protocol tests: `node --test test/size/test_comment.cjs`.
