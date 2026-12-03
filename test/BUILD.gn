@@ -16,6 +16,7 @@ group("test") {
   if (is_mac) {
     deps += [
       ":backend_error_test",
+      ":capi_host_paint_test",
       ":font_features_test",
     ]
   }
@@ -61,6 +62,7 @@ executable("TextLayoutLiteTest") {
   ]
 
   deps = [
+    "//src:capi",
     "//src:skshaper",
     "//src:textlayout",
     "//third_party/googletest:gmock",
@@ -211,19 +213,30 @@ if (is_mac) {
 
 executable("capi_test") {
   testonly = true
-  sources = [ "capi/textra_capi_test.c" ]
+  sources = [
+    "capi/textra_capi_test.c",
+    "capi/textra_draw_regression_test.c",
+    "capi/textra_layout_regression_test.c",
+    "capi/textra_style_regression_test.cc",
+    "capi/textra_wrap_regression_test.c",
+  ]
   deps = [ "//src:capi" ]
   if (is_mac) {
     frameworks = [
       "AppKit.framework",
       "CoreText.framework",
+      "CoreGraphics.framework",
     ]
   }
   if (is_ios) {
     frameworks = [
       "UIKit.framework",
       "CoreText.framework",
+      "CoreGraphics.framework",
+      "CoreFoundation.framework",
+      "Foundation.framework",
     ]
+    libs = [ "objc" ]
   }
 }
 
@@ -268,6 +281,19 @@ if (is_mac) {
       "AppKit.framework",
       "CoreText.framework",
       "CoreGraphics.framework",
+    ]
+  }
+}
+
+if (is_mac) {
+  executable("capi_host_paint_test") {
+    testonly = true
+    sources = [ "capi/textra_host_paint_test.cc" ]
+    deps = [ "//src:capi" ]
+    frameworks = [
+      "AppKit.framework",
+      "CoreGraphics.framework",
+      "CoreText.framework",
     ]
   }
 }

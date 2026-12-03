@@ -16,6 +16,8 @@
 #include <utility>
 #include <vector>
 
+#include "src/textlayout/style/host_paint.h"
+
 namespace ttoffice {
 namespace tttext {
 class ShapeStyle;
@@ -154,6 +156,13 @@ class StyleImpl {
     flag_ |= Style::LetterSpacingFlag;
     ClearShapeStyle();
   }
+  const std::shared_ptr<const HostPaint>& GetHostForegroundPaint() const {
+    return host_foreground_paint_;
+  }
+  void SetHostForegroundPaint(std::shared_ptr<const HostPaint> paint) {
+    host_foreground_paint_ = std::move(paint);
+    flag_ |= Style::HostForegroundPaintFlag;
+  }
   Painter* GetForegroundPainter() const { return fg_painter_; }
   void SetForegroundPainter(Painter* val) {
     fg_painter_ = val;
@@ -181,7 +190,6 @@ class StyleImpl {
   }
   const TextShadowList& GetTextShadowList() const { return text_shadow_list_; }
   void SetTextShadowList(const TextShadowList& val) {
-    if (val.empty()) return;
     text_shadow_list_ = val;
     flag_ |= Style::TextShadowListFlag;
   }
@@ -213,6 +221,7 @@ class StyleImpl {
   CharacterVerticalAlignment vertical_alignment_;
   float word_spacing_;
   float letter_spacing_;
+  std::shared_ptr<const HostPaint> host_foreground_paint_;
   Painter* fg_painter_;
   Painter* bg_painter_;
   WordBreakType word_break_;

@@ -224,25 +224,56 @@ std::shared_ptr<CallbackTypeface> CreateTypeface(
 textra_status_t TEXTRA_CALL textra_typeface_create(
     const textra_typeface_options_t* options, textra_typeface_t** out) {
   *out = nullptr;
+  if (!ValidStruct(options) ||
+      StructSize(options) < offsetof(textra_typeface_options_t, native_font) +
+                                sizeof(options->native_font))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  textra_typeface_options_t resolved{};
+  resolved.struct_size = sizeof(resolved);
+  resolved.backend = static_cast<uint32_t>(
+      tt::backend::ResolveBackend(TEXTRA_READ(options, backend, uint32_t{0})));
+  resolved.flags = TEXTRA_READ(options, flags, uint32_t{0});
+  resolved.native_font =
+      TEXTRA_READ(options, native_font, static_cast<const void*>(nullptr));
+  resolved.callbacks =
+      TEXTRA_READ(options, callbacks,
+                  static_cast<const textra_backend_typeface_api_t*>(nullptr));
+  resolved.userdata =
+      TEXTRA_READ(options, userdata, static_cast<void*>(nullptr));
+  if (resolved.callbacks) {
+    if (!ValidStruct(resolved.callbacks) ||
+        StructSize(resolved.callbacks) <
+            offsetof(textra_backend_typeface_api_t, font_style) +
+                sizeof(resolved.callbacks->font_style))
+      return TEXTRA_STATUS_INVALID_ARGUMENT;
+    if (TEXTRA_READ(resolved.callbacks, version, uint32_t{0}) !=
+        TEXTRA_TYPEFACE_API_VERSION)
+      return TEXTRA_STATUS_UNSUPPORTED;
+    if (!TEXTRA_READ(resolved.callbacks, destroy,
+                     decltype(resolved.callbacks->destroy){nullptr}) ||
+        !TEXTRA_READ(resolved.callbacks, font_style,
+                     decltype(resolved.callbacks->font_style){nullptr}) ||
+        (tt::backend::NativeFontTokens(resolved.backend) &&
+         !TEXTRA_READ(resolved.callbacks, native_font,
+                      decltype(resolved.callbacks->native_font){nullptr})))
+      return TEXTRA_STATUS_INVALID_ARGUMENT;
+  }
   auto object = std::make_unique<textra_typeface>();
-  object->backend =
-      static_cast<uint32_t>(tt::backend::ResolveBackend(options->backend));
-  if (options->callbacks) {
-    auto resolved = *options;
-    resolved.backend = object->backend;
+  object->backend = resolved.backend;
+  if (resolved.callbacks) {
     object->impl = tt::PlatformHelper::CreateTypefaceHelper(resolved);
     if (!object->impl) return TEXTRA_STATUS_UNSUPPORTED;
     object->native =
         static_cast<tt::backend::CallbackTypeface*>(object->impl.get())
             ->PlatformFont();
   } else {
-    if (options->flags) return TEXTRA_STATUS_UNSUPPORTED;
+    if (resolved.flags) return TEXTRA_STATUS_UNSUPPORTED;
     object->manager = tt::PlatformHelper::CreateFontManager(
         static_cast<tt::RenderingBackend>(object->backend));
     if (!object->manager) return TEXTRA_STATUS_UNSUPPORTED;
     object->impl = tt::PlatformHelper::CreateTypefaceHelper(
         static_cast<tt::RenderingBackend>(object->backend),
-        options->native_font, object->manager);
+        resolved.native_font, object->manager);
     if (!object->impl) return TEXTRA_STATUS_UNSUPPORTED;
     object->native =
         object->backend == TEXTRA_RENDERING_BACKEND_ANDROID

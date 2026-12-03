@@ -29,9 +29,10 @@
  * arrays.
  * - All create/clone/get-handle calls return an owned reference unless stated
  *   otherwise. On failure, handle outputs are NULL. destroy(NULL) is a no-op.
- *   destroy releases one reference; dependencies can keep the object alive.
+ *   destroy releases one reference. Style/font resources retain dependencies
+ *   as documented; regions, contexts and positions borrow paragraphs/engines.
  *   Output pointers are required unless explicitly documented as optional.
- *   Dependencies retain resources internally; there is no public retain API.
+ *   Callers manage borrowed lifetimes; there is no public retain API.
  *   Boolean inputs accept only FALSE/TRUE.
  * - Non-handle outputs are unchanged on failure except documented size queries.
  *   Input buffers are borrowed for the call and copied if retained, unless a
@@ -86,7 +87,7 @@
 #endif
 
 #define TEXTRA_ABI_VERSION_MAJOR 1u
-#define TEXTRA_ABI_VERSION_MINOR 1u
+#define TEXTRA_ABI_VERSION_MINOR 3u
 
 typedef int32_t textra_status_t;
 #define TEXTRA_STATUS_OK ((textra_status_t)0)
@@ -109,9 +110,11 @@ typedef struct textra_canvas textra_canvas_t;
 typedef struct textra_typeface textra_typeface_t;
 typedef struct textra_font_descriptor textra_font_descriptor_t;
 typedef struct textra_style textra_style_t;
+typedef struct textra_host_paint textra_host_paint_t;
 typedef struct textra_paragraph_style textra_paragraph_style_t;
 typedef struct textra_paragraph textra_paragraph_t;
 typedef struct textra_text_context textra_text_context_t;
+typedef struct textra_layout_position textra_layout_position_t;
 typedef struct textra_text_layout textra_text_layout_t;
 typedef struct textra_layout_region textra_layout_region_t;
 typedef struct textra_layout_drawer textra_layout_drawer_t;

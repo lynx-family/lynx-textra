@@ -2,11 +2,60 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include <algorithm>
+#include <memory>
+
 #include "src/capi/textra_internal.h"
-#include "src/textlayout/style/style_impl.h"
+#include "src/textlayout/paragraph_impl.h"
+#include "src/textlayout/single_line_paragraph_impl.h"
 #include "src/textlayout/utils/u_8_string.h"
 
 using namespace textra_capi;
+
+namespace {
+// Core runs are destroyed before the handle's retained style/font resources.
+class GeneralParagraphHandle final : public textra_paragraph,
+                                     public tt::ParagraphImpl {
+ public:
+  GeneralParagraphHandle() { impl = static_cast<tt::ParagraphImpl*>(this); }
+
+  void AddValidatedTextRun(const tt::Style* style, const char* content,
+                           uint32_t length) {
+    AppendValidatedTextRun(style ? style->GetImpl() : GetDefaultStyleImpl(),
+                           content, length);
+  }
+};
+
+class SingleLineParagraphHandle final : public textra_paragraph {
+ public:
+  SingleLineParagraphHandle() { impl = &paragraph_; }
+
+ private:
+  tt::SingleLineParagraphImpl paragraph_;
+};
+
+void RetainRunTypeface(textra_paragraph* paragraph, const textra_style* style) {
+  auto* typeface = style              ? style->typeface.get()
+                   : paragraph->style ? paragraph->style->typeface.get()
+                                      : nullptr;
+  if (!typeface) return;
+  if (!paragraph->first_typeface) {
+    paragraph->first_typeface = Ref<textra_typeface>(typeface);
+    return;
+  }
+  if (paragraph->first_typeface.get() == typeface) return;
+  for (const auto& retained : paragraph->typefaces)
+    if (retained.get() == typeface) return;
+  paragraph->typefaces.emplace_back(typeface);
+}
+}  // namespace
+
+namespace textra_capi {
+textra_paragraph* GetParagraphHandle(tt::Paragraph* paragraph) {
+  return static_cast<GeneralParagraphHandle*>(
+      static_cast<tt::ParagraphImpl*>(paragraph));
+}
+}  // namespace textra_capi
 
 textra_status_t TEXTRA_CALL
 textra_paragraph_create(const textra_paragraph_options_t* options,
@@ -17,14 +66,11 @@ textra_paragraph_create(const textra_paragraph_options_t* options,
   auto type = TEXTRA_READ(options, type, textra_paragraph_type_t{0});
   if (type > TEXTRA_PARAGRAPH_TYPE_SINGLE_LINE)
     return TEXTRA_STATUS_UNSUPPORTED;
-  auto result = std::make_unique<textra_paragraph>();
-  result->impl = tt::Paragraph::Create(type == TEXTRA_PARAGRAPH_TYPE_GENERAL
-                                           ? tt::ParagraphType::kGeneral
-                                           : tt::ParagraphType::kSingleLine);
-  if (type == TEXTRA_PARAGRAPH_TYPE_GENERAL) {
-    auto style = std::make_unique<textra_paragraph_style>();
-    result->style = Ref<textra_paragraph_style>::Adopt(style.release());
-  }
+  std::unique_ptr<textra_paragraph> result;
+  if (type == TEXTRA_PARAGRAPH_TYPE_GENERAL)
+    result = std::make_unique<GeneralParagraphHandle>();
+  else
+    result = std::make_unique<SingleLineParagraphHandle>();
   *out_paragraph = result.release();
   return TEXTRA_STATUS_OK;
 }
@@ -40,13 +86,20 @@ textra_status_t TEXTRA_CALL textra_paragraph_get_type(
 
 textra_status_t TEXTRA_CALL textra_paragraph_set_paragraph_style(
     textra_paragraph_t* paragraph, const textra_paragraph_style_t* style) {
-  auto status = Editable(paragraph, true);
-  if (status) return status;
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
   if (!style) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  auto copy = Clone(style);
-  paragraph->impl->SetParagraphStyle(&copy->impl);
-  paragraph->style = Ref<textra_paragraph_style>::Adopt(copy.release());
-  Invalidate(paragraph);
+  paragraph->impl->SetParagraphStyle(&style->impl);
+  if (!paragraph->style)
+    paragraph->style = std::make_unique<ParagraphStyleSnapshot>();
+  paragraph->style->typeface = style->typeface;
+  paragraph->style->ellipsis = style->ellipsis;
+  // FormatIndent converts character indents to pixels and consumes their
+  // character counts. Preserve the input so getters return the original style.
+  paragraph->style->indent = *style->impl.GetImpl().indent_;
+  paragraph->style->break_allowed = style->break_allowed;
+  paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
 
@@ -55,82 +108,93 @@ textra_status_t TEXTRA_CALL textra_paragraph_get_paragraph_style(
   if (!out_style) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_style = nullptr;
   if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (!paragraph->style) return TEXTRA_STATUS_UNSUPPORTED;
-  *out_style = Clone(paragraph->style.get()).release();
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
+  auto result = std::make_unique<textra_paragraph_style>();
+  if (paragraph->style) {
+    // Layout only normalizes indents in the core style; restore their input.
+    result->impl = paragraph->impl->GetParagraphStyle();
+    result->typeface = paragraph->style->typeface;
+    result->ellipsis = paragraph->style->ellipsis;
+    *result->impl.GetImpl().indent_ = paragraph->style->indent;
+    result->break_allowed = paragraph->style->break_allowed;
+  }
+  *out_style = result.release();
   return TEXTRA_STATUS_OK;
 }
 
 textra_status_t TEXTRA_CALL textra_paragraph_add_text_run(
     textra_paragraph_t* paragraph, const textra_style_t* style,
     const char* utf8, uint32_t byte_count) {
-  auto status = Editable(paragraph);
-  if (status) return status;
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
   uint32_t extra = 0;
   if (!::ttoffice::base::CheckValidUTF8String(utf8, byte_count, true, &extra))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (!byte_count) return TEXTRA_STATUS_OK;
-  if (paragraph->impl->GetType() == tt::ParagraphType::kSingleLine &&
-      paragraph->has_text)
-    return TEXTRA_STATUS_UNSUPPORTED;
+  const bool single_line =
+      paragraph->impl->GetType() == tt::ParagraphType::kSingleLine;
+  if (single_line && paragraph->has_text) return TEXTRA_STATUS_UNSUPPORTED;
   if (extra > UINT32_MAX - paragraph->impl->GetCharCount())
     return TEXTRA_STATUS_OUT_OF_RANGE;
-  if (style && style->typeface) paragraph->typefaces.push_back(style->typeface);
-  paragraph->spans.push_back(
-      {paragraph->impl->GetCharCount(),
-       paragraph->impl->GetCharCount() + static_cast<uint32_t>(extra),
-       style ? style->impl : tt::Style()});
-  // The legacy general-paragraph implementation validates a NUL-terminated
-  // string internally. Keep that read within a C API-owned allocation.
-  const std::string text(utf8, byte_count);
-  paragraph->impl->AddTextRun(style ? &style->impl : nullptr, text.c_str(),
-                              byte_count);
+  RetainRunTypeface(paragraph, style);
+  if (single_line)
+    paragraph->impl->AddTextRun(style ? &style->impl : nullptr, utf8,
+                                byte_count);
+  else
+    static_cast<GeneralParagraphHandle*>(
+        static_cast<tt::ParagraphImpl*>(paragraph->impl))
+        ->AddValidatedTextRun(style ? &style->impl : nullptr, utf8, byte_count);
   paragraph->has_text = true;
-  Invalidate(paragraph);
+  paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
 
 textra_status_t TEXTRA_CALL textra_paragraph_add_shape_run(
     textra_paragraph_t* paragraph, const textra_style_t* style,
     textra_run_delegate_t* delegate, textra_bool_t is_float) {
-  auto status = Editable(paragraph, true);
-  if (status) return status;
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
   if (!delegate) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (!Bool(is_float)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  status = delegate->impl->Measure();
+  auto status = delegate->impl->Measure();
   if (status) return status;
-  paragraph->delegates.push_back(delegate->impl);
-  if (style && style->typeface) paragraph->typefaces.push_back(style->typeface);
-  paragraph->spans.push_back({paragraph->impl->GetCharCount(),
-                              paragraph->impl->GetCharCount() + 1,
-                              style ? style->impl : tt::Style()});
+  RetainRunTypeface(paragraph, style);
   paragraph->impl->AddShapeRun(style ? &style->impl : nullptr, delegate->impl,
                                is_float != 0);
-  Invalidate(paragraph);
+  if (std::find(paragraph->delegates.begin(), paragraph->delegates.end(),
+                delegate->impl) == paragraph->delegates.end())
+    paragraph->delegates.push_back(delegate->impl);
+  paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
 
 textra_status_t TEXTRA_CALL textra_paragraph_add_ghost_shape_run(
     textra_paragraph_t* paragraph, const textra_style_t* style,
     textra_run_delegate_t* delegate) {
-  auto status = Editable(paragraph, true);
-  if (status) return status;
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
   if (!delegate) return TEXTRA_STATUS_INVALID_ARGUMENT;
 
-  status = delegate->impl->Measure();
+  auto status = delegate->impl->Measure();
   if (status) return status;
-  paragraph->delegates.push_back(delegate->impl);
-  if (style && style->typeface) paragraph->typefaces.push_back(style->typeface);
+  RetainRunTypeface(paragraph, style);
   paragraph->impl->AddGhostShapeRun(style ? &style->impl : nullptr,
                                     delegate->impl);
-  Invalidate(paragraph);
+  if (std::find(paragraph->delegates.begin(), paragraph->delegates.end(),
+                delegate->impl) == paragraph->delegates.end())
+    paragraph->delegates.push_back(delegate->impl);
+  paragraph->valid_layout = false;
   return TEXTRA_STATUS_OK;
 }
 
 textra_status_t TEXTRA_CALL textra_paragraph_apply_style(
     textra_paragraph_t* paragraph, const textra_style_t* style,
     const textra_text_range_t* range) {
-  auto status = Editable(paragraph, true);
-  if (status) return status;
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
   if (!style || !range) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (range->start > range->end || range->end > paragraph->impl->GetCharCount())
     return TEXTRA_STATUS_OUT_OF_RANGE;
@@ -140,61 +204,29 @@ textra_status_t TEXTRA_CALL textra_paragraph_apply_style(
     if (style->impl.HasAttribute(static_cast<tt::AttributeType>(id)))
       return TEXTRA_STATUS_UNSUPPORTED;
   if (range->start == range->end) return TEXTRA_STATUS_OK;
-  std::vector<StyleSpan> spans;
-  for (const auto& span : paragraph->spans) {
-    if (span.end <= range->start || span.start >= range->end) {
-      spans.push_back(span);
-      continue;
-    }
-    if (span.start < range->start)
-      spans.push_back({span.start, range->start, span.style});
-    auto copy = span.style;
-    Overlay(copy, style->impl);
-    spans.push_back({std::max(span.start, range->start),
-                     std::min(span.end, range->end), copy});
-    if (span.end > range->end)
-      spans.push_back({range->end, span.end, span.style});
-  }
   paragraph->impl->ApplyStyleInRange(style->impl, range->start,
                                      range->end - range->start);
-  paragraph->spans = std::move(spans);
-  Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
 
 textra_status_t TEXTRA_CALL
 textra_paragraph_save_style(textra_paragraph_t* paragraph) {
-  auto status = Editable(paragraph, true);
-  if (status) return status;
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
 
-  paragraph->saved_spans.push_back(paragraph->spans);
   paragraph->impl->SaveStyle();
-  Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
 
 textra_status_t TEXTRA_CALL
 textra_paragraph_restore_style(textra_paragraph_t* paragraph) {
-  auto status = Editable(paragraph, true);
-  if (status) return status;
-  if (paragraph->saved_spans.empty()) return TEXTRA_STATUS_INVALID_STATE;
-  auto restored = paragraph->saved_spans.back();
-  uint32_t saved_end = 0;
-  for (const auto& span : restored) saved_end = std::max(saved_end, span.end);
-  // C++ RestoreStyle restores paint ranges, not text content or shaping
-  // attributes of runs appended since SaveStyle. Preserve that suffix.
-  for (const auto& span : paragraph->spans)
-    if (span.end > saved_end) {
-      auto layout_only = span.style;
-      layout_only.GetImpl().flag_ &=
-          (tt::AttrType{1} << tt::kLayoutAttrEnd) - 1;
-      restored.push_back(
-          {std::max(saved_end, span.start), span.end, layout_only});
-    }
+  if (!paragraph) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
+    return TEXTRA_STATUS_UNSUPPORTED;
+  if (!static_cast<tt::ParagraphImpl*>(paragraph->impl)->HasSavedStyle())
+    return TEXTRA_STATUS_OK;
   paragraph->impl->RestoreStyle();
-  paragraph->spans = std::move(restored);
-  paragraph->saved_spans.pop_back();
-  Invalidate(paragraph);
   return TEXTRA_STATUS_OK;
 }
 
@@ -232,11 +264,14 @@ textra_paragraph_query_style(const textra_paragraph_t* paragraph,
   if (char_index >= paragraph->impl->GetCharCount())
     return TEXTRA_STATUS_OUT_OF_RANGE;
   auto result = std::make_unique<textra_style>();
-  result->impl = EffectiveStyle(paragraph, char_index);
+  paragraph->impl->QueryStyle(char_index, &result->impl);
   auto native = result->impl.GetFontDescriptor().platform_font_;
   if (paragraph->style && paragraph->style->typeface &&
       reinterpret_cast<uintptr_t>(paragraph->style->typeface->native) == native)
     result->typeface = paragraph->style->typeface;
+  if (paragraph->first_typeface &&
+      reinterpret_cast<uintptr_t>(paragraph->first_typeface->native) == native)
+    result->typeface = paragraph->first_typeface;
   for (const auto& face : paragraph->typefaces)
     if (reinterpret_cast<uintptr_t>(face->native) == native)
       result->typeface = face;

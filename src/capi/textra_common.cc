@@ -20,7 +20,7 @@ textra_resolved_gradient_destroy(textra_resolved_gradient_t* gradient) {
 }
 
 void TEXTRA_CALL textra_layout_region_destroy(textra_layout_region_t* region) {
-  Release(region);
+  delete region;
 }
 
 void TEXTRA_CALL textra_style_destroy(textra_style_t* style) { Release(style); }
@@ -36,11 +36,16 @@ textra_paragraph_style_destroy(textra_paragraph_style_t* paragraph_style) {
 }
 
 void TEXTRA_CALL textra_text_context_destroy(textra_text_context_t* context) {
-  Release(context);
+  delete context;
+}
+
+void TEXTRA_CALL
+textra_layout_position_destroy(textra_layout_position_t* position) {
+  delete position;
 }
 
 void TEXTRA_CALL textra_text_layout_destroy(textra_text_layout_t* layout) {
-  Release(layout);
+  delete layout;
 }
 
 void TEXTRA_CALL textra_layout_drawer_destroy(textra_layout_drawer_t* drawer) {

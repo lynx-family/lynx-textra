@@ -46,17 +46,26 @@ textra_layout_drawer_create(const textra_layout_drawer_options_t* options,
                             textra_layout_drawer_t** out_drawer);
 TEXTRA_API void TEXTRA_CALL
 textra_layout_drawer_destroy(textra_layout_drawer_t* drawer);
-/* Drawing does not mutate layout coordinates. Backend compatibility and known
- * required drawing capabilities are checked before emitting commands;
- * missing capabilities return UNSUPPORTED, incompatible resource backends
- * return BACKEND_MISMATCH. No silent no-op fallback for unsupported effects.
- * Backend errors inside C++ drawing methods are not translated into the
- * returned status and can leave partial pixels/commands; drawing is not rolled
- * back. Repeated successful draws preserve results. Regions/paragraphs are
- * borrowed for each call; the caller must hold a reference until it returns.
+/* Drawing does not mutate layout coordinates. The caller must ensure that the
+ * canvas and all font/layout resources are compatible with one another.
+ * A delegate without a draw callback returns UNSUPPORTED when actually visited.
+ * A failed draw can leave partial pixels/commands; drawing is not rolled back.
+ * Canvas callback errors propagate to the returned status. Native SDK errors
+ * without a status channel cannot be translated. Repeated successful draws
+ * preserve results.
+ * Regions/paragraphs are borrowed for each call. The caller keeps the region,
+ * its contributing paragraphs and their engines alive until the call returns;
+ * none are retained by drawing.
  */
 TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_drawer_draw_region(
     textra_layout_drawer_t* drawer, const textra_layout_region_t* region);
+/* Draw with a region-local translation, saving/restoring the canvas state.
+ * x/y are finite drawing coordinates; layout/hit-test coordinates are
+ * unchanged. The host callback canvas must implement save, translate and
+ * restore. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_drawer_draw_region_at(
+    textra_layout_drawer_t* drawer, const textra_layout_region_t* region,
+    float x, float y);
 /* Range is line-relative codepoint [start,end); NULL draws the whole line. */
 TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_drawer_draw_line(
     textra_layout_drawer_t* drawer, const textra_layout_region_t* region,
@@ -65,6 +74,29 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_drawer_draw_line(
 TEXTRA_API textra_status_t TEXTRA_CALL textra_layout_drawer_draw_single_line(
     textra_layout_drawer_t* drawer, const textra_paragraph_t* paragraph,
     float x, float y);
+
+/* Draw already laid out nested content from a run delegate draw callback.
+ * canvas must be the exact borrowed handle passed to that active callback.
+ * Saves/restores its transform and translates by x/y. No layout or ordinary
+ * drawer reentry is permitted. Nested regions must differ from every active
+ * region; cycles and nesting beyond 64 regions return BUSY. Propagate a failed
+ * status from the delegate callback to the enclosing draw. The nested region,
+ * paragraphs and engine remain caller-owned and unchanged throughout the outer
+ * draw. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_canvas_draw_region(
+    textra_canvas_t* canvas, const textra_layout_region_t* region, float x,
+    float y);
+/* Read the host/native canvas pointer and userdata during that same delegate
+ * callback. Both are borrowed for the callback only; backend is resolved.
+ * Native handles follow the platform conventions in textra_platform.h. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_canvas_get_native_context(
+    const textra_canvas_t* canvas, textra_rendering_backend_t* out_backend,
+    void** out_native_canvas, void** out_userdata);
+/* Read the host inline-delegate context supplied in canvas options. Valid only
+ * for the exact borrowed canvas in a delegate draw callback; otherwise clears
+ * the output and returns INVALID_STATE. The returned context is borrowed. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_canvas_get_delegate_userdata(
+    const textra_canvas_t* canvas, void** out_userdata);
 
 TEXTRA_EXTERN_C_END
 

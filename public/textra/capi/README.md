@@ -27,12 +27,14 @@ the implementation checks every shared value and width at compile time.
 Published widths and numbers must not be changed or reused.
 
 Set `backend` explicitly for self-rendering. Native construction and layout
-options may use zero to select the compiled native platform. The four font sources and the drawing canvas must
-match the layout backend exactly, including the native/self-rendering variants.
-Mismatches return `TEXTRA_STATUS_BACKEND_MISMATCH`; an unbuilt combination returns
-`TEXTRA_STATUS_UNSUPPORTED`. For C++, keep the existing I* interfaces and smart
-pointer ownership, and construct matching objects through PlatformHelper.
-C++ callers supplying custom I* implementations are responsible for compatibility.
+options may use zero to select the compiled native platform. The four font
+sources must match the layout backend, including the native/self-rendering
+variants. Creation and layout report detected backend mismatches through
+`TEXTRA_STATUS_BACKEND_MISMATCH`; an unavailable combination returns
+`TEXTRA_STATUS_UNSUPPORTED`. During drawing, both C and C++ callers are
+responsible for supplying a canvas compatible with all font and layout resources.
+For C++, keep the existing I* interfaces and smart pointer ownership, and
+construct matching objects through PlatformHelper.
 
 `PlatformHelper::IsBackendAvailable` checks compiled capabilities;
 `TextLayout::Preload` additionally checks runtime shaping dependencies. Skia and
@@ -159,6 +161,53 @@ OHOS forward settings through their native paths; the current HarfBuzz and LVGL
 paths do not consume this list, matching their C++ behavior. Unsupported tags
 are not emulated by the C wrapper.
 
+## Paragraph style queries
+
+Both APIs query layout attributes from the appended run and paint attributes
+from the current style ranges, including edits and save/restore. Run ranges are
+half-open. An explicit empty shadow list clears inherited shadows in both APIs.
+Restoring an empty style stack is a no-op; the C API returns OK and preserves
+the existing layout state. C API style getters still return owned copies.
+
+## Cached continuation positions
+
+After successful general layout, `textra_text_context_save_position` returns an
+owned, immutable position. It preserves the exact continuation state, including
+control runs that have no character offset. The token borrows its paragraph and
+engine, and is independent of the context and region. Callers keep the paragraph
+and engine alive and the paragraph unchanged whenever reusing the token.
+Single-line layout does not support continuation positions.
+
+`textra_text_context_restore_position` restores into the original context or
+another context with identical features. Restoring binds that context to the
+saved paragraph and engine, resets its layout bottom to zero, and leaves the
+cached position unchanged. Call `textra_text_context_set_layout_bottom` after
+restoring to override the bottom. Layout appends to its destination region;
+use a new or cleared region to replace output. Existing regions remain valid.
+
+```c
+textra_layout_position_t* position = NULL;
+/* Check each status before proceeding. */
+textra_text_context_save_position(context, &position);
+textra_text_context_restore_position(context, position);
+textra_text_layout_layout(layout, paragraph, region, context, &flow);
+/* The same position can be restored again for another layout attempt. */
+textra_layout_position_destroy(position);
+```
+
+Paragraph edits are not versioned or locked by regions, contexts or positions.
+The caller discards affected results and continuation state before changing a
+paragraph. Restoring checks the current engine/features binding and layout
+validity; a mismatch returns `INVALID_STATE` without changing the destination
+context. Returning to a compatible binding permits reuse of an unchanged
+paragraph's cached position. The token itself may be destroyed independently
+and does not extend the lifetime of its borrowed paragraph or engine.
+
+Resetting a context clears its borrowed continuation references, leaving
+external positions and layout results intact. Features may change after reset;
+old results do not read the context's current features. Layout/draw callbacks
+must not reenter layout, mutate its inputs or save/restore positions.
+
 ## ABI and ownership
 
 All three callback tables use their named `TEXTRA_*_API_VERSION` constants (2).
@@ -178,20 +227,28 @@ Configuration records and callback tables may be released after creation, but
 userdata and callback code must outlive every dependent result/cache.
 On successful construction, the adapter owns the opaque object and calls its
 destroy callback exactly once after its final reference is released.
-Reference increments are internal: layouts, descriptors, paragraphs and
-layout results retain their dependencies automatically. No public retain
-functions are declared or exported. Each returned owned handle is released
-once by its caller; internal dependencies may extend the object lifetime. Failure
-leaves the object with the caller. A matching callback returns one owned native
-face, or NULL for no match. The face is released through the copied Typeface
+Reference increments are internal for owned font, style and callback resources.
+Paragraphs retain copied style/typeface/delegate resources but borrow their
+shaping engine. Regions own their lines and borrow contributing paragraphs and
+engines; contexts and position tokens also borrow those objects. The caller keeps
+them alive and unchanged while querying/drawing results or using continuation
+state. Clear/destroy regions and reset/destroy contexts before releasing their
+paragraphs; destroy shaped paragraphs before their engines. Cached position
+tokens do not keep either object alive and must not be reused after either is
+destroyed. `textra_text_line_get_paragraph` explicitly returns an owned reference
+to a still-live contributing paragraph; release that reference normally.
+No public retain functions are declared or exported. Each returned owned handle
+is released once by its caller. Failure leaves the object with the caller.
+A matching callback returns one owned native face, or NULL for no match. The
+face is released through the copied Typeface
 destroy callback. Font bytes and native font outputs are borrowed until the
 face is destroyed; Canvas paint/path/text/array inputs are call-borrowed.
 Inline-object drawing uses `textra_run_callbacks_t.draw`; Canvas does not expose
 separate run-delegate or background-delegate callbacks.
 
 Userdata is borrowed. The host must keep it and the callback module alive for
-all dependent objects, including fonts retained by layout results and shape
-caches. Clear caches when releasing the final host resources. There is no
+all dependent objects, including fonts used by layout results or retained in
+shaping caches. Clear caches when releasing the final host resources. There is no
 implicit global userdata ownership or unregister-time cleanup. Mutable native
 instances require external synchronization. Callbacks are synchronous and must
 not throw C++ exceptions.
@@ -209,30 +266,32 @@ layout options; optional sources are never silently promoted to the default.
 Native layouts construct their default manager through PlatformHelper. Callers
 provide valid construction options and compatible callback objects/SDK builds.
 
-## Host self-render callback examples
+## Private host rendering adapters
 
-`examples/capi/platform/skia` and `skity` contain SDK callback examples for host
-compilation. The separate Skity+CoreText directory supports both iOS and macOS;
+`public/textra/capi/platform/` contains private SDK adapter headers for explicit
+host use. These are packaged as private headers, not exported core C ABI headers. The separate Skity+CoreText directory supports both iOS and macOS;
 LVGL uses its original C++ implementations inside the engine. There are no duplicate native-platform C
 canvas/font/typeface implementations. The core does not link Skia or Skity.
 
 Host `*_callbacks_initialize` adapters fill callback records without creating
-engine I* handles. Headers contain only C declarations; compile/link the matching
-adapter target, with no implementation macro. CMake/GN targets and direct-source
-integration are described in the [host build guide](/examples/capi/platform/README.md).
+engine I* handles. Skity uses C11 header-only implementations; Skia is header-only for C++17
+hosts and requires the Skia C++ SDK. No adapter source or implementation macro
+is required. Exported core C ABI headers do not include these SDK adapters. CMake/GN targets and direct-source
+integration are described in the [host build guide](/public/textra/capi/platform/README.md).
 Returned tables have static lifetime. Before successful owner
 initialization, the host owns the native wrapper and releases it on failure.
 The standalone self-render demo borrows its records and clears shaped-font
 caches before releasing the native objects.
 
-SKITY_CORETEXT supplies matching font and CTFont conversion callbacks and uses
-the built-in CoreText self-render shaper. Ordinary SKIA/SKITY use HarfBuzz and
+SKITY_CORETEXT uses the built-in CoreText self-render shaper. The pinned Skity
+alpha.7 SDK lacks typeface-to-CTFontRef export, so its full font bridge returns
+`TEXTRA_STATUS_UNSUPPORTED`; canvas callbacks remain available. Ordinary SKIA/SKITY use HarfBuzz and
 require the font data, glyph and metrics callbacks needed by that shaper.
 SDK dependencies and required graphics libraries belong to the host.
 
 Skity Canvas initializers (`textra_skity_canvas_callbacks_initialize` and the
 `textra_skity_coretext_` variant) update one options record in
-place. Set `struct_size` and `native_canvas` to the borrowed `skity::Canvas*`;
+place. Set `struct_size` and `native_canvas` to the borrowed `skity_canvas`;
 the initializer fills its fixed backend and callback table, preserves userdata
 and the native pointer, and allocates no wrapper. Canvas destruction is a no-op;
 the host keeps the native Canvas alive until all drawers using it are destroyed.
@@ -298,3 +357,106 @@ ordinary Skity adapter. SDK conversion/initialization remains host-compiled and
 is not linked into Textra. Owner initialization uses the public options APIs; legacy internal
 handle-binding/getter APIs and platform-specific test construction shims have
 been removed. Internal references adopt newly created resources directly.
+
+## Host foreground paint (ABI 1.2)
+
+Create a `textra_host_paint_t` for a copied/retained host paint and attach it
+with `textra_style_set_foreground_paint`. Styles, clones, paragraph defaults,
+appended runs and saved/range styles keep the resource alive. Destroying the
+caller handle does not invalidate those references. `NULL` clears an inherited
+paint; unsetting `FOREGROUND_PAINT` removes that override. Range resources may
+remain alive until paragraph destruction. The optional destroy callback runs
+once after the last reference is released; absent a callback the object is
+borrowed. The paint and callback module must remain immutable/alive as required
+by their users.
+
+A custom canvas adapter calls `textra_backend_paint_get_host_object` with the
+current callback's paint view. The returned object is borrowed for that call;
+Textra does not interpret its SDK type. Use it with the resolved text size/skew
+from the ordinary view so native shaders, filters and fill/stroke ordering stay
+under host control. The frozen paint-view layout and existing callbacks are
+unchanged. Native canvases cannot interpret host paint and report UNSUPPORTED.
+This does not add or change Unicode or Skity CoreText font adapters.
+
+Pure paint range edits, including colors, gradients and opaque paints, and
+style restoration preserve metrics, word/grapheme queries, existing regions
+and cached continuation positions. Content or layout-attribute changes still
+invalidate layout; shape-affecting range edits remain unsupported.
+
+
+## Nested host content and alignment (ABI 1.3)
+
+`textra_layout_region_get_delegate_position` returns the first visible
+occurrence of a run delegate, including a generated ellipsis. Its coordinates
+match the draw callback. The query examines that region's visible pieces;
+measuring an unused ellipsis or laying the same delegate out in another region
+does not make it visible here. `NOT_FOUND` clears the output point.
+
+`textra_layout_region_align_lines` reapplies paragraph alignment against a
+caller-selected available width. It does not reflow or alter the region's
+measured content dimensions. Call it between operations, for example after
+laying out unwrapped content before clipping it to the host width.
+`textra_text_line_set_horizontal_alignment` adjusts one line independently,
+including a Markdown paragraph's last-line override, while retaining paragraph
+configuration and measured region extents.
+
+`textra_layout_drawer_draw_region_at` draws a whole region at a host offset,
+saving/restoring canvas state without modifying layout coordinates.
+
+A run delegate draw callback may draw an already laid out child region using
+`textra_canvas_draw_region` and the exact borrowed callback canvas. This
+explicit operation saves/restores the canvas transform and shares the outer
+error state. Ordinary drawer reentry is still `BUSY`; layout and participating
+resource mutation remain forbidden. Cycles and nesting beyond 64 regions are
+rejected. Keep every child region, paragraph, font and engine alive throughout
+the outer draw. Propagate a failed nested-call status from the delegate.
+
+During that callback, `textra_canvas_get_native_context` exposes the resolved
+backend and the original native canvas/userdata pointers for host image or view
+drawing. These pointers and the canvas handle are borrowed for the active
+callback only. Access outside the callback returns `INVALID_STATE` and clears
+the outputs. An optional `delegate_userdata` field appended to canvas options
+provides an independent host context, available through
+`textra_canvas_get_delegate_userdata` with the same callback-only lifetime.
+Existing shorter options records default this field to null. This keeps host
+inline drawing separate from the SDK canvas callbacks' `userdata`; neither a
+frozen callback table nor a frozen drawing view changes layout.
+
+A custom canvas can also use a compiled native backend with its built-in font
+manager. Glyph/text callbacks receive call-borrowed native font tokens, rather
+than private C++ typeface objects: CTFontRef, OH_Drawing_Font*, lv_font_t*, or
+Android's registered font id encoded as a pointer-sized token. Custom font
+sources retain their existing callback-object convention. Native font callback
+canvases must not interpret a token as a C++ wrapper. Font-manager/typeface
+callback backend restrictions remain unchanged.
+
+Resolved radial gradients accept zero radii, preserving native handling of
+degenerate CSS gradients; negative and non-finite radii remain invalid.
+
+General layout refreshes run-delegate measurement callbacks before computing
+run metrics. This preserves placeholders measured by the host after paragraph
+construction and on subsequent layouts. Discard affected regions and cached
+continuation positions before changing geometry. Measurement failures fail the
+layout, invalidate paragraph results and require resetting the context.
+
+## Host markers and borders (ABI 1.3)
+
+`textra_canvas_create` / `textra_canvas_destroy` own a standalone canvas with the
+same native/callback ownership rules as a drawer canvas. Host drawing can use
+save/restore, translation, rectangular clipping, lines, rectangles, rounded
+rectangles and circles without depending on Textra's C++ canvas or painter
+classes. Paint options borrow a C style and carry an explicit cap. NULL paint
+uses transparent fill/stroke; a style supplies effective colors, text stroke,
+gradient, shadows and optional retained host paint.
+
+Calls are permitted outside layout/draw, or on the exact borrowed canvas in a
+run delegate draw callback. Other reentry is `BUSY`. Drawing callback failures
+propagate to C API results; restore/end-paint cleanup still runs after a drawing
+failure. Native SDK methods without a status channel remain outside that error
+translation. Failed drawing may leave partial output.
+
+A region's optional `max_lines` cap applies only during its layout and does not
+change the paragraph's persisted style. Zero leaves its configured cap alone.
+`textra_layout_region_apply_ellipsis` can truncate a completed visible line
+when later host blocks are hidden. It changes visible line geometry and grows
+the measured region extent if needed, preserving paragraph content/style.

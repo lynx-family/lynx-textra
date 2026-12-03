@@ -3,6 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 #include <textra/platform_helper.h>
 
+#include <memory>
+
 #include "src/capi/textra_backend_adapters.h"
 #include "src/capi/textra_callback_utils.h"
 #include "src/ports/native/native_helpers.h"
@@ -143,7 +145,8 @@ std::unique_ptr<ICanvasHelper> PlatformHelper::CreateCanvasHelper(
   auto selected = backend::ResolveBackend(options.backend);
   if (!options.callbacks)
     return CreateCanvasHelper(selected, options.native_canvas);
-  if (!backend::CallbackBackend(static_cast<uint32_t>(selected)))
+  if (!backend::CallbackBackend(static_cast<uint32_t>(selected)) &&
+      !IsBackendAvailable(selected))
     return nullptr;
   return std::make_unique<backend::CallbackCanvas>(options);
 }

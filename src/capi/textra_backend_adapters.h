@@ -23,6 +23,7 @@ class CallbackTypeface final : public ITypefaceHelper {
                    bool native_tokens);
   ~CallbackTypeface() override;
   void* NativeObject() const;
+  void* GetNativeDrawFont(float) const override { return NativeObject(); }
   void* PlatformFont() const;
   float GetHorizontalAdvance(GlyphID g, float z) const override;
   void GetHorizontalAdvances(GlyphID* g, uint32_t n, float* v,

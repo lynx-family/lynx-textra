@@ -365,6 +365,7 @@ class StyleManager {
   }
   void SaveStyle();
   void RestoreStyle();
+  bool HasSavedStyle() const { return !style_state_stack_.empty(); }
 
   StyleImpl GetStyle(const uint32_t index) const;
   void GetStyleRange(StyleRange* style_range, uint32_t start_char,
@@ -392,6 +393,7 @@ class StyleManager {
   std::map<AttrType, AttributesRangeList> extra_style_list_;
   StyleImpl default_style_;
   std::list<std::shared_ptr<const ResolvedGradient>> gradients_;
+  std::list<std::shared_ptr<const HostPaint>> host_paints_;
   std::list<TextShadowList> text_shadow_list_;
   std::vector<StyleState> style_state_stack_;
 };

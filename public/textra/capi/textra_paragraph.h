@@ -9,13 +9,19 @@
 #include <textra/capi/textra_run_delegate.h>
 
 /* Paragraphs copy UTF-8/style input and retain delegate/typeface resources.
- * A region retains every paragraph it references. Editing or relaying out such
- * a paragraph returns BUSY until all referring regions are cleared/destroyed
- * and any active continuation context is reset or completes.
- * Destroying the caller's paragraph reference is allowed during that time.
- * Queries returning styles produce owned copies, never mutable internal views.
- * Range editing supports paint attributes. Font descriptor, size, scale,
- * vertical alignment, word/letter spacing edits return UNSUPPORTED because the
+ * Regions, contexts and cached positions borrow their paragraphs and engines.
+ * The caller keeps these objects alive and paragraph content/styles unchanged
+ * while their lines, shaped results or continuation state are in use. Discard
+ * affected results before editing or starting a different layout. Regions,
+ * contexts and positions neither retain nor lock paragraphs/engines. Keep the
+ * shaping engine alive through paragraph destruction.
+ * Pure paint range edits and save/restore preserve layout geometry, analysis
+ * queries and cached continuation positions. Apply them only between
+ * operations. Mutation entry points do not check whether layout/drawing is
+ * active; callers serialize edits and keep active inputs unchanged. Queries
+ * returning styles produce owned copies, never mutable internal views. Range
+ * editing supports paint attributes. Font descriptor, size, scale, vertical
+ * alignment, word/letter spacing edits return UNSUPPORTED because the
  * underlying C++ range editor cannot reshape them. Rebuild a paragraph instead.
  *
  * SINGLE_LINE accepts one nonempty text run and layout_single_line only.
@@ -57,6 +63,8 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_apply_style(
     const textra_text_range_t* range);
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_save_style(textra_paragraph_t* paragraph);
+/* Restores the most recently saved style ranges. An empty save stack is a
+ * successful no-op, matching C++ RestoreStyle; layout state is unchanged. */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_restore_style(textra_paragraph_t* paragraph);
 TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_get_char_count(
@@ -69,6 +77,11 @@ TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_copy_text(
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_query_style(const textra_paragraph_t* paragraph,
                              uint32_t char_index, textra_style_t** out_style);
+/* Metrics describe the most recent successful layout. Clearing/destroying its
+ * region preserves these values and paragraph analysis queries. Content or
+ * layout-style changes and failed layout invalidate them until layout succeeds
+ * again; pure paint range edits and restore_style preserve them.
+ */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_get_metrics(const textra_paragraph_t* paragraph,
                              textra_paragraph_metrics_t* out_metrics);

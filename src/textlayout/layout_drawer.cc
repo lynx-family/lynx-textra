@@ -56,6 +56,7 @@ bool LayoutDrawer::DrawSingleLine(const Paragraph& paragraph, float x,
   if (!result.shaped) return false;
   const auto& shaped = *result.shaped;
   const auto& style = result.style;
+  HostPaintScope host_paint(style.GetHostForegroundPaint().get());
   const auto count = shaped.GlyphCount();
   // Scratch coordinates are never shared with the immutable result: Android
   // canvas helpers are allowed to modify them. Short lines allocate no arrays.
@@ -428,9 +429,9 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
       style_manager->GetStyleRange(
           &style_range, run->GetStartCharPos() + piece_start,
           Style::ForegroundColorFlag | Style::ForegroundGradientFlag |
-              Style::ForegroundPainterFlag | Style::BaselineOffsetFlag |
-              Style::TextStrokeStyleFlag | Style::TextShadowListFlag |
-              Style::TextSkewFlag);
+              Style::ForegroundPainterFlag | Style::HostForegroundPaintFlag |
+              Style::BaselineOffsetFlag | Style::TextStrokeStyleFlag |
+              Style::TextShadowListFlag | Style::TextSkewFlag);
       piece_end = std::min(char_end_pos, style_range.GetRange().GetEnd() -
                                              run->GetStartCharPos());
       style = &style_range.GetStyle();
@@ -438,6 +439,7 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
     } else {
       style = &run->GetLayoutStyle();
     }
+    HostPaintScope host_paint(style->GetHostForegroundPaint().get());
     if (painter == nullptr) {
       painter = default_painter.get();
       auto& fd = layout_style.GetFontDescriptor();

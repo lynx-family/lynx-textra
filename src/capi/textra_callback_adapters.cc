@@ -1,6 +1,10 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+#include <algorithm>
+#include <utility>
+#include <vector>
+
 #include "src/capi/textra_internal.h"
 
 namespace textra_capi {
@@ -11,8 +15,9 @@ textra_status_t Delegate::Measure() {
   textra_run_metrics_t value{sizeof(value), 0, 0, 0};
   auto status = callbacks.measure(userdata, &value);
   if (status) return status;
-  if (!Finite(value.ascent) || value.ascent > 0 ||
-      !Nonnegative(value.descent) || !Nonnegative(value.advance))
+  if (!Finite(value.ascent) || !Finite(value.descent) ||
+      value.descent < value.ascent || !Finite(value.descent - value.ascent) ||
+      !Nonnegative(value.advance))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   metrics = value;
   return TEXTRA_STATUS_OK;
@@ -23,7 +28,10 @@ void Delegate::Draw(tt::ICanvasHelper*, float x, float y) {
     Fail(TEXTRA_STATUS_UNSUPPORTED);
     return;
   }
+  auto* previous = operation->delegate_canvas;
+  operation->delegate_canvas = operation->canvas;
   Fail(callbacks.draw(userdata, operation->canvas, x, y));
+  operation->delegate_canvas = previous;
 }
 
 namespace {
@@ -54,30 +62,31 @@ textra_status_t TEXTRA_CALL WriteRanges(void* data,
 std::vector<std::array<float, 2>> Region::GetRangeList(float* top, float height,
                                                        float start, float end) {
   const float left = start, right = GetPageWidth() - end;
-  if (!owner->callbacks.get_ranges || (operation && operation->error))
+  if (operation && operation->error) return {};
+  if (!owner->callbacks.get_ranges)
     return {{left, std::max(left + 0.001f, right)}};
+  // Reflow clears the pending line's metrics. Preserve its largest queried
+  // height until that line is committed, without changing the line metrics.
+  range_height_floor = std::max(range_height_floor, height);
   const float original = *top;
   Ranges ranges;
-  auto status = owner->callbacks.get_ranges(owner->userdata, top, height, left,
-                                            right, WriteRanges, &ranges);
+  auto status =
+      owner->callbacks.get_ranges(owner->userdata, top, range_height_floor,
+                                  left, right, WriteRanges, &ranges);
   if (!status) status = ranges.error;
   if (!status && (!Finite(*top) || *top < original))
     status = TEXTRA_STATUS_INVALID_ARGUMENT;
   if (status) {
     Fail(status);
     *top = original;
-    return {{left, std::max(left + 0.001f, right)}};
-  }
-  if (ranges.values.empty()) {
-    // The legacy engine requires at least one interval. Move the line beyond
-    // this region rather than handing it an empty vector and dereferencing it.
-    *top = std::max(*top, GetPageHeight() + std::max(1.0f, height));
-    return {{left, std::max(left + 0.001f, right)}};
+    return {};
   }
   return std::move(ranges.values);
 }
-void PageListener::OnLineLayouted(tt::LayoutRegion*, uint32_t index, bool last,
-                                  float height, tt::LayoutResult* result) {
+void PageListener::OnLineLayouted(tt::LayoutRegion* region, uint32_t index,
+                                  bool last, float height,
+                                  tt::LayoutResult* result) {
+  static_cast<Region*>(region)->range_height_floor = 0;
   if (operation && operation->error) {
     *result = tt::LayoutResult::kBreakPage;
     return;

@@ -465,7 +465,12 @@ textra_paragraph_style_clone(const textra_paragraph_style_t* source,
   if (!out_paragraph_style) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_paragraph_style = nullptr;
   if (!source) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  *out_paragraph_style = Clone(source).release();
+  auto result = std::make_unique<textra_paragraph_style>();
+  result->impl = source->impl;
+  result->typeface = source->typeface;
+  result->ellipsis = source->ellipsis;
+  result->break_allowed = source->break_allowed;
+  *out_paragraph_style = result.release();
   return TEXTRA_STATUS_OK;
 }
 
@@ -509,14 +514,8 @@ textra_status_t TEXTRA_CALL textra_paragraph_style_set_line_height(
 
 textra_status_t TEXTRA_CALL textra_paragraph_style_set_line_height_factor(
     textra_paragraph_style_t* style, float factor) {
-  if (!style || !Finite(factor) || factor <= 0)
-    return TEXTRA_STATUS_INVALID_ARGUMENT;
-  auto spacing = style->impl.GetSpacing();
-  spacing.line_rule_ = tt::RulerType::kAuto;
-  spacing.line_percent_ = factor;
-  spacing.line_px_ = 0;
-  style->impl.SetSpacing(spacing);
-  return TEXTRA_STATUS_OK;
+  return textra_paragraph_style_set_line_height(style, factor,
+                                                TEXTRA_LINE_HEIGHT_RULE_AUTO);
 }
 
 textra_status_t TEXTRA_CALL textra_paragraph_style_get_line_height(
