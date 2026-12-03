@@ -87,6 +87,17 @@ class SkityTypefaceHelper : public tttext::ITypefaceHelper {
     return typeface_->GetData()->Size();
   }
   int GetFontIndex() const override { return 0; }
+  bool SupportsTableAccess() const override { return typeface_ != nullptr; }
+  size_t GetTableData(uint32_t tag, size_t offset, size_t length,
+                      void* data) const override {
+    if (!typeface_) {
+      return 0;
+    }
+    if (data == nullptr) {
+      return typeface_->GetTableSize(tag);
+    }
+    return typeface_->GetTableData(tag, offset, length, data);
+  }
 
   std::shared_ptr<Typeface> GetTypeface() const { return typeface_; }
   uint32_t GetUnitsPerEm() const override { return typeface_->GetUnitsPerEm(); }
