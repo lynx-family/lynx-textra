@@ -109,14 +109,11 @@ jobs:
           gn gen out/macos_debug --args='is_debug=true use_flutter_cxx=false'
           ninja -C out/macos_debug lynxtextra
         if: github.event_name == 'pull_request'
-      - name: Build Release library and C API tests once
-        run: |-
-          source tools/envsetup.sh
-          python3 -m unittest discover -s test/capi -p 'test_*.py'
-          gn gen out/macos_release --args='is_debug=false use_flutter_cxx=false'
-          ninja -C out/macos_release lynxtextra backend_test capi_test
-          (cd out/macos_release && ./backend_test && ./capi_test)
+      - name: Build shared Release libraries and run C API tests
         if: github.event_name == 'pull_request'
+        run: |
+          python3 -m unittest discover -s test/capi -p 'test_*.py'
+          python3 test/size/run.py --platform macos --prepare-candidate --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-release-macos"
       - name: Build shared demo, test and Skity artifacts
         run: |-
           export PATH="$GITHUB_WORKSPACE/buildtools/gn:$GITHUB_WORKSPACE/buildtools/ninja:$PATH"
@@ -151,7 +148,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 40
         run: |
-          python3 test/size/run.py --platform macos --baseline "$BASELINE" --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-size-macos"
+          python3 test/size/run.py --platform macos --baseline "$BASELINE" --candidate "$CANDIDATE" --candidate-build "$RUNNER_TEMP/textra-release-macos" --output "$RUNNER_TEMP/textra-size-macos"
       - name: Publish package size summary
         if: always() && !cancelled() && github.event_name == 'pull_request'
         continue-on-error: true
@@ -183,6 +180,11 @@ jobs:
             ${{ runner.temp }}/textra-size-macos/*-build/**/*.dylib
             ${{ runner.temp }}/textra-size-macos/*-build/**/*.dll
             ${{ runner.temp }}/textra-size-macos/*-build/**/build.json
+            ${{ runner.temp }}/textra-release-macos/prepared.json
+            ${{ runner.temp }}/textra-release-macos/build.json
+            ${{ runner.temp }}/textra-release-macos/**/*.aar
+            ${{ runner.temp }}/textra-release-macos/**/*.dylib
+            ${{ runner.temp }}/textra-release-macos/**/*.dll
           retention-days: 14
       - name: Publish performance summaries
         if: always()
@@ -243,6 +245,9 @@ jobs:
         with:
           java-version: 11
           distribution: zulu
+      - name: Build shared Android Release AAR
+        if: github.event_name == 'pull_request'
+        run: python3 test/size/run.py --platform android --prepare-candidate --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-release-android"
       - name: Build demos for the selected emulator ABI
         run: |-
           source tools/envsetup.sh
@@ -250,7 +255,7 @@ jobs:
           tools/hab sync . --target-only --target skity-android
           pushd demos/android
           echo "sdk.dir=$ANDROID_HOME" > local.properties
-          ./gradlew :app:assembleRelease :perftest:assembleRelease :skitydemo:assembleDebug -PabiList="$abi" --no-daemon
+          ./gradlew :app:assembleRelease :perftest:assembleRelease :skitydemo:assembleDebug -PabiList="$abi" -PtextraReleaseAar="$RUNNER_TEMP/textra-release-android/lynxtextra-release.aar" --no-daemon
           popd
         if: github.event_name == 'pull_request'
       - name: Compare native Android on the same emulator
@@ -272,7 +277,7 @@ jobs:
           JAVA_HOME: ${{ env.JAVA_HOME_11_X64 }}
         run: |
           export PATH="$JAVA_HOME/bin:$PATH"
-          python3 test/size/run.py --platform android --baseline "$BASELINE" --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-size-android"
+          python3 test/size/run.py --platform android --baseline "$BASELINE" --candidate "$CANDIDATE" --candidate-build "$RUNNER_TEMP/textra-release-android" --output "$RUNNER_TEMP/textra-size-android"
       - name: Publish package size summary
         if: always() && !cancelled() && github.event_name == 'pull_request'
         continue-on-error: true
@@ -304,6 +309,11 @@ jobs:
             ${{ runner.temp }}/textra-size-android/*-build/**/*.dylib
             ${{ runner.temp }}/textra-size-android/*-build/**/*.dll
             ${{ runner.temp }}/textra-size-android/*-build/**/build.json
+            ${{ runner.temp }}/textra-release-android/prepared.json
+            ${{ runner.temp }}/textra-release-android/build.json
+            ${{ runner.temp }}/textra-release-android/**/*.aar
+            ${{ runner.temp }}/textra-release-android/**/*.dylib
+            ${{ runner.temp }}/textra-release-android/**/*.dll
           retention-days: 14
       - name: Publish paired performance summary
         if: always()
@@ -490,21 +500,10 @@ jobs:
           & $habitat sync . --target windows-ci --target-only
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           "$env:GITHUB_WORKSPACE\buildtools\ninja" >> $env:GITHUB_PATH
-      - name: Build Windows Release core
+      - name: Build shared Windows Release DLL
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force out/windows_release | Out-Null
-          @(
-            'target_os = "win"'
-            'target_cpu = "x64"'
-            'is_debug = false'
-            'use_flutter_cxx = false'
-            'is_clang = true'
-            'dynamic_load_harfbuzz = false'
-          ) | Set-Content out/windows_release/args.gn -Encoding ascii
-          & .\buildtools\gn\gn.exe gen out/windows_release
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          & .\buildtools\ninja\ninja.exe -C out/windows_release obj/src/capi.stamp
+          python test/size/run.py --platform windows --prepare-candidate --candidate $env:CANDIDATE --output "$env:RUNNER_TEMP/textra-release-windows"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Report Windows performance coverage
         shell: pwsh
@@ -517,7 +516,7 @@ jobs:
         timeout-minutes: 40
         shell: pwsh
         run: |
-          python test/size/run.py --platform windows --baseline $env:BASELINE --candidate $env:CANDIDATE --output "$env:RUNNER_TEMP/textra-size-windows"
+          python test/size/run.py --platform windows --baseline $env:BASELINE --candidate $env:CANDIDATE --candidate-build "$env:RUNNER_TEMP/textra-release-windows" --output "$env:RUNNER_TEMP/textra-size-windows"
       - name: Publish package size summary
         if: always() && !cancelled() && github.event_name == 'pull_request'
         continue-on-error: true
@@ -549,6 +548,11 @@ jobs:
             ${{ runner.temp }}/textra-size-windows/*-build/**/*.dylib
             ${{ runner.temp }}/textra-size-windows/*-build/**/*.dll
             ${{ runner.temp }}/textra-size-windows/*-build/**/build.json
+            ${{ runner.temp }}/textra-release-windows/prepared.json
+            ${{ runner.temp }}/textra-release-windows/build.json
+            ${{ runner.temp }}/textra-release-windows/**/*.aar
+            ${{ runner.temp }}/textra-release-windows/**/*.dylib
+            ${{ runner.temp }}/textra-release-windows/**/*.dll
           retention-days: 14
   linux-skia:
     name: Linux (Skia) / Build
