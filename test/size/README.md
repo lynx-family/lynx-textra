@@ -3,7 +3,17 @@
 Every PR handled by `ci.yml` runs this after performance measurement in the
 Android, macOS and Windows jobs. It shares the already downloaded dependencies;
 it does not run on a device. Baseline and candidate are exact PR base/head SHAs.
-Owned worktrees build both revisions concurrently with a shared job budget.
+CI builds the candidate Release artifacts once before consuming them in ordinary
+validation. Android Release demos use that exact all-ABI AAR through
+`-PtextraReleaseAar`; the Skity Debug demo still builds its Debug dependency.
+macOS runs the host C API tests alongside the measured Release library in the
+same GN output, sharing core object files. Both macOS architectures are built.
+Windows links the measured DLL as its normal Release core check.
+The later size step rehashes this same-job candidate output and only compiles
+the baseline. Its manifest checks revision, platform, builder contract and CI
+run/attempt/job identity. Missing or altered output is unavailable, never a
+silent fallback rebuild. Standalone invocations without `--candidate-build`
+still build both revisions concurrently with a shared job budget.
 Android also bounds CMake's Ninja compile/link pools and Gradle workers.
 
 The check warns when `candidate - baseline > 10,240 bytes` (10 KiB), with no
@@ -11,7 +21,7 @@ percentage threshold. Equal size, reductions and exactly 10 KiB do not warn.
 Growth warnings return success. The build/report/upload steps use
 `continue-on-error`, so unavailable measurements also do not fail ordinary CI.
 Such errors are explicitly reported as unavailable, never as a size pass.
-Existing build, test and performance steps still fail normally.
+Shared candidate builds and tests still fail normally; comparison remains advisory.
 
 | Platform | Artifacts measured |
 |---|---|
@@ -36,7 +46,8 @@ macOS uses the bundled libc++ configuration, matching the paired performance
 build and preserving the repository's deployment target on newer Apple SDKs.
 As in the performance builder, narrow historical compiler diagnostics remain
 warnings in both native builds; these flags do not change code generation and
-are recorded with the GN arguments. Ordinary CI warning checks stay enabled.
+are recorded with the GN arguments. Candidate host core compilation keeps strict
+diagnostics; compatibility exceptions apply to third-party dependencies.
 
 Dependency-changing comparisons reject unequal `DEPS`/`.gn` instead of silently
 building the baseline with the wrong dependency set. Configurations, report
@@ -69,3 +80,19 @@ trigger it. After merge, validate a fork PR, a new push, a rerun, and a partial
 platform failure. iOS package sizes are not currently measured by this harness.
 
 Publisher protocol tests: `node --test test/size/test_comment.cjs`.
+
+
+## Shared candidate build
+
+```sh
+python3 test/size/run.py --platform macos --prepare-candidate \
+  --candidate FULL_HEAD_SHA --output /tmp/textra-release-macos
+python3 test/size/run.py --platform macos \
+  --baseline FULL_BASE_SHA --candidate FULL_HEAD_SHA \
+  --candidate-build /tmp/textra-release-macos --output /tmp/textra-size-macos
+```
+
+This handoff intentionally accepts only same-job output. It does not introduce
+cross-run baseline caching: baseline builds still use the exact base SHA and
+shared dependency checks. Debug, CMake renderer tests and performance harness
+builds remain separate where their configuration or linked targets differ.

@@ -70,12 +70,19 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.2.0'
     implementation 'com.google.android.material:material:1.2.1'
     implementation 'androidx.constraintlayout:constraintlayout:2.0.4'
-    implementation project(path: ':lynxtextra')
+    if (project.hasProperty('textraReleaseAar')) {
+        implementation files(project.property('textraReleaseAar'))
+    } else {
+        implementation project(path: ':lynxtextra')
+    }
     testImplementation 'junit:junit:4.12'
     androidTestImplementation 'androidx.test.ext:junit:1.1.5'
 }
 
 tasks.configureEach { task ->
+    if (project.hasProperty('textraReleaseAar')) {
+        return
+    }
     if (task.name == 'generateJsonModelDebug') {
         task.dependsOn(':lynxtextra:prefabDebugPackage')
     } else if (task.name == 'generateJsonModelRelease') {
