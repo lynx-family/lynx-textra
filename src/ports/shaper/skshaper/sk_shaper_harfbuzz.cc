@@ -8,6 +8,8 @@
 #include <hb-ot.h>
 #include <hb.h>
 
+#include <cstdlib>
+#include <limits>
 #include <locale>
 #include <mutex>
 #include <vector>
@@ -293,18 +295,44 @@ hb_font_funcs_t* skhb_get_font_funcs() {
   return funcs;
 }
 
-// hb_blob_t* skhb_get_table(hb_face_t* face, hb_tag_t tag, void* user_data) {
-//   ITypefaceHelper& typeface = *reinterpret_cast<ITypefaceHelper*>(user_data);
-//
-//   auto data = typeface.copyTableData(tag);
-//   if (!data) {
-//     return nullptr;
-//   }
-//   SkData* rawData = data.release();
-//   return hb_blob_create(reinterpret_cast<char*>(rawData->writable_data()),
-//                         rawData->size(), HB_MEMORY_MODE_READONLY, rawData,
-//                         [](void* ctx) { SkSafeUnref(((SkData*)ctx)); });
-// }
+hb_blob_t* skhb_get_table(hb_face_t* /*face*/, hb_tag_t tag, void* user_data) {
+  if (tag == HB_TAG_NONE || user_data == nullptr) {
+    return nullptr;
+  }
+  const auto& typeface = *static_cast<const TypefaceRef*>(user_data);
+  if (!typeface) {
+    return nullptr;
+  }
+
+  const size_t size =
+      typeface->GetTableData(static_cast<uint32_t>(tag), 0,
+                             std::numeric_limits<size_t>::max(), nullptr);
+  if (size == 0 || size > std::numeric_limits<unsigned int>::max()) {
+    return nullptr;
+  }
+
+  void* buffer = std::malloc(size);
+  if (buffer == nullptr) {
+    return nullptr;
+  }
+
+  const size_t copied =
+      typeface->GetTableData(static_cast<uint32_t>(tag), 0, size, buffer);
+  if (copied == 0) {
+    std::free(buffer);
+    return nullptr;
+  }
+
+  hb_blob_t* blob = tt_hb_blob_create(
+      static_cast<const char*>(buffer), static_cast<unsigned int>(copied),
+      HB_MEMORY_MODE_WRITABLE, buffer, std::free);
+  if (!blob) {
+    std::free(buffer);
+    return nullptr;
+  }
+  tt_hb_blob_make_immutable(blob);
+  return blob;
+}
 
 HBBlob stream_to_blob(const TypefaceRef typeface) {
   size_t size = typeface->GetFontDataSize();
@@ -333,22 +361,15 @@ HBBlob stream_to_blob(const TypefaceRef typeface) {
 HBFace create_hb_face(const TypefaceRef typeface) {
   int index = 0;
   HBFace face;
-  if (typeface->GetFontData() != nullptr) {
+  if (typeface->SupportsTableAccess()) {
+    // Cached HB fonts can outlive the caller that supplied this typeface.
+    face.reset(tt_hb_face_create_for_tables(
+        skhb_get_table, new TypefaceRef(typeface),
+        [](void* owner) { delete static_cast<TypefaceRef*>(owner); }));
+  } else if (typeface->GetFontData() != nullptr) {
     HBBlob blob(stream_to_blob(typeface));
     face.reset(tt_hb_face_create(blob.get(), (unsigned)index));
   }
-  //  std::unique_ptr<SkStreamAsset> typefaceAsset =
-  //  typeface.openStream(&index); if (typefaceAsset &&
-  //  typefaceAsset->getMemoryBase()) {
-  //    HBBlob blob(stream_to_blob(std::move(typefaceAsset)));
-  //    face.reset(hb_face_create(blob.get(), (unsigned)index));
-  //  } else {
-  //    face.reset(hb_face_create_for_tables(
-  //        skhb_get_table, static_cast<void*>(typeface.get()),
-  //        [](void* user_data) {
-  ////          reinterpret_cast<ITypefaceHelper*>(user_data);
-  //        }));
-  //  }
   TTASSERT(face);
   if (!face) {
     return nullptr;

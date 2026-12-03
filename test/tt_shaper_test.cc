@@ -9,6 +9,7 @@
 #include <textra/font_info.h>
 
 #include <array>
+#include <atomic>
 #include <condition_variable>
 #include <initializer_list>
 #include <mutex>
@@ -168,6 +169,108 @@ class SessionCacheFontManager final : public IFontManager {
 FontDescriptor SessionCacheDescriptor() {
   return {{"OfficeSessionCache"}, FontStyle::Normal(), 0};
 }
+
+class CountingTypefaceHelper final : public ITypefaceHelper {
+ public:
+  CountingTypefaceHelper(uint32_t unique_id, TypefaceRef backing_typeface,
+                         bool allow_table_access)
+      : ITypefaceHelper(unique_id),
+        backing_typeface_(std::move(backing_typeface)),
+        allow_table_access_(allow_table_access) {
+    font_style_ = backing_typeface_->FontStyle();
+  }
+
+  float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const override {
+    return backing_typeface_->GetHorizontalAdvance(glyph_id, font_size);
+  }
+  void GetHorizontalAdvances(GlyphID glyph_ids[], uint32_t count,
+                             float widths[], float font_size) const override {
+    backing_typeface_->GetHorizontalAdvances(glyph_ids, count, widths,
+                                             font_size);
+  }
+  void GetWidthBound(float* rect_ltwh, GlyphID glyph_id,
+                     float font_size) const override {
+    backing_typeface_->GetWidthBound(rect_ltwh, glyph_id, font_size);
+  }
+  void GetWidthBounds(float* rect_ltrb, GlyphID glyphs[], uint32_t glyph_count,
+                      float font_size) override {
+    backing_typeface_->GetWidthBounds(rect_ltrb, glyphs, glyph_count,
+                                      font_size);
+  }
+  const void* GetFontData() const override {
+    ++font_data_calls_;
+    if (allow_table_access_) {
+      return nullptr;
+    }
+    return backing_typeface_->GetFontData();
+  }
+  size_t GetFontDataSize() const override {
+    ++font_data_calls_;
+    if (allow_table_access_) {
+      return 0;
+    }
+    return backing_typeface_->GetFontDataSize();
+  }
+  int GetFontIndex() const override {
+    return backing_typeface_->GetFontIndex();
+  }
+  bool SupportsTableAccess() const override { return allow_table_access_; }
+  size_t GetTableData(uint32_t tag, size_t offset, size_t length,
+                      void* data) const override {
+    ++table_data_calls_;
+    if (!allow_table_access_) {
+      return 0;
+    }
+    return backing_typeface_->GetTableData(tag, offset, length, data);
+  }
+  uint16_t UnicharToGlyph(Unichar codepoint,
+                          uint32_t variationSelector = 0) const override {
+    return backing_typeface_->UnicharToGlyph(codepoint, variationSelector);
+  }
+  void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
+                        GlyphID* glyphs) const override {
+    backing_typeface_->UnicharsToGlyphs(unichars, count, glyphs);
+  }
+  uint32_t GetUnitsPerEm() const override {
+    return backing_typeface_->GetUnitsPerEm();
+  }
+
+  int font_data_calls() const { return font_data_calls_.load(); }
+  int table_data_calls() const { return table_data_calls_.load(); }
+
+ protected:
+  void OnCreateFontInfo(FontInfo* info, float font_size) const override {
+    *info = backing_typeface_->GetFontInfo(font_size);
+  }
+
+ private:
+  TypefaceRef backing_typeface_;
+  bool allow_table_access_;
+  mutable std::atomic<int> font_data_calls_{0};
+  mutable std::atomic<int> table_data_calls_{0};
+};
+
+class SingleTypefaceFontManager final : public IFontManager {
+ public:
+  explicit SingleTypefaceFontManager(TypefaceRef typeface)
+      : typeface_(std::move(typeface)) {}
+
+  int countFamilies() const override { return 1; }
+  TypefaceRef matchFamilyStyle(const char[], const FontStyle&) override {
+    return typeface_;
+  }
+  TypefaceRef matchFamilyStyleCharacter(const char[], const FontStyle&,
+                                        const char*[], int, uint32_t) override {
+    return typeface_;
+  }
+  TypefaceRef makeFromFile(const char[], int) override { return nullptr; }
+  TypefaceRef legacyMakeTypeface(const char[], FontStyle) const override {
+    return typeface_;
+  }
+
+ private:
+  TypefaceRef typeface_;
+};
 
 }  // namespace
 
@@ -628,6 +731,44 @@ TEST(TTShaper, UsesSeparateFallbackFontsForAdjacentFlagClusters) {
   EXPECT_EQ(result.FontByCharId(3), font_manager->first_flag_typeface());
   EXPECT_EQ(result.FontByCharId(4), font_manager->second_flag_typeface());
   EXPECT_EQ(result.FontByCharId(5), font_manager->second_flag_typeface());
+}
+
+TEST(TTShaper, HarfBuzzUsesPerTableLoadingWithoutCallingGetFontData) {
+  if (!TFH_DEFAULT->SupportsTableAccess()) {
+    GTEST_SKIP() << "Default typeface helper does not expose per-table access";
+  }
+
+  auto table_typeface =
+      std::make_shared<CountingTypefaceHelper>(9101, TFH_DEFAULT, true);
+  auto blob_typeface =
+      std::make_shared<CountingTypefaceHelper>(9102, TFH_DEFAULT, false);
+
+  FontmgrCollection table_collection(
+      std::make_shared<SingleTypefaceFontManager>(table_typeface));
+  FontmgrCollection blob_collection(
+      std::make_shared<SingleTypefaceFontManager>(blob_typeface));
+  ShaperSkShaper table_shaper(table_collection);
+  ShaperSkShaper blob_shaper(blob_collection);
+
+  const std::u32string text = U"Hello world fi";
+  const ShapeStyle style(FontDescriptor(), 16.f);
+  const ShapeKey key(text.c_str(), text.size(), &style, false);
+  ShapeResult table_result(text.size(), false);
+  ShapeResult blob_result(text.size(), false);
+
+  table_shaper.OnShapeText(key, &table_result);
+  blob_shaper.OnShapeText(key, &blob_result);
+
+  EXPECT_EQ(table_typeface->font_data_calls(), 0);
+  EXPECT_GT(table_typeface->table_data_calls(), 0);
+  EXPECT_GT(blob_typeface->font_data_calls(), 0);
+
+  ASSERT_EQ(table_result.GlyphCount(), blob_result.GlyphCount());
+  ASSERT_GT(table_result.GlyphCount(), 0u);
+  for (uint32_t i = 0; i < table_result.GlyphCount(); ++i) {
+    EXPECT_EQ(table_result.Glyphs(i), blob_result.Glyphs(i));
+    EXPECT_FLOAT_EQ(table_result.Advances(i)[0], blob_result.Advances(i)[0]);
+  }
 }
 
 TEST(FontmgrCollectionSessionCache, CopiesShareResolveAndClearInvalidatesAll) {

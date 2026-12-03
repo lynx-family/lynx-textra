@@ -43,6 +43,20 @@ class ITypefaceHelper : public std::enable_shared_from_this<ITypefaceHelper> {
   // Returns index within OpenType collection
   virtual int GetFontIndex() const = 0;
 
+  // Optional per-table access for shapers (e.g., HarfBuzz via
+  // hb_face_create_for_tables) so shaping does not need to materialize the
+  // entire font file via GetFontData().
+  //
+  // |tag| is a big-endian OpenType 4-byte tag (matching hb_tag_t).
+  // When |data| is nullptr, returns the byte size of the table (or 0 if
+  // absent). Otherwise copies up to |length| bytes starting at |offset| into
+  // |data| and returns the number of bytes copied.
+  virtual bool SupportsTableAccess() const { return false; }
+  virtual size_t GetTableData(uint32_t tag, size_t offset, size_t length,
+                              void* data) const {
+    return 0;
+  }
+
   virtual uint16_t UnicharToGlyph(Unichar codepoint,
                                   uint32_t variationSelector = 0) const = 0;
 
