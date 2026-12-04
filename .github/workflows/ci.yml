@@ -43,7 +43,7 @@ permissions:
           - harmony
           - windows
 concurrency:
-  group: textra-nop-replication-${{ github.event.pull_request.number || github.ref }}-${{ inputs.platform || 'all' }}
+  group: textra-nop-exact-${{ github.event.pull_request.number || github.ref }}-${{ inputs.platform || 'all' }}
   cancel-in-progress: true
 jobs:
   protocol-tests:
@@ -340,13 +340,17 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: main-nop1
+          - arm: main-nop10
             base: '58241d3ea8e115c908f26843f86704e41ec7ebc2'
-            cand: '81ceaafb5d90207303cb71b0d8799d08bdd3ee8e'
+            cand: '60ff5c5c753cc781df58b1c6fa5581bc5302b3e6'
             demos: true
-          - arm: main-nop2
+          - arm: main-nop64
             base: '58241d3ea8e115c908f26843f86704e41ec7ebc2'
-            cand: '44adb606bd03a7de737b85018d7868ea626d613e'
+            cand: 'f076e6d220aa61387564dc6ca4379a63b2b97a8b'
+            demos: true
+          - arm: nop11-nop10
+            base: 'cc1ba06c5ca6a29ed0719a99d0d450453aec9826'
+            cand: '60ff5c5c753cc781df58b1c6fa5581bc5302b3e6'
             demos: true
     if: github.event_name == 'pull_request' || inputs.platform == 'all' || inputs.platform == 'ios'
     needs: protocol-tests
@@ -614,51 +618,3 @@ jobs:
           buildtools/cmake/bin/cmake --build cmake-build-release -t lvgl_demo
     if: github.event_name == 'pull_request'
     needs: protocol-tests
-
-  await-gate-apps:
-    name: Wait for the three measured pairs of native applications
-    runs-on: lynx-ubuntu-22.04-medium
-    permissions:
-      actions: read
-    timeout-minutes: 20
-    steps:
-      - name: Locate uploaded pairs from the full gate
-        env:
-          GH_TOKEN: ${{ github.token }}
-        shell: python
-        run: |
-          import json, os, time, urllib.request
-          url = 'https://api.github.com/repos/lynx-family/lynx-textra/actions/runs/47307986893/artifacts?per_page=100'
-          req = urllib.request.Request(url, headers={'Authorization': 'Bearer ' + os.environ['GH_TOKEN']})
-          expected = {'performance-ios-pr-nop1', 'performance-ios-pr-nop2', 'performance-ios-main-nop11'}
-          for _ in range(40):
-              with urllib.request.urlopen(req, timeout=15) as response:
-                  names = {x['name'] for x in json.load(response)['artifacts']}
-              if expected <= names:
-                  break
-              time.sleep(25)
-          else:
-              raise RuntimeError('Missing original gate apps: ' + str(expected - names))
-  replay-nop-offsets:
-    needs: await-gate-apps
-    name: iOS / crossover ${{ matrix.seed }}
-    runs-on: lynx-darwin-15.6.1-medium
-    permissions:
-      actions: read
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        seed: [7243, 8117]
-    timeout-minutes: 40
-    steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
-      - name: Rotate the six gate executables across simulator bundle IDs and measurement positions
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 test/perf/pr210_nop_crossover.py "$RUNNER_TEMP/nop-replay" ${{ matrix.seed }}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
-        with:
-          name: nop-crossover-${{ matrix.seed }}
-          path: ${{ runner.temp }}/nop-replay
