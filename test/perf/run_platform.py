@@ -170,7 +170,7 @@ def main():
     namespace = 'com.lynx.textra.perf.r'+uuid.uuid4().hex[:8]
     packages = {v:namespace+'.'+v for v in VERSIONS}
     device,owned,adb = None,False,'adb'
-    config = dict(schema=1,platform=args.platform,backend=args.platform,fonts=[],
+    config = dict(iterations=1000, confirmation_rounds=16, schema=1,platform=args.platform,backend=args.platform,fonts=[],
                   benchmark_sha256=benchmark_digest(HERE),timeout=60)
     arguments = dict(is_debug=False,enable_lto=True,dynamic_load_harfbuzz=False)
     shared,extra = [],dict(hosts={str(f.relative_to(HERE)):digest(f)

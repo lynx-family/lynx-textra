@@ -11,6 +11,7 @@ import os
 import queue
 import re
 import signal
+import shutil
 import statistics
 import subprocess
 import threading
@@ -51,7 +52,7 @@ def validate_config(config):
     if config.get('backend') not in {'skity', 'macos', 'ios', 'android', 'harmony'}:
         raise ValueError('unsupported shaping backend')
     for key, default, minimum in [('rounds', 8, 8), ('batches', 6, 3),
-                                   ('iterations', 100, 1), ('warmup', 20, 1)]:
+                                   ('iterations', 1000, 1), ('warmup', 20, 1)]:
         value = config.get(key, default)
         if type(value) is not int or value < minimum:
             raise ValueError('invalid sampling option: ' + key)
@@ -62,6 +63,11 @@ def validate_config(config):
     timeout = config.get('timeout', 30)
     if type(timeout) not in (float, int) or not math.isfinite(timeout) or timeout <= 0:
         raise ValueError('invalid timeout')
+    if type(config.get('confirm_regressions', True)) is not bool:
+        raise ValueError('confirm_regressions must be a boolean')
+    confirmation = config.get('confirmation_rounds', max(16, config.get('rounds', 8)))
+    if type(confirmation) is not int or confirmation < max(16, config.get('rounds', 8)):
+        raise ValueError('confirmation_rounds must be at least 16 and not below initial rounds')
     if 'aa_control' in config and type(config['aa_control']) is not bool:
         raise ValueError('aa_control must be a boolean')
 
@@ -197,7 +203,7 @@ def classify(before, after, policy):
                 slower_pairs=slower, regression=regression)
 
 
-def run(config, cases, output):
+def _run_once(config, cases, output):
     validate_config(config)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'config.json').write_text(json.dumps(config, indent=2))
@@ -217,7 +223,7 @@ def run(config, cases, output):
                     request = dict(schema=1, request_id=uuid.uuid4().hex, case=case,
                                    codepoints=list(map(ord, case['text'])), backend=config['backend'],
                                    warmup=config.get('warmup', 20), batches=config.get('batches', 6),
-                                   iterations=config.get('iterations', 100), cache_disabled=True,
+                                   iterations=config.get('iterations', 1000), cache_disabled=True,
                                    fonts=config.get('fonts', []), revision=config[version]['revision'],
                                    benchmark=config.get('benchmark_sha256'))
                     label = f'{trial}-{version}-{case["id"]}'
@@ -273,7 +279,9 @@ def run(config, cases, output):
     except ValueError as error:
         issues.append(dict(reason='inputs changed during run: ' + str(error)))
     report = dict(schema=1, platform=config['platform'], identity=expected_identity,
-                  passed=not issues and all(x['status'] == 'pass' for x in summary), cases=summary, issues=issues)
+                  passed=not issues and all(x['status'] == 'pass' for x in summary), cases=summary, issues=issues,
+                  outputs={v: {c['id']: reference.get((v, c['id'])) for c in cases}
+                           for v in ('baseline', 'candidate')})
     (output / 'report.json').write_text(json.dumps(report, indent=2))
     lines = [f"Performance gate: {'PASS' if report['passed'] else 'FAIL'} ({config['platform']}, {config['backend']})",
              '', 'Baseline: ' + config['baseline']['revision'],
@@ -292,6 +300,60 @@ def run(config, cases, output):
         lines += ['', 'Execution/identity/input errors (see issues.json):']
         lines += ['- ' + json.dumps(issue, ensure_ascii=False) for issue in issues]
     (output / 'summary.md').write_text('\n'.join(lines) + '\n')
+    return report
+
+
+def run(config, cases, output):
+    """Confirm timing-only failures once, without retrying correctness failures."""
+    config = dict(config)
+    config.setdefault('iterations', 1000)
+    config.setdefault('confirmation_rounds', max(16, config.get('rounds', 8)))
+    validate_config(config)
+    output.mkdir(parents=True, exist_ok=False)
+    initial = _run_once(config, cases, output / 'initial')
+    report, selected = initial, 'initial'
+    suspects = [row['case'] for row in initial['cases'] if row['status'] == 'regression']
+    timing_only = (suspects and not initial['issues'] and
+                   all(row['status'] in ('pass', 'regression') for row in initial['cases']))
+    confirm = bool(timing_only and config.get('confirm_regressions', True) and
+                   not config.get('aa_control', False))
+    if confirm:
+        print('Initial timing regression; running independent confirmation on the full manifest', flush=True)
+        confirmation = dict(config, rounds=config['confirmation_rounds'])
+        try:
+            report = _run_once(confirmation, cases, output / 'confirmation')
+            selected = 'confirmation'
+            if report['identity'] != initial['identity']:
+                report['issues'].append(dict(reason='identity changed between initial and confirmation'))
+            if report['outputs'] != initial['outputs']:
+                report['issues'].append(dict(reason='output changed between initial and confirmation'))
+            if report['issues']:
+                report['passed'] = False
+        except (ValueError, OSError) as error:
+            report = dict(initial, passed=False, issues=initial['issues'] +
+                          [dict(reason='confirmation invalid: ' + str(error))])
+    # Keep per-request data for both stages; root files describe the selected
+    # stage for existing artifact consumers. Never pool initial and confirmation.
+    for name in ('config.json', 'raw.json', 'issues.json', 'summary.md'):
+        shutil.copy2(output / selected / name, output / name)
+    report = dict(report, decision_stage=selected,
+                  confirmation=dict(attempted=confirm, completed=selected == 'confirmation',
+                                    rounds=config['confirmation_rounds'],
+                                    initial_regressions=suspects),
+                  initial_cases=initial['cases'])
+    (output / 'report.json').write_text(json.dumps(report, indent=2))
+    (output / 'issues.json').write_text(json.dumps(report['issues'], indent=2))
+    summary = (output / 'summary.md').read_text()
+    summary = summary.replace('Performance gate: PASS', 'Performance gate: FAIL') if not report['passed'] else summary
+    summary += ('\nDecision stage: ' + selected + '. Initial timings are retained in initial/.\n' +
+                'Iterations per batch: ' + str(config['iterations']) + '.\n')
+    if confirm:
+        summary += ('Initial timing-only regressions: ' + ', '.join(suspects) +
+                    '. Independent confirmation: ' + str(config['confirmation_rounds']) +
+                    ' rounds; see confirmation/. No samples were pooled.\n')
+    if report['issues']:
+        summary += '\nDecision issues: ' + json.dumps(report['issues'], ensure_ascii=False) + '\n'
+    (output / 'summary.md').write_text(summary)
     return report
 
 

@@ -100,7 +100,7 @@ def main():
         (runtime_dir / 'libharfbuzz.so').symlink_to(library)
         runtime = ['/usr/bin/env', 'DYLD_LIBRARY_PATH=' + str(runtime_dir)]
         gn_args = gn_args.replace('dynamic_load_harfbuzz=false', 'dynamic_load_harfbuzz=true')
-    config = dict(schema=1, platform='macos', backend=args.backend,
+    config = dict(iterations=1000, confirmation_rounds=16, schema=1, platform='macos', backend=args.backend,
                   benchmark_sha256=benchmark_digest(HERE),
                   fonts=json.loads(args.fonts.read_text()) if args.fonts else [])
     config['fonts'] = [str((source / f).resolve()) for f in config['fonts']]

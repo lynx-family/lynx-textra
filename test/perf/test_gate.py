@@ -60,6 +60,121 @@ class GateTest(unittest.TestCase):
         self.assertTrue((self.root / mode / 'raw.json').exists())
         return report
 
+    def staged_adapter(self, mode):
+        counter = self.root / 'invocations.txt'
+        code = ADAPTER.replace("version, mode = sys.argv[1:]", """version, mode = sys.argv[1:]
+from pathlib import Path
+counter = Path({counter!r})
+n = int(counter.read_text()) + 1 if counter.exists() else 1
+counter.write_text(str(n))""".format(counter=str(counter)))
+        code = code.replace("value = 12 if mode == 'slow' and version == 'candidate' else 10",
+            "value = 12 if version == 'candidate' and n <= 16 else 10")
+        if mode == 'drift':
+            code = code.replace("output = dict(glyphs=3, missing=0, signature='same')",
+                                "output = dict(glyphs=3, missing=0, signature='same' if n <= 16 else 'different')")
+        if mode == 'identity_drift':
+            code = code.replace("identity['backend'] = r['backend']",
+                                "identity['backend'] = r['backend']; identity['os'] = 'old' if n <= 16 else 'new'")
+        if mode == 'later_exit':
+            code += "\nif n > 16: sys.exit(3)\n"
+        self.adapter.write_text(code)
+        return self.config(mode)
+
+    def test_transient_timing_failure_requires_independent_full_confirmation(self):
+        config = self.staged_adapter('transient')
+        output = self.root / 'transient'
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = gate.run(config, [CASE], output)
+        self.assertTrue(report['passed'])
+        self.assertEqual('confirmation', report['decision_stage'])
+        self.assertEqual('regression', report['initial_cases'][0]['status'])
+        self.assertEqual(16, json.loads((output/'config.json').read_text())['rounds'])
+        self.assertEqual(16, len(json.loads((output/'initial/raw.json').read_text())))
+        self.assertEqual(32, len(json.loads((output/'confirmation/raw.json').read_text())))
+        self.assertEqual(json.loads((output/'confirmation/raw.json').read_text()),
+                         json.loads((output/'raw.json').read_text()))
+        self.assertIn('Initial timing-only regressions: ascii', (output/'summary.md').read_text())
+
+    def test_cross_stage_identity_output_and_execution_errors_fail(self):
+        for mode in ('drift', 'identity_drift', 'later_exit'):
+            config = self.staged_adapter(mode)
+            # Reset the fixture counter for an independent initial stage.
+            (self.root/'invocations.txt').unlink(missing_ok=True)
+            with contextlib.redirect_stdout(io.StringIO()):
+                report = gate.run(config, [CASE], self.root/mode)
+            self.assertFalse(report['passed'])
+            self.assertTrue(report['issues'])
+            self.assertIn('Performance gate: FAIL', (self.root/mode/'summary.md').read_text())
+
+    def test_correctness_failure_is_not_confirmed(self):
+        report = self.measure('changed')
+        self.assertFalse(report['confirmation']['attempted'])
+        self.assertFalse((self.root/'changed/confirmation').exists())
+
+    def test_aa_control_preserves_initial_noise_failure(self):
+        config = self.config('slow')
+        config['candidate']['revision'] = BASE
+        config['aa_control'] = True
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = gate.run(config, [CASE], self.root/'aa')
+        self.assertFalse(report['passed'])
+        self.assertFalse(report['confirmation']['attempted'])
+        self.assertEqual(8, report['cases'][0]['total']['slower_pairs'])
+
+    def test_sampling_defaults_and_confirmation_policy(self):
+        config = self.config()
+        del config['iterations']
+        self.adapter.write_text(ADAPTER.replace('output=output,', "output=output, observed_iterations=r['iterations'],"))
+        for v in ('baseline', 'candidate'):
+            config[v]['artifacts'][0]['sha256'] = gate.digest(self.adapter)
+        with contextlib.redirect_stdout(io.StringIO()):
+            gate.run(config, [CASE], self.root/'defaults')
+        response = json.loads((self.root/'defaults/initial/0-baseline-ascii.stdout').read_text())
+        self.assertEqual(1000, response['observed_iterations'])
+        for value in (8, True, 15, '16'):
+            config['confirmation_rounds'] = value
+            with self.assertRaises(ValueError): gate.validate_config(config)
+        config['confirmation_rounds'] = 16
+        config['confirm_regressions'] = 'yes'
+        with self.assertRaises(ValueError): gate.validate_config(config)
+        self.assertTrue(gate.classify([10]*16, [12]*14+[9]*2, {})['regression'])
+        self.assertFalse(gate.classify([10]*16, [12]*13+[9]*3, {})['regression'])
+
+    def test_confirmation_cannot_ignore_a_new_failing_case(self):
+        config = self.staged_adapter('move')
+        text = self.adapter.read_text().replace(
+            "value = 12 if version == 'candidate' and n <= 16 else 10",
+            "value = 12 if version == 'candidate' and ((n <= 32 and r['case']['id'] == 'ascii') or (n > 32 and r['case']['id'] == 'second')) else 10")
+        self.adapter.write_text(text)
+        for v in ('baseline', 'candidate'):
+            config[v]['artifacts'][0]['sha256'] = gate.digest(self.adapter)
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = gate.run(config, [CASE, dict(CASE, id='second')], self.root/'move')
+        self.assertFalse(report['passed'])
+        self.assertEqual(['ascii'], report['confirmation']['initial_regressions'])
+        self.assertEqual(['pass', 'regression'], [r['status'] for r in report['cases']])
+
+    def test_diagnostic_opt_out_keeps_initial_failure(self):
+        config = dict(self.config('slow'), confirm_regressions=False)
+        with contextlib.redirect_stdout(io.StringIO()):
+            report = gate.run(config, [CASE], self.root/'optout')
+        self.assertFalse(report['passed'])
+        self.assertFalse(report['confirmation']['attempted'])
+
+    def test_missing_artifact_before_confirmation_preserves_failure_report(self):
+        original = gate._run_once
+        def measure(config, cases, output):
+            report = original(config, cases, output)
+            if output.name == 'initial': self.adapter.unlink()
+            return report
+        with mock.patch.object(gate, '_run_once', side_effect=measure), \
+             contextlib.redirect_stdout(io.StringIO()):
+            report = gate.run(self.config('slow'), [CASE], self.root/'removed')
+        self.assertFalse(report['passed'])
+        self.assertFalse(report['confirmation']['completed'])
+        self.assertIn('confirmation invalid', report['issues'][0]['reason'])
+        self.assertTrue((self.root/'removed/report.json').exists())
+
     def test_equal_timings_pass(self):
         self.assertTrue(self.measure('pass')['passed'])
 
@@ -67,7 +182,7 @@ class GateTest(unittest.TestCase):
         report = self.measure('slow')
         self.assertFalse(report['passed'])
         self.assertEqual(report['cases'][0]['status'], 'regression')
-        self.assertEqual(report['cases'][0]['total']['slower_pairs'], 8)
+        self.assertEqual(report['cases'][0]['total']['slower_pairs'], 16)
 
     def test_output_change_and_missing_glyphs_fail(self):
         self.assertEqual(self.measure('changed')['cases'][0]['status'], 'output_changed')
