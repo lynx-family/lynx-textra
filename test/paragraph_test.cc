@@ -191,6 +191,19 @@ TEST(ParagraphTest, GetContentString_SpecialCharacters) {
   EXPECT_EQ(paragraph->GetContentString(15, 1), std::string("😊"));
 }
 
+TEST(ParagraphTest, AddTextRun_GraphemeIndicesAfterEmbeddedNull) {
+  auto paragraph = Paragraph::Create();
+  paragraph->AddTextRun(nullptr, "A");
+  constexpr char run[] = u8"中\0ignored";
+  paragraph->AddTextRun(nullptr, run, sizeof(run) - 1);
+  ASSERT_EQ(paragraph->GetCharCount(), 2u);
+
+  paragraph->AddTextRun(nullptr, u8"e\u0301");
+  ASSERT_EQ(paragraph->GetCharCount(), 4u);
+  EXPECT_EQ(paragraph->GetContentString(0, 4), u8"A中e\u0301");
+  EXPECT_EQ(paragraph->GetGraphemeBoundary(3), std::make_pair(2u, 4u));
+}
+
 TEST(ParagraphTest, GetGraphemeBoundary_Ascii) {
   auto paragraph = Paragraph::Create();
   paragraph->AddTextRun(nullptr, "hello");

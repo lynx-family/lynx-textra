@@ -32,7 +32,9 @@ enum class UnicodeScript : uint8_t {
   kJavanese,
 };
 
-inline UnicodeScript GetUnicodeScript(uint32_t codepoint) {
+inline UnicodeScript GetUnicodeScript(
+    uint32_t codepoint, const base::UnicodeProperties* cached = nullptr,
+    uint32_t index = 0) {
   if ((codepoint >= 'A' && codepoint <= 'Z') ||
       (codepoint >= 'a' && codepoint <= 'z') ||
       (codepoint >= 0xFF21 && codepoint <= 0xFF3A) ||
@@ -99,10 +101,14 @@ inline UnicodeScript GetUnicodeScript(uint32_t codepoint) {
   if (found != end && found->start <= codepoint) return found->script;
   // Script-specific marks above retain their script; only otherwise
   // unclassified combining marks inherit it from their context.
-  if (IsCombiningMark(codepoint) || IsVariationSelector(codepoint)) {
+  const auto properties =
+      base::GetUnicodePropertiesAt(cached, index, codepoint);
+  if (properties.Has(base::UnicodeProperties::kGeneralCategoryMark |
+                     base::UnicodeProperties::kVariationSelector)) {
     return UnicodeScript::kInherited;
   }
-  if (IsEmojiCodepoint(codepoint)) return UnicodeScript::kCommon;
+  if (properties.Has(base::UnicodeProperties::kEmoji))
+    return UnicodeScript::kCommon;
   return UnicodeScript::kUnknown;
 }
 

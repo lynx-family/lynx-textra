@@ -94,13 +94,13 @@ class GradientLayoutTest : public Test {
     shaper_ =
         std::make_unique<NiceMock<MockTTShaper>>(FontmgrCollection(nullptr));
     ON_CALL(*shaper_, OnShapeText)
-        .WillByDefault(
-            Invoke([this, font](const ShapeKey& key, ShapeResult* result) {
-              ++shape_count_;
-              Reader reader(static_cast<uint32_t>(key.text_.length()),
-                            key.style_.GetFontSize(), font);
-              result->AppendPlatformShapingResult(reader);
-            }));
+        .WillByDefault(Invoke([this, font](const ShapeKey& key,
+                                           ShapeResult* result, const auto*) {
+          ++shape_count_;
+          Reader reader(static_cast<uint32_t>(key.text_.length()),
+                        key.style_.GetFontSize(), font);
+          result->AppendPlatformShapingResult(reader);
+        }));
     Style style;
     style.SetTextSize(10);
     style.SetForegroundGradient(fill_);

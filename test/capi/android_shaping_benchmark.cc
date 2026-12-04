@@ -75,7 +75,7 @@ Sample Measure(Slot& slot, const Case& input, int count, int mode,
     std::shared_ptr<ShapeResult> result;
     if (mode == 0) {
       result = std::make_shared<ShapeResult>(length, input.rtl);
-      slot.shaper->OnShapeText(key, result.get());
+      slot.shaper->OnShapeText(key, result.get(), nullptr);
     } else
       result =
           slot.shaper->ShapeText(input.text.data(), length, &style, input.rtl);

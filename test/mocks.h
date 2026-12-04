@@ -19,7 +19,9 @@ class MockTTShaper : public TTShaper {
   explicit MockTTShaper(FontmgrCollection font_collection) noexcept
       : TTShaper(std::move(font_collection)) {}
 
-  MOCK_METHOD(void, OnShapeText, (const ShapeKey&, ShapeResult*), (const));
+  MOCK_METHOD(void, OnShapeText,
+              (const ShapeKey&, ShapeResult*, const base::UnicodeProperties*),
+              (const, override));
 };
 
 class MockTypefaceHelper : public ITypefaceHelper {

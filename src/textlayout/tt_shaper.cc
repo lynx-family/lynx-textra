@@ -103,9 +103,9 @@ void TTShaper::ProcessBidirection(const char32_t* text, uint32_t length,
     dir_vec[i] = 0;
   }
 }
-ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
-                                   const ShapeStyle* shape_style,
-                                   bool rtl) const {
+ShapeResultRef TTShaper::ShapeText(
+    const char32_t* text, uint32_t length, const ShapeStyle* shape_style,
+    bool rtl, const base::UnicodeProperties* cached) const {
   const ShapeKey key(text, length, shape_style, rtl, backend_,
                      font_collection_.typeface_cache_,
                      context_ && context_->IsAndroidMetricsRound());
@@ -117,7 +117,7 @@ ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
                     : ShapeCache::GetInstance().Find(key, &cache_epoch);
   if (result == nullptr) {
     result = std::make_shared<ShapeResult>(length, rtl);
-    OnShapeText(key, result.get());
+    OnShapeText(key, result.get(), cached);
     // Font matching can fail for every character. Preserve the text range,
     // but do not access glyph data or cache a transient font failure.
     if (result->GlyphCount() == 0) {

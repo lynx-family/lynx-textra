@@ -301,7 +301,8 @@ size_t GetDefaultUIFontWeightIndex(const FontDescriptor& fd) {
 
 CFAttributedStringRef CreateStringWithDefaultFonts(
     CFStringRef text, const EncodedShapeText& encoded,
-    CFDictionaryRef attributes, const FontDescriptor& fd, float size) {
+    CFDictionaryRef attributes, const FontDescriptor& fd, float size,
+    const base::UnicodeProperties* cached) {
   // Explicit fonts (including system UIFont handles) and special styles have
   // already been resolved. Do not rewrite any of their font attributes.
   if (!UseDefaultFontPool(fd, size)) {
@@ -329,8 +330,10 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
     auto range = CFStringGetRangeOfComposedCharactersAtIndex(text, offset);
     *end = range.location + range.length;
     TTASSERT(range.location == offset && *end > offset && *end <= length);
-    return coretext::SelectDefaultFont(encoded.Text().substr(
-        encoded.Map()[offset], encoded.Map()[*end] - encoded.Map()[offset]));
+    const auto start32 = encoded.Map()[offset];
+    return coretext::SelectDefaultFont(
+        encoded.Text().substr(start32, encoded.Map()[*end] - start32),
+        cached ? cached + start32 : nullptr);
   };
   CFIndex start = 0;
   CFIndex offset = 0;
@@ -359,10 +362,11 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
         selection.script != UnicodeScript::kInherited) {
       context_script = selection.script;
     }
+    const auto start32 = encoded.Map()[offset];
     selection = coretext::ResolveDefaultFontContext(
         selection, context_script,
-        encoded.Text().substr(encoded.Map()[offset],
-                              encoded.Map()[end] - encoded.Map()[offset]));
+        encoded.Text().substr(start32, encoded.Map()[end] - start32),
+        cached ? cached + start32 : nullptr);
     if (offset > start && selection != previous) {
       if (!apply(previous, start, offset)) {
         complete = false;
@@ -634,12 +638,14 @@ class CTShapingResult : public PlatformShapingResultReader {
   std::vector<TypefaceRef> typeface_;
   uint32_t text_length_{0};
 };
-void ShaperCoreText::OnShapeText(const ShapeKey& key,
-                                 ShapeResult* result) const {
+void ShaperCoreText::OnShapeText(const ShapeKey& key, ShapeResult* result,
+                                 const base::UnicodeProperties* cached) const {
   CFDictionaryRef attributes = GenerateAttributes(key);
   const EncodedShapeText encoded(key.text_, tmp_buf_, SHAPER_BUFF_SIZE);
+  // Encoding drops invalid scalars, which shifts the original cache indices.
+  if (encoded.Text().size() != key.text_.size()) cached = nullptr;
   const auto* u16_char_map = encoded.Map();
-  auto cfa = GenerateAttributeString(encoded, attributes, key.style_);
+  auto cfa = GenerateAttributeString(encoded, attributes, key.style_, cached);
   auto line = CTLineCreateWithAttributedString(cfa);
   CFArrayRef array_ref = CTLineGetGlyphRuns(line);
   auto array_count = CFArrayGetCount(array_ref);
@@ -718,7 +724,7 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
 
 CFAttributedStringRef ShaperCoreText::GenerateAttributeString(
     const EncodedShapeText& text, CFDictionaryRef attribute,
-    const ShapeStyle& style) const {
+    const ShapeStyle& style, const base::UnicodeProperties* cached) const {
   const auto length = static_cast<CFIndex>(text.Utf16().size());
   CFStringRef cf_string = CFStringCreateWithCharacters(
       kCFAllocatorDefault,
@@ -727,9 +733,10 @@ CFAttributedStringRef ShaperCoreText::GenerateAttributeString(
 #ifdef USE_UIKIT
   auto attr_text = CreateStringWithDefaultFonts(cf_string, text, attribute,
                                                 style.GetFontDescriptor(),
-                                                style.GetFontSize());
+                                                style.GetFontSize(), cached);
 #else
   (void)style;
+  (void)cached;
   auto attr_text =
       CFAttributedStringCreate(kCFAllocatorDefault, cf_string, attribute);
 #endif

@@ -15,14 +15,16 @@ namespace tttext {
 // classifier and UTF-32 offsets instead of HarfBuzz properties and UTF-8 bytes.
 class UnicodeScriptRunIterator final : public SkShaper::ScriptRunIterator {
  public:
-  UnicodeScriptRunIterator(const char32_t* text, size_t length)
-      : text_(text), length_(length) {}
+  UnicodeScriptRunIterator(const char32_t* text, size_t length,
+                           const base::UnicodeProperties* cached = nullptr)
+      : text_(text), length_(length), cached_(cached) {}
 
   void consume() override {
     TTASSERT(!atEnd());
-    script_ = GetUnicodeScript(text_[end_++]);
+    script_ = GetUnicodeScript(text_[end_], cached_, end_);
+    ++end_;
     while (end_ < length_) {
-      const auto next = GetUnicodeScript(text_[end_]);
+      const auto next = GetUnicodeScript(text_[end_], cached_, end_);
       // Hiragana and Katakana use the same OpenType 'kana' script. Keep the
       // leading script tag, but avoid splitting their shared shaping run.
       if (next != script_ && !(IsKana(script_) && IsKana(next))) {
@@ -86,6 +88,7 @@ class UnicodeScriptRunIterator final : public SkShaper::ScriptRunIterator {
 
   const char32_t* text_;
   size_t length_;
+  const base::UnicodeProperties* cached_;
   size_t end_ = 0;
   UnicodeScript script_ = UnicodeScript::kUnknown;
 };

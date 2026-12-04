@@ -82,7 +82,8 @@ class TestShaper : public TTShaper {
   explicit TestShaper(FontmgrCollection font_collection) noexcept
       : TTShaper(std::move(font_collection)) {}
 
-  void OnShapeText(const ShapeKey& key, ShapeResult* result) const override {
+  void OnShapeText(const ShapeKey& key, ShapeResult* result,
+                   const ttoffice::base::UnicodeProperties*) const override {
     const auto& text = key.text_;
     const auto& style = key.style_;
     size_t length = text.length();
@@ -187,7 +188,8 @@ class FixedBidiTestShaper : public TTShaper {
     }
   }
 
-  void OnShapeText(const ShapeKey& key, ShapeResult* result) const override {
+  void OnShapeText(const ShapeKey& key, ShapeResult* result,
+                   const ttoffice::base::UnicodeProperties*) const override {
     const size_t char_count = key.text_.size();
     TestShapingResultReader reader(static_cast<uint32_t>(char_count));
     for (size_t i = 0; i < char_count; ++i) {
