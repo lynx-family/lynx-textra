@@ -11,11 +11,17 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 namespace ttoffice {
 namespace tttext {
 using GlyphID = uint16_t;
 using Unichar = uint32_t;
+
+struct FontVariationCoordinate {
+  uint32_t tag;
+  float value;
+};
 
 // An abstraction for platform fonts, allowing Minikin to be used with
 // multiple actual implementations of fonts.
@@ -33,7 +39,8 @@ class ITypefaceHelper : public std::enable_shared_from_this<ITypefaceHelper> {
                              float font_size) const = 0;
   virtual void GetWidthBounds(float* rect_ltrb, GlyphID glyphs[],
                               uint32_t glyph_count, float font_size) = 0;
-  // Override if font can provide access to raw data
+  // For byte-backed shaping, expose SFNT/TTC bytes valid for this helper's
+  // lifetime. Compressed web fonts can expose decoded tables instead.
   virtual const void* GetFontData() const = 0;
 
   // Override if font can provide access to raw data
@@ -106,6 +113,12 @@ class ITypefaceHelper : public std::enable_shared_from_this<ITypefaceHelper> {
   std::string font_name_;
   std::mutex font_info_cache_lock_;
   std::mutex font_em_height_cache_lock_;
+
+ public:
+  // Current design coordinates of the selected OpenType instance.
+  virtual std::vector<FontVariationCoordinate> GetFontVariations() const {
+    return {};
+  }
 };
 }  // namespace tttext
 }  // namespace ttoffice
