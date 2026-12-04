@@ -299,8 +299,11 @@ size_t GetDefaultUIFontWeightIndex(const FontDescriptor& fd) {
                                                              : 3;
 }
 
-__attribute__((noinline)) std::optional<size_t> MatchExplicitSystemFont(
-    CTFontRef font, float size) {
+std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
+                                               float size, CTFontRef font) {
+  if (!SupportsDefaultFontPoolStyle(fd, size)) return std::nullopt;
+  if (!HasExplicitFont(fd)) return GetDefaultUIFontWeightIndex(fd);
+
   // A name also matches variants such as tabular digits. Compare the resolved
   // font with the system UIFont carrying the same cascade at the layout size.
   if (!font) return std::nullopt;
@@ -311,13 +314,6 @@ __attribute__((noinline)) std::optional<size_t> MatchExplicitSystemFont(
   const bool matches = CFEqual(font, system_font);
   CFRelease(system_font);
   return matches ? std::optional<size_t>(weight) : std::nullopt;
-}
-
-std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
-                                               float size, CTFontRef font) {
-  if (!SupportsDefaultFontPoolStyle(fd, size)) return std::nullopt;
-  if (!HasExplicitFont(fd)) return GetDefaultUIFontWeightIndex(fd);
-  return MatchExplicitSystemFont(font, size);
 }
 
 CFAttributedStringRef CreateStringWithDefaultFonts(
@@ -386,16 +382,18 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
   while (offset < length) {
     CFIndex end = offset;
     auto selection = select_cluster(offset, &end);
-    if (!selection.emoji && selection.script != UnicodeScript::kCommon &&
-        selection.script != UnicodeScript::kInherited) {
-      context_script = selection.script;
+    if (!selection.emoji) {
+      if (selection.script != UnicodeScript::kCommon &&
+          selection.script != UnicodeScript::kInherited) {
+        context_script = selection.script;
+      } else {
+        // Neutral clusters use the explicit font or inherit the script context.
+        selection = coretext::ResolveDefaultFontContext(
+            selection, base_font ? UnicodeScript::kLatin : context_script,
+            encoded.Text().substr(encoded.Map()[offset],
+                                  encoded.Map()[end] - encoded.Map()[offset]));
+      }
     }
-    // An explicit font supplies the metrics for neutral text such as spaces.
-    // CJK punctuation still resolves to Han.
-    selection = coretext::ResolveDefaultFontContext(
-        selection, base_font ? UnicodeScript::kLatin : context_script,
-        encoded.Text().substr(encoded.Map()[offset],
-                              encoded.Map()[end] - encoded.Map()[offset]));
     if (offset > start && selection != previous) {
       if (!apply(previous, start, offset)) {
         complete = false;
