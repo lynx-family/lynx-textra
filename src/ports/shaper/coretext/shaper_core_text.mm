@@ -665,7 +665,7 @@ class CTShapingResult : public PlatformShapingResultReader {
   std::vector<TypefaceRef> typeface_;
   uint32_t text_length_{0};
 };
-void ShaperCoreText::OnShapeText(const ShapeKey& key,
+__attribute__((aligned(256))) void ShaperCoreText::OnShapeText(const ShapeKey& key,
                                  ShapeResult* result) const {
   CFDictionaryRef attributes = GenerateAttributes(key);
   const EncodedShapeText encoded(key.text_, tmp_buf_, SHAPER_BUFF_SIZE);
