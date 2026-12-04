@@ -35,7 +35,6 @@
 #include <array>
 #include <cmath>
 #include <mutex>
-#include <optional>
 
 #include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
 #include "src/textlayout/utils/grapheme_utils.h"
@@ -286,8 +285,9 @@ bool HasExplicitFont(const FontDescriptor& fd) {
                      [](const std::string& family) { return !family.empty(); });
 }
 
-bool SupportsDefaultFontPoolStyle(const FontDescriptor& fd, float size) {
-  return fd.font_feature_settings_.empty() && size > 0 && std::isfinite(size) &&
+bool UseDefaultFontPool(const FontDescriptor& fd, float size) {
+  return fd.font_feature_settings_.empty() && !HasExplicitFont(fd) &&
+         size > 0 && std::isfinite(size) &&
          fd.font_style_.GetSlant() == FontStyle::kUpright_Slant &&
          fd.font_style_.GetWidth() == FontStyle::kNormal_Width;
 }
@@ -299,33 +299,12 @@ size_t GetDefaultUIFontWeightIndex(const FontDescriptor& fd) {
                                                              : 3;
 }
 
-std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
-                                               float size, CTFontRef font) {
-  if (!SupportsDefaultFontPoolStyle(fd, size)) return std::nullopt;
-  if (!HasExplicitFont(fd)) return GetDefaultUIFontWeightIndex(fd);
-
-  // A name also matches variants such as tabular digits. Compare the resolved
-  // font with the system UIFont carrying the same cascade at the layout size.
-  if (!font) return std::nullopt;
-  const size_t weight = GetUIFontWeightIndex(font);
-  auto system_font =
-      SystemUIFontFallbacks::GetInstance().CopyFont({}, weight, size);
-  if (!system_font) return std::nullopt;
-  const bool matches = CFEqual(font, system_font);
-  CFRelease(system_font);
-  return matches ? std::optional<size_t>(weight) : std::nullopt;
-}
-
 CFAttributedStringRef CreateStringWithDefaultFonts(
     CFStringRef text, const EncodedShapeText& encoded,
     CFDictionaryRef attributes, const FontDescriptor& fd, float size) {
-  auto base_font = static_cast<CTFontRef>(
-      CFDictionaryGetValue(attributes, kCTFontAttributeName));
-  if (base_font && encoded.IsAscii()) {
-    return CFAttributedStringCreate(nullptr, text, attributes);
-  }
-  const auto weight = GetDefaultFontPoolWeight(fd, size, base_font);
-  if (!weight) {
+  // Explicit fonts (including system UIFont handles) and special styles have
+  // already been resolved. Do not rewrite any of their font attributes.
+  if (!UseDefaultFontPool(fd, size)) {
     return CFAttributedStringCreate(nullptr, text, attributes);
   }
   const auto length = static_cast<CFIndex>(encoded.Utf16().size());
@@ -335,16 +314,10 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
   CFAttributedStringSetAttributes(result, CFRangeMake(0, length), attributes,
                                   false);
   const auto& pool = SystemUIFontFallbacks::GetInstance();
+  const size_t weight = GetDefaultUIFontWeightIndex(fd);
   auto apply = [&](DefaultFontSelection selection, CFIndex start, CFIndex end) {
-    if (base_font && !selection.emoji &&
-        (selection.script == UnicodeScript::kLatin ||
-         selection.script == UnicodeScript::kUnknown)) {
-      CFAttributedStringSetAttribute(result, CFRangeMake(start, end - start),
-                                     kCTFontAttributeName, base_font);
-      return true;
-    }
     // CopyFont already reuses the bounded per-thread size cache.
-    auto font = pool.CopyFont(selection, *weight, size);
+    auto font = pool.CopyFont(selection, weight, size);
     if (!font) return false;
     CFAttributedStringSetAttribute(result, CFRangeMake(start, end - start),
                                    kCTFontAttributeName, font);
@@ -367,7 +340,7 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
   if (encoded.IsAscii()) {
     previous = {UnicodeScript::kLatin};
     offset = length;
-  } else if (!base_font) {
+  } else {
     // Leading punctuation/marks take the first non-neutral script. An emoji
     // is independently selected and must not become a punctuation font.
     for (CFIndex next = 0; next < length;) {
@@ -386,10 +359,8 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
         selection.script != UnicodeScript::kInherited) {
       context_script = selection.script;
     }
-    // An explicit font supplies the metrics for neutral text such as spaces.
-    // CJK punctuation still resolves to Han.
     selection = coretext::ResolveDefaultFontContext(
-        selection, base_font ? UnicodeScript::kLatin : context_script,
+        selection, context_script,
         encoded.Text().substr(encoded.Map()[offset],
                               encoded.Map()[end] - encoded.Map()[offset]));
     if (offset > start && selection != previous) {
@@ -505,9 +476,7 @@ CTFontRef ShaperCoreText::CreateSafeFontUnified(
 CTFontRef ShaperCoreText::GetOrCreateSafeFont(const FontDescriptor& fd,
                                               float text_size) const {
 #ifdef USE_UIKIT
-  if (!HasExplicitFont(fd) && SupportsDefaultFontPoolStyle(fd, text_size)) {
-    return nullptr;
-  }
+  if (UseDefaultFontPool(fd, text_size)) return nullptr;
 #endif
 
   CachedSafeFontKey cache_key{fd, text_size};
