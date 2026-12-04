@@ -14,7 +14,7 @@ Arabic, Hebrew, Thai, Indic scripts, Japanese, Korean, Emoji and script mixing.
   toolchain and dependency versions. Record executable/metadata/shared-library/
   fixed-font SHA-256 checksums; verify artifacts again after measurement.
 - Eight serial paired rounds alternate baseline/candidate launch order and rotate
-  workload order. Defaults: 20 warmups, 6 batches of 100 calls per response.
+  workload order. Defaults: 20 warmups, 6 batches of 1000 calls per response.
   Process setup is outside the timing; each response uses a fresh font
   collection/shaper over retained font objects in one process per version/round. This is warm-font, cache-disabled shaping, not cold startup.
 - Report separate shape/cleanup/total medians. Gate on the median **paired total
@@ -31,6 +31,33 @@ Arabic, Hebrew, Thai, Indic scripts, Japanese, Korean, Emoji and script mixing.
 `results/report.json`, `summary.md`, raw responses, stderr and input/configuration
 checksums are retained. Build errors fail the job before performance reporting.
 A missing device/toolchain is **not** a passing performance result.
+
+## Timing-only confirmation
+
+The default initial sample is 8 paired rounds, 20 warmups and 6 batches of
+1000 iterations (previously 100). The 5% and 1 microsecond thresholds are
+unchanged. Only an initial **timing-only** regression starts one independent
+16-round confirmation over the entire original workload manifest. The same
+87.5% consistency requirement means at least 14/16 slower pairs in confirmation.
+Both stages use the same artifacts, device, backend, fonts and sampling settings;
+only the round count changes. Samples are never pooled, and no repeated
+confirmation-until-pass loop is allowed. Any timing regression in confirmation
+fails, including a different case than the initial suspect.
+
+Correctness, missing glyphs, identity, execution and timeout failures are not
+retried or forgiven. Identity and output signatures are also checked across
+stages, so both versions changing equally between stages cannot hide a failure.
+A/A controls retain their initial result without confirmation, so calibration
+noise remains visible. `confirm_regressions: false` disables confirmation for
+explicit diagnostic runs; `confirmation_rounds` must be at least 16 and not
+smaller than the initial round count.
+
+Raw stage data lives in `initial/` and, when attempted, `confirmation/`.
+Root `report.json`, `raw.json`, `config.json`, `issues.json` and `summary.md`
+describe the decision stage for existing artifact consumers. The final report
+also retains initial per-case metrics; the summary names initial suspects even
+if confirmation passes. Confirmation can increase CI duration on suspect PRs,
+but ordinary passing comparisons still run only eight rounds.
 
 ## macOS automatic CQ
 
