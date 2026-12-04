@@ -72,6 +72,10 @@ try:
         sim('install',device,str(app))
         directories[role]=Path(sim('get_app_container',device,packages[role],'data'))/'Documents'
         directories[role].mkdir(exist_ok=True)
+    # The official workflow builds both engines between boot and first launch.
+    # These archives are already built. Finish SpringBoard's first launch before timing.
+    for role in roles:
+        print('Ready',sim('launch',device,packages[role]),flush=True)
     for lap in range(8):
         for case in ('Greek','Cyrillic','Han-basic'):
             for role in (roles if lap%2==0 else roles[::-1]):
