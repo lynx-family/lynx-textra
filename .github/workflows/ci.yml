@@ -340,17 +340,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - arm: pr-align
+          - arm: confirm-split
+            base: '58241d3ea8e115c908f26843f86704e41ec7ebc2'
+            cand: '1c898af7e23e8a61230bea3dc7088b0488cbb0b0'
+            demos: true
+          - arm: split-vs-pr
             base: 'f3c0785ccb61f3280120e3181009246d1898faf0'
-            cand: 'ecc68f0c7265a0ab4ae678b8fe16a39911ad6da4'
-            demos: true
-          - arm: online-cold
-            base: '58241d3ea8e115c908f26843f86704e41ec7ebc2'
-            cand: '4c7c50c385cfb78713391db0e00d97713923e71a'
-            demos: true
-          - arm: online-neutral
-            base: '58241d3ea8e115c908f26843f86704e41ec7ebc2'
-            cand: '3ad05835841cf96bb67eb3de345d0e9a735c97e4'
+            cand: '1c898af7e23e8a61230bea3dc7088b0488cbb0b0'
             demos: true
     if: github.event_name == 'pull_request' || inputs.platform == 'all' || inputs.platform == 'ios'
     needs: protocol-tests
@@ -618,3 +614,29 @@ jobs:
           buildtools/cmake/bin/cmake --build cmake-build-release -t lvgl_demo
     if: github.event_name == 'pull_request'
     needs: protocol-tests
+
+  profile-exact-ios-apps:
+    name: iOS / call stacks from PR attempt 7
+    runs-on: lynx-darwin-15.6.1-medium
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - name: Fetch the two original signed simulator apps
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api repos/lynx-family/lynx-textra/actions/artifacts/15824328252/zip > "$RUNNER_TEMP/original.zip"
+          unzip -qo "$RUNNER_TEMP/original.zip" -d "$RUNNER_TEMP/from-pr"
+      - name: Compare request durations and sample both owned benchmark apps
+        run: python3 test/perf/pr210_profile.py "$RUNNER_TEMP/from-pr" "$RUNNER_TEMP/profile"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: ios-attempt7-stacks
+          path: |
+            ${{ runner.temp }}/profile/*.txt
+            ${{ runner.temp }}/profile/*.log
+            ${{ runner.temp }}/profile/timings.json
