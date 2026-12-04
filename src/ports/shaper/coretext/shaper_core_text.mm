@@ -600,6 +600,9 @@ CTFontRef ShaperCoreText::GetOrCreateSafeFont(const FontDescriptor& fd,
   return static_cast<CTFontRef>(CFRetain(safe_font));
 }
 
+#if defined(USE_UIKIT) && defined(__arm64__)
+__attribute__((patchable_function_entry(0, 0)))
+#endif
 void ShaperCoreText::ProcessBidirection(const char32_t* text, uint32_t length,
                                         WriteDirection write_direction,
                                         uint32_t* visual_map,
