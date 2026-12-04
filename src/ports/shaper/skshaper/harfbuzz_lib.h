@@ -26,15 +26,15 @@ namespace tttext {
   HB_FUNC(hb_font_create_sub_font)                 \
   HB_FUNC(hb_font_set_funcs)                       \
   HB_FUNC(hb_font_set_scale)                       \
+  HB_FUNC(hb_font_set_variations)                  \
   HB_FUNC(hb_ot_font_set_funcs)                    \
                                                    \
   HB_FUNC(hb_face_create)                          \
   HB_FUNC(hb_face_create_for_tables)               \
-  HB_FUNC(hb_face_set_index)                       \
+  HB_FUNC(hb_face_count)                           \
   HB_FUNC(hb_face_set_upem)                        \
                                                    \
   HB_FUNC(hb_blob_create)                          \
-  HB_FUNC(hb_blob_make_immutable)                  \
                                                    \
   HB_FUNC(hb_script_from_iso15924_tag)             \
   HB_FUNC(hb_language_from_string)                 \

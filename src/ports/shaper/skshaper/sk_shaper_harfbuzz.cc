@@ -307,7 +307,7 @@ hb_blob_t* skhb_get_table(hb_face_t* /*face*/, hb_tag_t tag, void* user_data) {
   const size_t size =
       typeface->GetTableData(static_cast<uint32_t>(tag), 0,
                              std::numeric_limits<size_t>::max(), nullptr);
-  if (size == 0 || size > std::numeric_limits<unsigned int>::max()) {
+  if (size == 0 || size > std::numeric_limits<int>::max()) {
     return nullptr;
   }
 
@@ -318,69 +318,40 @@ hb_blob_t* skhb_get_table(hb_face_t* /*face*/, hb_tag_t tag, void* user_data) {
 
   const size_t copied =
       typeface->GetTableData(static_cast<uint32_t>(tag), 0, size, buffer);
-  if (copied == 0) {
+  if (copied != size) {
     std::free(buffer);
     return nullptr;
   }
 
-  hb_blob_t* blob = tt_hb_blob_create(
-      static_cast<const char*>(buffer), static_cast<unsigned int>(copied),
-      HB_MEMORY_MODE_WRITABLE, buffer, std::free);
-  if (!blob) {
-    std::free(buffer);
-    return nullptr;
-  }
-  tt_hb_blob_make_immutable(blob);
-  return blob;
+  return tt_hb_blob_create(static_cast<const char*>(buffer),
+                           static_cast<unsigned int>(size),
+                           HB_MEMORY_MODE_WRITABLE, buffer, std::free);
 }
 
-HBBlob stream_to_blob(const TypefaceRef typeface) {
-  size_t size = typeface->GetFontDataSize();
-  HBBlob blob;
-  if (const void* base = typeface->GetFontData()) {
-    // Cached HB fonts can outlive the caller that supplied this backing data.
-    blob.reset(tt_hb_blob_create(
-        (const char*)base, static_cast<uint32_t>(size), HB_MEMORY_MODE_READONLY,
-        new TypefaceRef(typeface),
-        [](void* owner) { delete static_cast<TypefaceRef*>(owner); }));
-  } else {
-    TTASSERT(false);
-    // SkDebugf("Extra SkStreamAsset copy\n");
-    //    void* ptr = size ? sk_malloc_throw(size) : nullptr;
-    //    asset->read(ptr, size);
-    //    blob.reset(hb_blob_create((char*)ptr, SkToUInt(size),
-    //                              HB_MEMORY_MODE_READONLY, ptr, sk_free));
-  }
-  TTASSERT(blob);
-  tt_hb_blob_make_immutable(blob.get());
-  return blob;
-}
+void release_typeface(void* owner) { delete static_cast<TypefaceRef*>(owner); }
 
-// SkDEBUGCODE(static hb_user_data_key_t gDataIdKey;)
-
-HBFace create_hb_face(const TypefaceRef typeface) {
-  int index = 0;
+HBFace create_hb_face(const TypefaceRef& typeface) {
   HBFace face;
   if (typeface->SupportsTableAccess()) {
-    // Cached HB fonts can outlive the caller that supplied this typeface.
     face.reset(tt_hb_face_create_for_tables(
-        skhb_get_table, new TypefaceRef(typeface),
-        [](void* owner) { delete static_cast<TypefaceRef*>(owner); }));
-  } else if (typeface->GetFontData() != nullptr) {
-    HBBlob blob(stream_to_blob(typeface));
-    face.reset(tt_hb_face_create(blob.get(), (unsigned)index));
+        skhb_get_table, new TypefaceRef(typeface), release_typeface));
+  } else {
+    const auto* data = static_cast<const char*>(typeface->GetFontData());
+    if (!data) return nullptr;
+    const size_t size = typeface->GetFontDataSize();
+    if (size == 0 || size > std::numeric_limits<int>::max()) return nullptr;
+
+    HBBlob blob(tt_hb_blob_create(data, static_cast<unsigned int>(size),
+                                  HB_MEMORY_MODE_READONLY,
+                                  new TypefaceRef(typeface), release_typeface));
+    const int index = typeface->GetFontIndex();
+    if (index < 0 ||
+        static_cast<unsigned int>(index) >= tt_hb_face_count(blob.get())) {
+      return nullptr;
+    }
+    face.reset(tt_hb_face_create(blob.get(), static_cast<unsigned int>(index)));
   }
-  TTASSERT(face);
-  if (!face) {
-    return nullptr;
-  }
-  tt_hb_face_set_index(face.get(), (unsigned)index);
   tt_hb_face_set_upem(face.get(), typeface->GetUnitsPerEm());
-
-  //  SkDEBUGCODE(hb_face_set_user_data(face.get(), &gDataIdKey,
-  //                                    const_cast<SkTypeface*>(&typeface),
-  //                                    nullptr, false);)
-
   return face;
 }
 
@@ -390,6 +361,16 @@ HBFont create_typeface_hb_font(const TypefaceRef& typeface) {
   HBFont font(tt_hb_font_create(face.get()));
   if (!font) return nullptr;
   tt_hb_ot_font_set_funcs(font.get());
+  const auto coords = typeface->GetFontVariations();
+  if (!coords.empty()) {
+    std::vector<hb_variation_t> variations;
+    variations.reserve(coords.size());
+    for (const auto& coord : coords) {
+      variations.push_back({coord.tag, coord.value});
+    }
+    tt_hb_font_set_variations(font.get(), variations.data(),
+                              static_cast<unsigned int>(variations.size()));
+  }
   return font;
 }
 
@@ -446,8 +427,7 @@ void append(SkShaper::RunHandler* handler,
   const size_t glyphLen = endGlyphIndex - startGlyphIndex;
 
   const auto buffer = handler->runBuffer(runInfo);
-  TTASSERT(buffer.glyphs);
-  TTASSERT(buffer.advances);
+  TTASSERT(glyphLen == 0 || (buffer.glyphs && buffer.advances));
 
   SkVector advance = {0, 0};
   for (size_t i = 0; i < glyphLen; i++) {

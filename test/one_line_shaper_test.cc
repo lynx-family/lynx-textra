@@ -14,6 +14,7 @@
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_set>
 #include <vector>
 
@@ -29,7 +30,7 @@ namespace {
 // Use HarfBuzz's real Unicode clustering, with deterministic font coverage.
 // The empty SFNT has no substitution tables; glyphs and metrics come from the
 // ITypefaceHelper callbacks, so these tests do not depend on installed fonts.
-class CoverageTypeface final : public ITypefaceHelper {
+class CoverageTypeface : public ITypefaceHelper {
  public:
   explicit CoverageTypeface(std::initializer_list<Unichar> coverage)
       : ITypefaceHelper(NextId()), coverage_(coverage) {}
@@ -211,13 +212,14 @@ TEST_P(ShaperRunIntersectionTest, CombinesFontAndScriptBoundaries) {
 }
 INSTANTIATE_TEST_SUITE_P(Backends, ShaperRunIntersectionTest, testing::Bool());
 
-std::vector<float> ShapeAtSize(
-    const std::shared_ptr<CoverageTypeface>& typeface, float size) {
+std::vector<float> ShapeAtSize(const TypefaceRef& typeface, float size,
+                               std::u32string_view text = U"A") {
   auto shaper = SkShaper::MakeShapeDontWrapOrReorder();
-  SkShaper::TrivialFontRunIterator fonts(Font(typeface, size), 1);
-  UnicodeScriptRunIterator scripts(U"A", 1);
+  SkShaper::TrivialFontRunIterator fonts(Font(typeface, size), text.size());
+  UnicodeScriptRunIterator scripts(text.data(), text.size());
   CollectRuns collector;
-  shaper->shape(U"A", 1, &fonts, &scripts, true, 1000, &collector);
+  shaper->shape(text.data(), text.size(), &fonts, &scripts, true, 1000,
+                &collector);
   return collector.widths;
 }
 
@@ -229,6 +231,42 @@ class HarfBuzzFontCacheTest : public testing::Test {
   }
   void TearDown() override { SkShaper::PurgeCaches(); }
 };
+
+class CollectionTypeface final : public CoverageTypeface {
+ public:
+  explicit CollectionTypeface(int index)
+      : CoverageTypeface({U'A'}), index_(index) {}
+  const void* GetFontData() const override { return kCollection; }
+  size_t GetFontDataSize() const override { return sizeof(kCollection) - 1; }
+  int GetFontIndex() const override { return index_; }
+
+ private:
+  const int index_;
+  // Member 0 has no tables. Member 1 kerns glyph pair (1, 1) by -200
+  // design units. Both use the same nominal glyph and advance callbacks.
+  static constexpr char kCollection[] =
+      "ttcf\x00\x01\x00\x00"  // TTC version 1, two faces at offsets 20 and 32.
+      "\x00\x00\x00\x02\x00\x00\x00\x14\x00\x00\x00\x20"
+      "\x00\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x00"  // Empty face.
+      "\x00\x01\x00\x00\x00\x01\x00\x10\x00\x00\x00\x00"  // One table.
+      "kern\x00\x08\xff\x4f\x00\x00\x00\x3c\x00\x00\x00\x18"
+      "\x00\x00\x00\x01\x00\x00\x00\x14\x00\x01"  // Horizontal format 0.
+      "\x00\x01\x00\x06\x00\x00\x00\x00"          // One kern pair.
+      "\x00\x01\x00\x01\xff\x38";                 // (1, 1) = -200.
+};
+
+TEST_F(HarfBuzzFontCacheTest, UsesTheSelectedMemberOfAByteBackedCollection) {
+  for (int index : {0, 1}) {
+    const auto widths =
+        ShapeAtSize(std::make_shared<CollectionTypeface>(index), 100, U"AA");
+    ASSERT_EQ(widths.size(), 2u);
+    EXPECT_FLOAT_EQ(widths[0] + widths[1], index == 0 ? 200.f : 180.f);
+  }
+  for (int index : {-1, 2}) {
+    EXPECT_TRUE(
+        ShapeAtSize(std::make_shared<CollectionTypeface>(index), 100).empty());
+  }
+}
 
 TEST_F(HarfBuzzFontCacheTest, ReusesBaseFontWithIndependentSizes) {
   auto typeface =
