@@ -335,14 +335,42 @@ jobs:
             ${{ runner.temp }}/textra-perf-android/build-only.json
           retention-days: 14
   ios:
-    name: iOS (Simulator) / Build & Performance
+    name: iOS / ${{ matrix.arm }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arm: aa-zero
+            base: 'f3c0785ccb61f3280120e3181009246d1898faf0'
+            cand: '14c8976665cebce0956ae9c51914e9c548ed398b'
+            demos: true
+          - arm: pr-nop1
+            base: 'f3c0785ccb61f3280120e3181009246d1898faf0'
+            cand: '81ceaafb5d90207303cb71b0d8799d08bdd3ee8e'
+            demos: true
+          - arm: pr-nop2
+            base: 'f3c0785ccb61f3280120e3181009246d1898faf0'
+            cand: '44adb606bd03a7de737b85018d7868ea626d613e'
+            demos: true
+          - arm: pr-nop11
+            base: 'f3c0785ccb61f3280120e3181009246d1898faf0'
+            cand: 'cc1ba06c5ca6a29ed0719a99d0d450453aec9826'
+            demos: true
+          - arm: nop11-pr
+            base: 'cc1ba06c5ca6a29ed0719a99d0d450453aec9826'
+            cand: 'f3c0785ccb61f3280120e3181009246d1898faf0'
+            demos: true
+          - arm: main-nop11
+            base: '58241d3ea8e115c908f26843f86704e41ec7ebc2'
+            cand: 'cc1ba06c5ca6a29ed0719a99d0d450453aec9826'
+            demos: true
     if: github.event_name == 'pull_request' || inputs.platform == 'all' || inputs.platform == 'ios'
     needs: protocol-tests
     runs-on: lynx-darwin-15.6.1-medium
     timeout-minutes: 90
     env:
-      BASELINE: ${{ github.event.pull_request.base.sha || inputs.baseline }}
-      CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+      BASELINE: ${{ matrix.base }}
+      CANDIDATE: ${{ matrix.cand }}
       LANG: en_US.UTF-8
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -353,7 +381,7 @@ jobs:
       - name: Install Ruby dependencies
         working-directory: demos/darwin/ios/TextlayoutDemo
         run: bundle install
-        if: github.event_name == 'pull_request'
+        if: matrix.demos
       - name: Build both demos for iOS Simulator
         run: |-
           source tools/envsetup.sh
@@ -364,7 +392,7 @@ jobs:
             xcodebuild -workspace TextlayoutDemo.xcworkspace -scheme "$scheme" -configuration Release -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' SYMROOT="$(pwd)/build" ARCHS="$sim_arch" ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=NO
           done
           popd
-        if: github.event_name == 'pull_request'
+        if: matrix.demos
       - name: Compare native iOS on one owned simulator
         run: |
           python3 test/perf/run_platform.py --platform ios --baseline "$BASELINE" --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-perf-ios"
@@ -378,7 +406,7 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
-          name: performance-ios
+          name: performance-ios-${{ matrix.arm }}
           path: |
             ${{ runner.temp }}/textra-perf-ios/results
             ${{ runner.temp }}/textra-perf-ios/config.json
