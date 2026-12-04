@@ -159,7 +159,7 @@ def main():
     parser.add_argument('--device',help='optional existing simulator; CI auto-selects/creates one')
     args = parser.parse_args()
     if args.platform == 'ios':
-        from pr210_crossover import diagnose
+        from pr210_delivery import diagnose
         return diagnose(args)
     source,output = args.source.resolve(),args.output.resolve()
     if not all(re.fullmatch('[0-9a-f]{40}',x) for x in [args.baseline,args.candidate]):
