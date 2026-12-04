@@ -81,17 +81,18 @@ def diagnose(args):
         namespace='com.lynx.textra.perf.r'+uuid.uuid4().hex[:8]
         for a in ARMS:(result/a).mkdir()
         for t in range(8):
-            if t in (0,4):
+            if t==0:
                 apps={}
                 for i,n in enumerate(['base','pr','copy']):
                     engine='base' if n=='copy' else n
-                    slot=(1-i if t==4 and i<2 else i)
+                    slot=i
                     bundle=namespace+'.slot'+str(slot)
                     app=out/(n+str(t)+'.app')
                     ios_app(binaries[engine],meta[engine],bundle,app)
                     sim('install',device,app)
                     installed=Path(sim('get_app_container',device,bundle,'app'))
                     assert text_hash(installed/'perf_host')==EXPECTED[engine]
+                    assert json.loads((installed/'metadata.json').read_text())==json.loads(meta[engine].read_text())
                     directory=Path(sim('get_app_container',device,bundle,'data'))/'Documents'
                     directory.mkdir(exist_ok=True)
                     apps[n]=(bundle,directory,json.loads(meta[engine].read_text()))
