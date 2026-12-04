@@ -17,8 +17,8 @@
 
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/run/layout_metrics.h"
-#include "src/textlayout/shape_cache.h"
 #include "src/textlayout/style/style_impl.h"
+#include "src/textlayout/tt_shaper.h"
 #include "src/textlayout/utils/tt_range.h"
 #include "src/textlayout/utils/tt_rectf.h"
 #include "src/textlayout/utils/tt_string.h"

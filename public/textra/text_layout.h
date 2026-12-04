@@ -53,9 +53,12 @@ class L_EXPORT TextLayout {
  public:
   static bool Preload(RenderingBackend backend);
 
-  // Clears all cached shaping results. New lookups cannot reuse results that
-  // were being computed when this method was called.
+  // Clears global shaping results and CoreText self-rendering font entries.
   static void ClearShapeCache();
+
+  // Clears shaping results and CoreText self-rendering fonts for this context.
+  // In-flight results from before the clear cannot repopulate the cache.
+  static void ClearShapeCache(TTTextContext& context);
 
   LayoutResult Layout(Paragraph* para, LayoutRegion* page,
                       TTTextContext& context) const {

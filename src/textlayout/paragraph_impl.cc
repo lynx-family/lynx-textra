@@ -16,7 +16,6 @@
 #include "src/textlayout/layout_position.h"
 #include "src/textlayout/run/ghost_run.h"
 #include "src/textlayout/run/object_run.h"
-#include "src/textlayout/shape_cache.h"
 #include "src/textlayout/single_line_paragraph_impl.h"
 #include "src/textlayout/style/paragraph_style_impl.h"
 #include "src/textlayout/style/style_impl.h"

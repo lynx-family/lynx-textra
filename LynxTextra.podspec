@@ -110,6 +110,7 @@ Pod::Spec.new do |s|
                                 "public/textra/tttext_context.h",
                                 "src/ports/platform_helper.cc",
                                 "src/ports/shaper/coretext/default_font_policy.h",
+                                "src/ports/shaper/coretext/font_cache.h",
                                 "src/ports/shaper/coretext/font_feature_settings.h",
                                 "src/ports/shaper/coretext/shape_text_encoding.h",
                                 "src/ports/rendering_backend_internal.h",

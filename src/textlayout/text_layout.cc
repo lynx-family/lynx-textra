@@ -45,13 +45,10 @@ bool TextLayout::Preload(RenderingBackend backend) {
   return TTShaper::Preload(backend);
 }
 
-void TextLayout::ClearShapeCache() {
-  ShapeCache::GetInstance().Clear();
-  // Shaped results are not the only per-session font state: the self-rendering
-  // CoreText shaper keeps a process-wide safe-font cache whose CTFontRef
-  // entries pin the whole in-memory font file. Drop it here as well, otherwise
-  // clearing the shape cache reclaims almost nothing.
-  TTShaper::ClearFontCache();
+void TextLayout::ClearShapeCache() { ShapeCache::ForContext(nullptr).Clear(); }
+
+void TextLayout::ClearShapeCache(TTTextContext& context) {
+  ShapeCache::ForContext(&context).Clear();
 }
 
 LayoutResult TextLayout::LayoutEx(Paragraph* para, LayoutRegion* page,
