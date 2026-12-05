@@ -19,7 +19,7 @@ typedef struct textra_backend_em_height {
   uint32_t struct_size;
   float ascent, descent;
 } textra_backend_em_height_t;
-#define TEXTRA_TYPEFACE_API_VERSION ((uint32_t)2)
+#define TEXTRA_TYPEFACE_API_VERSION ((uint32_t)3)
 
 /* One callback per ITypefaceHelper method; font_data and font_data_size
  * are independent. GetUniqueId is engine-owned and is not a provider callback.
@@ -53,6 +53,23 @@ typedef struct textra_backend_typeface_api {
                                           textra_backend_em_height_t*);
   textra_status_t(TEXTRA_CALL* font_style)(void*, void*, textra_font_style_t*);
   textra_status_t(TEXTRA_CALL* native_font)(void*, void*, const void**);
+  /* Optional V3 pair. Missing callbacks, a failed supports query or a zero
+   * result select the existing whole-font path. Older tables remain valid.
+   * font_data/font_data_size may be NULL for a table-only provider.
+   * Both callbacks are synchronous; they must not throw. */
+  textra_status_t(TEXTRA_CALL* supports_table_access)(void* userdata,
+                                                      void* typeface,
+                                                      uint8_t* supported);
+  /* tag is a big-endian OpenType tag (matching hb_tag_t). If data is NULL,
+   * return the full table size in bytes_read, ignoring offset/length.
+   * Otherwise copy at most length bytes at offset and return the copied count.
+   * Missing tables/out-of-range offsets return OK with zero bytes_read.
+   * The caller owns data; do not retain it. On failure the result is ignored.
+   * Providers must never write beyond length, including on failure. */
+  textra_status_t(TEXTRA_CALL* get_table_data)(void* userdata, void* typeface,
+                                               uint32_t tag, uint64_t offset,
+                                               uint64_t length, void* data,
+                                               uint64_t* bytes_read);
 } textra_backend_typeface_api_t;
 
 #endif  // PUBLIC_TEXTRA_CAPI_TEXTRA_TYPEFACE_H_

@@ -107,7 +107,8 @@ jobs:
         run: |
           source tools/envsetup.sh
           gn gen out/macos_debug --args='is_debug=true use_flutter_cxx=false'
-          ninja -C out/macos_debug lynxtextra
+          ninja -C out/macos_debug lynxtextra typeface_tables_test
+          out/macos_debug/typeface_tables_test
         if: github.event_name == 'pull_request'
       - name: Build shared Release libraries and run C API tests
         if: github.event_name == 'pull_request'

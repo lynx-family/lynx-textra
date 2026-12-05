@@ -167,6 +167,24 @@ int main(int argc, char** argv) {
   OK(face.callbacks->font_info(NULL, (void*)face.native_font, 24, &metrics));
   OK(face.callbacks->em_height(NULL, (void*)face.native_font, 24, &em));
   CHECK(fabsf(em.ascent + em.descent - 24) < 0.001f);
+  {
+    uint8_t supported = 0, head[4] = {0};
+    uint64_t table_size = 0, copied = 0;
+    OK(face.callbacks->supports_table_access(NULL, (void*)face.native_font,
+                                             &supported));
+    CHECK(supported);
+    OK(face.callbacks->get_table_data(NULL, (void*)face.native_font,
+                                      0x68656164u, 0, 0, NULL, &table_size));
+    CHECK(table_size >= sizeof(head));
+    OK(face.callbacks->get_table_data(NULL, (void*)face.native_font,
+                                      0x68656164u, 0, sizeof(head), head,
+                                      &copied));
+    CHECK(copied == sizeof(head));
+    CHECK(head[0] == 0 && head[1] == 1); /* head.version = 1.0 */
+    /* Per-table reads must leave the optional whole-font copy unmaterialized.
+     */
+    CHECK(((textra_skity_impl_typeface_t*)face.native_font)->data == NULL);
+  }
   OK(face.callbacks->font_data(NULL, (void*)face.native_font, &data));
   OK(face.callbacks->font_data_size(NULL, (void*)face.native_font, &data_size));
   CHECK(data && data_size);
