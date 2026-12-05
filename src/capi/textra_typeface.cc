@@ -97,6 +97,7 @@ void CallbackTypeface::GetWidthBounds(float* v, GlyphID* g, uint32_t n,
 }
 
 const void* CallbackTypeface::GetFontData() const {
+  if (!callbacks_.font_data) return nullptr;
   std::lock_guard<std::mutex> lock(data_mutex_);
   if (!data_loaded_) {
     const void* value = nullptr;
@@ -110,6 +111,7 @@ const void* CallbackTypeface::GetFontData() const {
 }
 
 size_t CallbackTypeface::GetFontDataSize() const {
+  if (!callbacks_.font_data_size) return 0;
   std::lock_guard<std::mutex> lock(data_mutex_);
   if (!data_size_loaded_) {
     uint64_t value = 0;
@@ -121,6 +123,29 @@ size_t CallbackTypeface::GetFontDataSize() const {
     }
   }
   return data_size_;
+}
+
+bool CallbackTypeface::SupportsTableAccess() const {
+  if (!callbacks_.supports_table_access || !callbacks_.get_table_data) {
+    return false;
+  }
+  uint8_t supported = 0;
+  return callbacks_.supports_table_access(Userdata(), NativeObject(),
+                                          &supported) == TEXTRA_STATUS_OK &&
+         supported != 0;
+}
+
+size_t CallbackTypeface::GetTableData(uint32_t tag, size_t offset,
+                                      size_t length, void* data) const {
+  if (!callbacks_.get_table_data || !callbacks_.supports_table_access) return 0;
+  uint64_t copied = 0;
+  if (callbacks_.get_table_data(Userdata(), NativeObject(), tag, offset, length,
+                                data, &copied) != TEXTRA_STATUS_OK ||
+      copied > std::numeric_limits<size_t>::max() ||
+      (data && copied > length)) {
+    return 0;
+  }
+  return static_cast<size_t>(copied);
 }
 
 int CallbackTypeface::GetFontIndex() const {
@@ -246,8 +271,8 @@ textra_status_t TEXTRA_CALL textra_typeface_create(
             offsetof(textra_backend_typeface_api_t, font_style) +
                 sizeof(resolved.callbacks->font_style))
       return TEXTRA_STATUS_INVALID_ARGUMENT;
-    if (TEXTRA_READ(resolved.callbacks, version, uint32_t{0}) !=
-        TEXTRA_TYPEFACE_API_VERSION)
+    const auto version = TEXTRA_READ(resolved.callbacks, version, uint32_t{0});
+    if (version == 0 || version > TEXTRA_TYPEFACE_API_VERSION)
       return TEXTRA_STATUS_UNSUPPORTED;
     if (!TEXTRA_READ(resolved.callbacks, destroy,
                      decltype(resolved.callbacks->destroy){nullptr}) ||

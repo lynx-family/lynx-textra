@@ -105,6 +105,21 @@ inline const textra_backend_typeface_api_t& SkityTypefaceCallbacks() {
       *result = data ? data->Size() : 0;
       return TEXTRA_STATUS_OK;
     };
+    api.supports_table_access = [](void*, void* value, uint8_t* result) {
+      *result = static_cast<SkityTypeface*>(value)->face != nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    api.get_table_data = [](void*, void* value, uint32_t tag, uint64_t offset,
+                            uint64_t length, void* data, uint64_t* result) {
+      const auto& face = static_cast<SkityTypeface*>(value)->face;
+      *result = 0;
+      if (!data)
+        *result = face->GetTableSize(tag);
+      else if (offset <= SIZE_MAX && length <= SIZE_MAX)
+        *result = face->GetTableData(tag, static_cast<size_t>(offset),
+                                     static_cast<size_t>(length), data);
+      return TEXTRA_STATUS_OK;
+    };
     api.font_index = [](void*, void*, int32_t* result) {
       *result = 0;
       return TEXTRA_STATUS_OK;

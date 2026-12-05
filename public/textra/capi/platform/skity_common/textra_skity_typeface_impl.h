@@ -30,9 +30,7 @@ static inline textra_status_t textra_skity_impl_wrap_typeface(
     return TEXTRA_STATUS_OUT_OF_MEMORY;
   }
   face->font = native_typeface;
-  /* Immutable after publication: data and metrics remain valid until destroy.
-   */
-  face->data = skity_typeface_get_data(native_typeface);
+  /* Shape from individual tables without materializing the entire font. */
   if (skity_typeface_get_table_data(native_typeface, 0x4f532f32u, 68,
                                     sizeof(metrics),
                                     metrics) == sizeof(metrics)) {
@@ -219,14 +217,22 @@ static inline textra_status_t TEXTRA_CALL textra_skity_impl_get_glyphs_bounds(
 }
 static inline textra_status_t TEXTRA_CALL textra_skity_impl_get_font_data(
     void* userdata, void* typeface, const void** font_data) {
-  skity_data data = ((textra_skity_impl_typeface_t*)typeface)->data;
+  textra_skity_impl_typeface_t* face = (textra_skity_impl_typeface_t*)typeface;
+  skity_data data;
+  /* Whole-font getters are serialized by the engine adapter's data mutex. */
+  if (!face->data) face->data = skity_typeface_get_data(face->font);
+  data = face->data;
   (void)userdata;
   *font_data = data ? skity_data_get_data(data) : NULL;
   return data ? TEXTRA_STATUS_OK : TEXTRA_STATUS_UNSUPPORTED;
 }
 static inline textra_status_t TEXTRA_CALL textra_skity_impl_get_font_data_size(
     void* userdata, void* typeface, uint64_t* font_data_size) {
-  skity_data data = ((textra_skity_impl_typeface_t*)typeface)->data;
+  textra_skity_impl_typeface_t* face = (textra_skity_impl_typeface_t*)typeface;
+  skity_data data;
+  /* Whole-font getters are serialized by the engine adapter's data mutex. */
+  if (!face->data) face->data = skity_typeface_get_data(face->font);
+  data = face->data;
   (void)userdata;
   *font_data_size = data ? skity_data_get_size(data) : 0;
   return data ? TEXTRA_STATUS_OK : TEXTRA_STATUS_UNSUPPORTED;
@@ -255,6 +261,25 @@ textra_skity_impl_get_em_height(void* userdata, void* typeface, float font_size,
   }
   return TEXTRA_STATUS_OK;
 }
+static inline textra_status_t TEXTRA_CALL textra_skity_impl_supports_tables(
+    void* userdata, void* typeface, uint8_t* supported) {
+  (void)userdata;
+  *supported = ((textra_skity_impl_typeface_t*)typeface)->font != NULL;
+  return TEXTRA_STATUS_OK;
+}
+static inline textra_status_t TEXTRA_CALL textra_skity_impl_get_table_data(
+    void* userdata, void* typeface, uint32_t tag, uint64_t offset,
+    uint64_t length, void* data, uint64_t* bytes_read) {
+  skity_typeface font = ((textra_skity_impl_typeface_t*)typeface)->font;
+  (void)userdata;
+  *bytes_read = 0;
+  if (!data)
+    *bytes_read = skity_typeface_get_table_size(font, tag);
+  else if (offset <= SIZE_MAX && length <= SIZE_MAX)
+    *bytes_read = skity_typeface_get_table_data(font, tag, (size_t)offset,
+                                                (size_t)length, data);
+  return TEXTRA_STATUS_OK;
+}
 static const textra_backend_typeface_api_t textra_skity_impl_typeface_api = {
     sizeof(textra_backend_typeface_api_t),
     TEXTRA_TYPEFACE_API_VERSION,
@@ -272,6 +297,8 @@ static const textra_backend_typeface_api_t textra_skity_impl_typeface_api = {
     textra_skity_impl_get_font_metrics,
     textra_skity_impl_get_em_height,
     textra_skity_impl_get_font_style,
-    textra_skity_impl_get_native_typeface};
+    textra_skity_impl_get_native_typeface,
+    textra_skity_impl_supports_tables,
+    textra_skity_impl_get_table_data};
 TEXTRA_EXTERN_C_END
 #endif  // PUBLIC_TEXTRA_CAPI_PLATFORM_SKITY_COMMON_TEXTRA_SKITY_TYPEFACE_IMPL_H_

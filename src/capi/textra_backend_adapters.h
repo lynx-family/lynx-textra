@@ -33,6 +33,9 @@ class CallbackTypeface final : public ITypefaceHelper {
   const void* GetFontData() const override;
   size_t GetFontDataSize() const override;
   int GetFontIndex() const override;
+  bool SupportsTableAccess() const override;
+  size_t GetTableData(uint32_t tag, size_t offset, size_t length,
+                      void* data) const override;
   uint16_t UnicharToGlyph(Unichar c, uint32_t s) const override;
   void UnicharsToGlyphs(const Unichar* c, uint32_t n,
                         GlyphID* v) const override;
