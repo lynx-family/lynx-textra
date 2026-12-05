@@ -9,6 +9,7 @@
 #include <include/core/SkTypeface.h>
 #include <textra/capi/textra_platform.h>
 
+#include <mutex>
 #include <utility>
 #include <vector>
 
@@ -18,13 +19,17 @@ struct Face {
   sk_sp<SkTypeface> font;
   int index = 0;
   std::vector<uint8_t> bytes;
-  explicit Face(sk_sp<SkTypeface> f) : font(std::move(f)) {
-    auto stream = font->openStream(&index);
-    if (stream) {
-      bytes.resize(stream->getLength());
-      auto n = stream->read(bytes.data(), bytes.size());
-      bytes.resize(n);
-    }
+  std::once_flag data_once;
+  explicit Face(sk_sp<SkTypeface> f) : font(std::move(f)) {}
+  void LoadData() {
+    std::call_once(data_once, [this] {
+      auto stream = font->openStream(&index);
+      if (stream) {
+        bytes.resize(stream->getLength());
+        auto n = stream->read(bytes.data(), bytes.size());
+        bytes.resize(n);
+      }
+    });
   }
 };
 inline textra_status_t Wrap(sk_sp<SkTypeface> f, void** out) {
@@ -78,18 +83,24 @@ inline textra_status_t TEXTRA_CALL Bounds(void*, void* p, const uint16_t* g,
   return TEXTRA_STATUS_OK;
 }
 inline textra_status_t TEXTRA_CALL Data(void*, void* p, const void** out) {
-  auto& bytes = static_cast<Face*>(p)->bytes;
+  auto* face = static_cast<Face*>(p);
+  face->LoadData();
+  auto& bytes = face->bytes;
   *out = bytes.data();
   return bytes.empty() ? TEXTRA_STATUS_UNSUPPORTED : TEXTRA_STATUS_OK;
 }
 inline textra_status_t TEXTRA_CALL DataSize(void*, void* p, uint64_t* out) {
-  auto& bytes = static_cast<Face*>(p)->bytes;
+  auto* face = static_cast<Face*>(p);
+  face->LoadData();
+  auto& bytes = face->bytes;
   *out = bytes.size();
   return bytes.empty() ? TEXTRA_STATUS_UNSUPPORTED : TEXTRA_STATUS_OK;
 }
 
 inline textra_status_t TEXTRA_CALL Index(void*, void* p, int32_t* out) {
-  *out = static_cast<Face*>(p)->index;
+  auto* face = static_cast<Face*>(p);
+  face->LoadData();
+  *out = face->index;
   return 0;
 }
 inline textra_status_t TEXTRA_CALL Glyph(void*, void* p, uint32_t c,
@@ -139,6 +150,23 @@ inline textra_status_t TEXTRA_CALL Style(void*, void* p,
           static_cast<uint8_t>(s.slant())};
   return 0;
 }
+inline textra_status_t TEXTRA_CALL SupportsTables(void*, void* p,
+                                                  uint8_t* out) {
+  *out = static_cast<Face*>(p)->font != nullptr;
+  return TEXTRA_STATUS_OK;
+}
+inline textra_status_t TEXTRA_CALL TableData(void*, void* p, uint32_t tag,
+                                             uint64_t offset, uint64_t length,
+                                             void* data, uint64_t* out) {
+  const auto& font = static_cast<Face*>(p)->font;
+  *out = 0;
+  if (!data)
+    *out = font->getTableSize(tag);
+  else if (offset <= SIZE_MAX && length <= SIZE_MAX)
+    *out = font->getTableData(tag, static_cast<size_t>(offset),
+                              static_cast<size_t>(length), data);
+  return TEXTRA_STATUS_OK;
+}
 inline const textra_backend_typeface_api_t& FaceApi() {
   static const textra_backend_typeface_api_t kTypefaceApi = {
       sizeof(textra_backend_typeface_api_t),
@@ -157,7 +185,9 @@ inline const textra_backend_typeface_api_t& FaceApi() {
       Info,
       Em,
       Style,
-      Native};
+      Native,
+      SupportsTables,
+      TableData};
   return kTypefaceApi;
 }
 }  // namespace skia_backend

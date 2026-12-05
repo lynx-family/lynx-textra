@@ -11,6 +11,7 @@ group("test") {
     ":backend_test",
     ":capi_test",
     ":script_shaping_test",
+    ":typeface_tables_test",
     ":unicode_script_test",
   ]
   if (is_mac) {
@@ -293,6 +294,25 @@ if (is_mac) {
     frameworks = [
       "AppKit.framework",
       "CoreGraphics.framework",
+      "CoreText.framework",
+    ]
+  }
+}
+
+executable("typeface_tables_test") {
+  testonly = true
+  sources = [ "capi/textra_typeface_tables_test.cc" ]
+  include_dirs = [ "//" ]
+  deps = [ "//src:capi" ]
+  if (is_mac) {
+    frameworks = [
+      "AppKit.framework",
+      "CoreText.framework",
+    ]
+  }
+  if (is_ios) {
+    frameworks = [
+      "UIKit.framework",
       "CoreText.framework",
     ]
   }
