@@ -300,12 +300,15 @@ size_t GetDefaultUIFontWeightIndex(const FontDescriptor& fd) {
 }
 
 std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
-                                               float size, CTFontRef font) {
+                                               float size,
+                                               CFDictionaryRef attributes) {
   if (!SupportsDefaultFontPoolStyle(fd, size)) return std::nullopt;
   if (!HasExplicitFont(fd)) return GetDefaultUIFontWeightIndex(fd);
 
   // A name also matches variants such as tabular digits. Compare the resolved
   // font with the system UIFont carrying the same cascade at the layout size.
+  auto font = static_cast<CTFontRef>(
+      CFDictionaryGetValue(attributes, kCTFontAttributeName));
   if (!font) return std::nullopt;
   const size_t weight = GetUIFontWeightIndex(font);
   auto system_font =
@@ -319,12 +322,7 @@ std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
 CFAttributedStringRef CreateStringWithDefaultFonts(
     CFStringRef text, const EncodedShapeText& encoded,
     CFDictionaryRef attributes, const FontDescriptor& fd, float size) {
-  auto base_font = static_cast<CTFontRef>(
-      CFDictionaryGetValue(attributes, kCTFontAttributeName));
-  if (base_font && encoded.IsAscii()) {
-    return CFAttributedStringCreate(nullptr, text, attributes);
-  }
-  const auto weight = GetDefaultFontPoolWeight(fd, size, base_font);
+  const auto weight = GetDefaultFontPoolWeight(fd, size, attributes);
   if (!weight) {
     return CFAttributedStringCreate(nullptr, text, attributes);
   }
@@ -336,13 +334,6 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
                                   false);
   const auto& pool = SystemUIFontFallbacks::GetInstance();
   auto apply = [&](DefaultFontSelection selection, CFIndex start, CFIndex end) {
-    if (base_font && !selection.emoji &&
-        (selection.script == UnicodeScript::kLatin ||
-         selection.script == UnicodeScript::kUnknown)) {
-      CFAttributedStringSetAttribute(result, CFRangeMake(start, end - start),
-                                     kCTFontAttributeName, base_font);
-      return true;
-    }
     // CopyFont already reuses the bounded per-thread size cache.
     auto font = pool.CopyFont(selection, *weight, size);
     if (!font) return false;
@@ -367,7 +358,7 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
   if (encoded.IsAscii()) {
     previous = {UnicodeScript::kLatin};
     offset = length;
-  } else if (!base_font) {
+  } else {
     // Leading punctuation/marks take the first non-neutral script. An emoji
     // is independently selected and must not become a punctuation font.
     for (CFIndex next = 0; next < length;) {
@@ -386,10 +377,8 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
         selection.script != UnicodeScript::kInherited) {
       context_script = selection.script;
     }
-    // An explicit font supplies the metrics for neutral text such as spaces.
-    // CJK punctuation still resolves to Han.
     selection = coretext::ResolveDefaultFontContext(
-        selection, base_font ? UnicodeScript::kLatin : context_script,
+        selection, context_script,
         encoded.Text().substr(encoded.Map()[offset],
                               encoded.Map()[end] - encoded.Map()[offset]));
     if (offset > start && selection != previous) {
