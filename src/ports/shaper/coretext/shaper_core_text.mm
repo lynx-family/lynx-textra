@@ -321,9 +321,6 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
     CFDictionaryRef attributes, const FontDescriptor& fd, float size) {
   auto base_font = static_cast<CTFontRef>(
       CFDictionaryGetValue(attributes, kCTFontAttributeName));
-  if (base_font && encoded.IsAscii()) {
-    return CFAttributedStringCreate(nullptr, text, attributes);
-  }
   const auto weight = GetDefaultFontPoolWeight(fd, size, base_font);
   if (!weight) {
     return CFAttributedStringCreate(nullptr, text, attributes);
@@ -367,7 +364,7 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
   if (encoded.IsAscii()) {
     previous = {UnicodeScript::kLatin};
     offset = length;
-  } else if (!base_font) {
+  } else {
     // Leading punctuation/marks take the first non-neutral script. An emoji
     // is independently selected and must not become a punctuation font.
     for (CFIndex next = 0; next < length;) {
