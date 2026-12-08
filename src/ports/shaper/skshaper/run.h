@@ -5,17 +5,15 @@
 #ifndef SRC_PORTS_SHAPER_SKSHAPER_RUN_H_
 #define SRC_PORTS_SHAPER_SKSHAPER_RUN_H_
 
-#include <textra/font_info.h>
-#include <textra/i_typeface_helper.h>
-
 #include <algorithm>
 #include <cmath>
 #include <limits>
 #include <tuple>
 #include <vector>
 
-#include "src/ports/shaper/skshaper/font.h"
 #include "src/ports/shaper/skshaper/sk_shaper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
 #include "src/textlayout/utils/tt_range.h"
 
 namespace ttoffice {
@@ -42,13 +40,13 @@ class Run {
   SkShaper::RunHandler::Buffer newRunBuffer();
 
   size_t size() const { return fGlyphs.size(); }
-  SkScalar ascent() const { return fFontMetrics.GetAscent(); }
-  SkScalar descent() const { return fFontMetrics.GetDescent(); }
+  SkScalar ascent() const { return fFontMetrics.ascent; }
+  SkScalar descent() const { return fFontMetrics.descent; }
   SkScalar leading() const { return 0; }
   SkScalar correctAscent() const { return fCorrectAscent; }
   SkScalar correctDescent() const { return fCorrectDescent; }
   SkScalar correctLeading() const { return fCorrectLeading; }
-  const Font& font() const { return fFont; }
+  const FontRef& font() const { return fFont; }
   bool leftToRight() const { return fBidiLevel % 2 == 0; }
   //  TextDirection getTextDirection() const {
   //    return leftToRight() ? TextDirection::kLtr : TextDirection::kRtl;
@@ -76,12 +74,12 @@ class Run {
   TextRange fTextRange;
   TextIndex fClusterStart;
 
-  Font fFont;
+  FontRef fFont;
   std::vector<GlyphID> fGlyphs;
   std::vector<float> advances_;
   //  std::vector<TTPoint> fPositions;
   std::vector<uint32_t> fClusterIndexes;
-  FontInfo fFontMetrics;
+  textra_font_metrics_t fFontMetrics;
   SkScalar fCorrectAscent;
   SkScalar fCorrectDescent;
   SkScalar fCorrectLeading;

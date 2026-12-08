@@ -13,11 +13,12 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/platform_helper.h>
 
-#include "textra/layout_drawer.h"
-#include "textra/text_layout.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/text_layout.h"
 #ifdef _MSC_VER
 #include <Windows.h>
 #else
@@ -25,10 +26,10 @@
 #include <unistd.h>
 #endif
 #include <SDL.h>
-#include <textra/paragraph.h>
 
 #include "hal/hal.h"
 #include "lvgl.h"
+#include "src/textlayout/paragraph.h"
 
 /*********************
  *      DEFINES
@@ -61,19 +62,22 @@ using namespace tttext;
 static void timer_cb(lv_timer_t* timer) {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   std::string content = "hello world~~ 中国人";
   run_style.SetTextSize(base_size);
-  run_style.SetForegroundColor(TTColor::RED);
+  run_style.SetForegroundColor(TEXTRA_COLOR_RED);
   paragraph.AddTextRun(&run_style, content.c_str(),
                        static_cast<uint32_t>(content.length()));
 
-  FontmgrCollection collection(PlatformHelper::CreateFontManager());
-  TextLayout layout(&collection, PlatformHelper::GetDefaultBackend());
+  FontmgrCollection collection(ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr)));
+  TextLayout layout(&collection,
+                    static_cast<ttoffice::tttext::RenderingBackend>(
+                        GetDefaultRenderingBackend()));
   auto page_ptr = std::make_unique<LayoutRegion>(
       CANVAS_WIDTH, CANVAS_HEIGHT, LayoutMode::kAtMost, LayoutMode::kAtMost);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   auto& page = *page_ptr;
@@ -85,7 +89,9 @@ static void timer_cb(lv_timer_t* timer) {
 
   lv_canvas_fill_bg(canvas, lv_color_white(), LV_OPA_COVER);
 
-  auto canvas_helper = PlatformHelper::CreateCanvasHelper(&layer);
+  auto canvas_helper = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), &layer, nullptr),
+      DestroyPlatformCanvas);
 
   LayoutDrawer drawer(canvas_helper.get());
   drawer.DrawLayoutPage(&page);

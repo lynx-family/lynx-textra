@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "lib/Hyphenator.h"
+#include "src/ports/shaper/minikin/lib/Hyphenator.h"
 
 #include <algorithm>
 #include <memory>
@@ -24,7 +24,7 @@
 #include <unicode/uchar.h>
 #include <unicode/uscript.h>
 
-#include "lib/Characters.h"
+#include "src/ports/shaper/minikin/lib/Characters.h"
 
 namespace minikin {
 

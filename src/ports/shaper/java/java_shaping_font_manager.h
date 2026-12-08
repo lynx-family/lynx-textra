@@ -3,19 +3,20 @@
 #ifndef SRC_PORTS_SHAPER_JAVA_JAVA_SHAPING_FONT_MANAGER_H_
 #define SRC_PORTS_SHAPER_JAVA_JAVA_SHAPING_FONT_MANAGER_H_
 #include <jni.h>
-#include <textra/fontmgr_collection.h>
 
 #include <array>
 #include <memory>
 #include <unordered_map>
 
+#include "src/textlayout/fontmgr_collection.h"
+
 namespace ttoffice {
 namespace tttext {
-class JavaFontManager;
-class JavaTypeface;
+struct JavaFontManagerState;
+struct JavaTypefaceState;
 struct JavaShapingFont {
-  TypefaceRef typeface;
-  jobject instance = nullptr;  // Borrowed; retained by typeface/manager.
+  FontRef font;
+  jobject instance = nullptr;  // Borrowed; retained by font/manager.
 };
 // Internal font-manager boundary shared by the original C++ and C adapters.
 // Matching, immutable metrics variants and fallback policy belong here, not in
@@ -23,21 +24,28 @@ struct JavaShapingFont {
 // serialization.
 class JavaShapingFontManager final {
  public:
-  explicit JavaShapingFontManager(std::shared_ptr<JavaFontManager> manager);
+  explicit JavaShapingFontManager(FontManager* manager);
   static std::unique_ptr<JavaShapingFontManager> Create(
       const FontmgrCollection&);
   jobject GetInstance() const;
   // Chinese mask: bit 0 BMP, bit 1 supplementary; only used with metrics_round.
-  JavaShapingFont matchTypeface(const FontDescriptor&, bool metrics_round,
-                                uint32_t chinese_mask);
+  JavaShapingFont MatchFont(const FontDescriptor&, float font_size,
+                            bool metrics_round, uint32_t chinese_mask);
 
  private:
   struct Entry {
-    std::shared_ptr<JavaTypeface> base;
-    std::array<std::shared_ptr<JavaTypeface>, 4> rounded{};
+    std::shared_ptr<JavaTypefaceState> base;
+    TypefaceRef typeface;
+    // Reuse the control block as well as the C font for consecutive runs.
+    FontRef font;
+    std::array<std::shared_ptr<JavaTypefaceState>, 4> rounded{};
+    std::array<TypefaceRef, 4> rounded_typefaces{};
+    std::array<FontRef, 4> rounded_fonts{};
   };
-  std::shared_ptr<JavaFontManager> manager_;
-  std::unordered_map<FontDescriptor, Entry, FontDescriptor::Hasher> entries_;
+  FontManager* font_manager_;  // Borrowed from the shaper's font collection.
+  std::shared_ptr<JavaFontManagerState> manager_;
+  // Each entry retains its key through base, including after manager updates.
+  std::unordered_map<JavaTypefaceState*, Entry> entries_;
 };
 }  // namespace tttext
 }  // namespace ttoffice

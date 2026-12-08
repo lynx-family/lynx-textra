@@ -20,11 +20,11 @@
 #include <memory>
 #include <unordered_set>
 
-#include "lib/FontStyle.h"
-#include "lib/FontVariation.h"
-#include "lib/HbUtils.h"
-#include "lib/Macros.h"
-#include "lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/FontStyle.h"
+#include "src/ports/shaper/minikin/lib/FontVariation.h"
+#include "src/ports/shaper/minikin/lib/HbUtils.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
 
 namespace minikin {
 

@@ -1,15 +1,17 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
-
-#include <textra/capi/textra.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/style.h>
+#include <textra/textra.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <limits>
+
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/style.h"
 
 #define CHECK(condition)                                                   \
   do {                                                                     \
@@ -22,6 +24,28 @@
 
 namespace {
 namespace tt = ttoffice::tttext;
+
+void TestTruncatedRegionRecords() {
+  textra_layout_region_options_t options;
+  std::memset(&options, 0xa5, sizeof(options));
+  options.struct_size = offsetof(textra_layout_region_options_t, width) + 1;
+  options.width = std::numeric_limits<float>::quiet_NaN();
+  textra_layout_region_t* region = nullptr;
+  // Neither a partial width nor the poisoned optional fields may be read.
+  OK(textra_layout_region_create(&options, &region));
+
+  textra_layout_region_metrics_t metrics;
+  std::memset(&metrics, 0xa5, sizeof(metrics));
+  metrics.struct_size = offsetof(textra_layout_region_metrics_t, height) + 1;
+  unsigned char before[sizeof(metrics)];
+  std::memcpy(before, &metrics, sizeof(metrics));
+  OK(textra_layout_region_get_metrics(region, &metrics));
+  CHECK(metrics.width == 0);
+  const size_t tail = offsetof(textra_layout_region_metrics_t, height);
+  CHECK(std::memcmp(reinterpret_cast<const unsigned char*>(&metrics) + tail,
+                    before + tail, sizeof(metrics) - tail) == 0);
+  textra_layout_region_destroy(region);
+}
 
 void TestZeroTextSizePreservesPresence() {
   tt::Style cpp;
@@ -165,7 +189,7 @@ void TestEffectiveStyleQuery() {
   OK(textra_paragraph_set_paragraph_style(paragraph, paragraph_style));
   tt::Style cpp_default;
   cpp_default.SetTextSize(20);
-  cpp_default.SetForegroundColor(tt::TTColor{0xff112233});
+  cpp_default.SetForegroundColor(textra_color_t{0xff112233});
   tt::ParagraphStyle cpp_paragraph_style;
   cpp_paragraph_style.SetDefaultStyle(cpp_default);
   cpp->SetParagraphStyle(&cpp_paragraph_style);
@@ -190,7 +214,7 @@ void TestEffectiveStyleQuery() {
   OK(textra_style_set_bold(explicit_style, TEXTRA_TRUE));
   tt::Style cpp_explicit;
   cpp_explicit.SetTextSize(30);
-  cpp_explicit.SetForegroundColor(tt::TTColor{0xff445566});
+  cpp_explicit.SetForegroundColor(textra_color_t{0xff445566});
   cpp_explicit.SetBold(true);
   OK(textra_paragraph_add_text_run(paragraph, explicit_style, "cd", 2));
   cpp->AddTextRun(&cpp_explicit, "cd");
@@ -209,7 +233,7 @@ void TestEffectiveStyleQuery() {
   OK(textra_style_create(&paint));
   OK(textra_style_set_foreground_color(paint, 0xff778899));
   tt::Style cpp_paint;
-  cpp_paint.SetForegroundColor(tt::TTColor{0xff778899});
+  cpp_paint.SetForegroundColor(textra_color_t{0xff778899});
   textra_text_range_t range{1, 3};
   OK(textra_paragraph_apply_style(paragraph, paint, &range));
   cpp->ApplyStyleInRange(cpp_paint, 1, 2);
@@ -267,7 +291,7 @@ void TestDefaultTypefaceLifetime() {
     int destroys = 0;
     textra_backend_typeface_api_t api{};
     api.struct_size = sizeof(api);
-    api.version = TEXTRA_TYPEFACE_API_VERSION;
+    api.version = TEXTRA_ABI_VERSION;
     api.destroy = DestroyTypeface;
     api.font_style = TypefaceStyle;
     textra_typeface_options_t face{};
@@ -294,7 +318,7 @@ void TestDefaultTypefaceLifetime() {
     } else {
       textra_run_callbacks_t callbacks{};
       callbacks.struct_size = sizeof(callbacks);
-      callbacks.version = 1;
+      callbacks.version = TEXTRA_ABI_VERSION;
       callbacks.measure = Measure;
       textra_run_delegate_t* delegate = nullptr;
       OK(textra_run_delegate_create(&callbacks, nullptr, &delegate));
@@ -323,7 +347,8 @@ void TestDefaultTypefaceLifetime() {
   }
 }
 
-textra_status_t TypefaceNative(void*, void* object, const void** out_native) {
+textra_status_t textra_typeface_get_native_font(void*, void* object,
+                                                const void** out_native) {
   *out_native = object;
   return TEXTRA_STATUS_OK;
 }
@@ -333,10 +358,10 @@ void TestDistinctTypefaceHandles() {
   int destroys[3]{};
   textra_backend_typeface_api_t api{};
   api.struct_size = sizeof(api);
-  api.version = TEXTRA_TYPEFACE_API_VERSION;
+  api.version = TEXTRA_ABI_VERSION;
   api.destroy = DestroyTypeface;
   api.font_style = TypefaceStyle;
-  api.native_font = TypefaceNative;
+  api.get_native_font = textra_typeface_get_native_font;
   textra_style_t* styles[3]{};
   auto* paragraph = CreateParagraph();
   for (int i = 0; i < 3; ++i) {
@@ -359,11 +384,12 @@ void TestDistinctTypefaceHandles() {
   for (auto* style : styles) textra_style_destroy(style);
   for (int count : destroys) CHECK(count == 0);
 
-  // Query retains the latest matching native-font handle, as before.
+  // Query retains the run snapshot's handle, even when other handles expose
+  // the same native font.
   textra_style_t* queried = nullptr;
   OK(textra_paragraph_query_style(paragraph, 0, &queried));
   textra_paragraph_destroy(paragraph);
-  CHECK(destroys[0] == 1 && destroys[1] == 1 && destroys[2] == 0);
+  CHECK(destroys[0] == 0 && destroys[1] == 1 && destroys[2] == 1);
   textra_style_destroy(queried);
   for (int count : destroys) CHECK(count == 1);
 }
@@ -374,7 +400,7 @@ void TestParagraphStyleSnapshotResources() {
   int font_destroys = 0, delegate_destroys = 0;
   textra_backend_typeface_api_t api{};
   api.struct_size = sizeof(api);
-  api.version = TEXTRA_TYPEFACE_API_VERSION;
+  api.version = TEXTRA_ABI_VERSION;
   api.destroy = DestroyTypeface;
   api.font_style = TypefaceStyle;
   textra_typeface_options_t face{};
@@ -404,7 +430,7 @@ void TestParagraphStyleSnapshotResources() {
   OK(textra_paragraph_get_paragraph_style(paragraph, &text_snapshot));
   textra_run_callbacks_t callbacks{};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.measure = Measure;
   callbacks.destroy = DestroyDelegate;
   textra_run_delegate_t* delegate = nullptr;
@@ -465,7 +491,7 @@ void TestFontWeightAndShadowReset() {
   OK(textra_font_descriptor_set_font_style(descriptor, &font_style));
   textra_font_style_t queried{};
   OK(textra_font_descriptor_get_font_style(descriptor, &queried));
-  CHECK(queried.weight == tt::FontStyle::kInvisible_Weight);
+  CHECK(queried.weight == 0);
   font_style.weight = -1;
   CHECK(textra_font_descriptor_set_font_style(descriptor, &font_style) ==
         TEXTRA_STATUS_INVALID_ARGUMENT);
@@ -476,7 +502,7 @@ void TestFontWeightAndShadowReset() {
   textra_text_shadow_t shadow{0xff123456, 1, 2, 3};
   OK(textra_style_set_text_shadows(style, &shadow, 1));
   tt::Style cpp_style;
-  cpp_style.SetTextShadowList({{tt::TTColor{shadow.argb}, {1, 2}, 3}});
+  cpp_style.SetTextShadowList({{shadow.argb, 1, 2, 3}});
   OK(textra_style_set_text_shadows(style, nullptr, 0));
   cpp_style.SetTextShadowList({});
   uint32_t count = 1;
@@ -506,7 +532,7 @@ void TestEmptyShadowRange() {
   textra_text_shadow_t shadow{0xff123456, 1, 2, 3};
   OK(textra_style_set_text_shadows(style, &shadow, 1));
   tt::Style cpp_style;
-  cpp_style.SetTextShadowList({{tt::TTColor{shadow.argb}, {1, 2}, 3}});
+  cpp_style.SetTextShadowList({{shadow.argb, 1, 2, 3}});
   textra_paragraph_style_t* defaults = nullptr;
   OK(textra_paragraph_style_create(&defaults));
   OK(textra_paragraph_style_set_default_style(defaults, style));
@@ -541,10 +567,10 @@ void TestEmptyShadowRange() {
     if (count) {
       textra_text_shadow_t copied{};
       OK(textra_style_copy_text_shadows(queried, &copied, 1, &count));
-      CHECK(copied.argb == static_cast<uint32_t>(shadows[0].color_));
-      CHECK(copied.offset_x == shadows[0].offset_[0] &&
-            copied.offset_y == shadows[0].offset_[1]);
-      CHECK(copied.blur_radius == shadows[0].blur_radius_);
+      CHECK(copied.argb == static_cast<uint32_t>(shadows[0].argb));
+      CHECK(copied.offset_x == shadows[0].offset_x &&
+            copied.offset_y == shadows[0].offset_y);
+      CHECK(copied.blur_radius == shadows[0].blur_radius);
     }
     textra_style_destroy(queried);
   }
@@ -643,6 +669,7 @@ void TestSavePreservesLayoutMetrics(bool hanging) {
 }  // namespace
 
 extern "C" void test_style_regressions(void) {
+  TestTruncatedRegionRecords();
   TestZeroTextSizePreservesPresence();
   TestDefaultRegionPreservesTop();
   TestParagraphStyleCopies();

@@ -2,34 +2,28 @@
 // Licensed under the Apache License Version 2.0.
 #ifndef SRC_PORTS_NATIVE_NATIVE_HELPERS_H_
 #define SRC_PORTS_NATIVE_NATIVE_HELPERS_H_
-#include <textra/i_canvas_helper.h>
-#include <textra/i_font_manager.h>
-
-#include <memory>
-namespace ttoffice {
-namespace tttext {
-namespace native {
-FontManagerRef AndroidFontManager();
-std::unique_ptr<ICanvasHelper> AndroidCanvas(void* target,
-                                             const FontManagerRef& manager);
-TypefaceRef AndroidTypeface(const void* font, const FontManagerRef& manager);
-FontManagerRef IOSFontManager();
-std::unique_ptr<ICanvasHelper> IOSCanvas(void* target,
-                                         const FontManagerRef& manager);
-TypefaceRef IOSTypeface(const void* font, const FontManagerRef& manager);
-FontManagerRef MacOSFontManager();
-std::unique_ptr<ICanvasHelper> MacOSCanvas(void* target,
-                                           const FontManagerRef& manager);
-TypefaceRef MacOSTypeface(const void* font, const FontManagerRef& manager);
-FontManagerRef OHOSFontManager();
-std::unique_ptr<ICanvasHelper> OHOSCanvas(void* target,
-                                          const FontManagerRef& manager);
-TypefaceRef OHOSTypeface(const void* font, const FontManagerRef& manager);
-FontManagerRef LVGLFontManager();
-std::unique_ptr<ICanvasHelper> LVGLCanvas(void* target,
-                                          const FontManagerRef& manager);
-TypefaceRef LVGLTypeface(const void* font, const FontManagerRef& manager);
-}  // namespace native
-}  // namespace tttext
-}  // namespace ttoffice
+#include <textra/textra_platform.h>
+TEXTRA_EXTERN_C_BEGIN
+textra_font_manager_t* NativeAndroidFontManager(void);
+textra_canvas_t NativeAndroidCanvas(void* target,
+                                    textra_font_manager_t* manager);
+textra_typeface_t* NativeAndroidTypeface(const void* font,
+                                         textra_font_manager_t* manager);
+textra_font_manager_t* NativeIOSFontManager(void);
+textra_canvas_t NativeIOSCanvas(void* target, textra_font_manager_t* manager);
+textra_typeface_t* NativeIOSTypeface(const void* font,
+                                     textra_font_manager_t* manager);
+textra_font_manager_t* NativeMacOSFontManager(void);
+textra_canvas_t NativeMacOSCanvas(void* target, textra_font_manager_t* manager);
+textra_typeface_t* NativeMacOSTypeface(const void* font,
+                                       textra_font_manager_t* manager);
+textra_font_manager_t* NativeOHOSFontManager(void);
+textra_canvas_t NativeOHOSCanvas(void* target, textra_font_manager_t* manager);
+textra_typeface_t* NativeOHOSTypeface(const void* font,
+                                      textra_font_manager_t* manager);
+textra_font_manager_t* NativeLVGLFontManager(void);
+textra_canvas_t NativeLVGLCanvas(void* target, textra_font_manager_t* manager);
+textra_typeface_t* NativeLVGLTypeface(const void* font,
+                                      textra_font_manager_t* manager);
+TEXTRA_EXTERN_C_END
 #endif  // SRC_PORTS_NATIVE_NATIVE_HELPERS_H_

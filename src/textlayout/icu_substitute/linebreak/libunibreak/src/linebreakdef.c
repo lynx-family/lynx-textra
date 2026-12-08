@@ -32,8 +32,8 @@
  * @author  Wu Yongwei
  */
 
-#include "linebreak.h"
-#include "linebreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreakdef.h"
 
 /**
  * English-specifc data over the default Unicode rules.

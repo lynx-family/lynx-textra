@@ -4,14 +4,14 @@
 
 #include "tttext_run_delegate.h"
 
-#include <textra/i_canvas_helper.h>
+#include "src/textlayout/backend_resources.h"
 
 TTTextRunDelegate::TTTextRunDelegate(int id, float ascent, float descent,
                                      float advance)
     : id_(id), ascent_(ascent), descent_(descent), advance_(advance) {}
 
-void TTTextRunDelegate::Draw(tttext::ICanvasHelper* canvas, float x, float y) {
-  tttext::Painter painter;
+void TTTextRunDelegate::Draw(tttext::Canvas* canvas, float x, float y) {
+  textra_paint_t painter;
   canvas->DrawRunDelegate(this, x, y + ascent_, x + advance_, y + descent_,
                           &painter);
 }

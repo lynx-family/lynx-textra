@@ -5,24 +5,25 @@
 #ifndef TEXTLAYOUT_FONT_MANAGER_MINIKIN_H
 #define TEXTLAYOUT_FONT_MANAGER_MINIKIN_H
 
+#include "src/textlayout/backend_resources.h"
+
 #include <map>
 #include <memory>
 #include <string>
 #include <vector>
 
-#include "font/i_font_manager.h"
-#include "lib/FamilyVariant.h"
-#include "lib/Font.h"
-#include "lib/FontCollection.h"
-#include "lib/FontFamily.h"
-#include "lib/FontStyle.h"
-#include "lib/LayoutPieces.h"
-#include "lib/LocaleList.h"
-#include "lib/MinikinFont.h"
-#include "lib/MinikinPaint.h"
-#include "lib/Range.h"
-#include "macro.h"
-#include "tt_shaper.h"
+#include "src/ports/shaper/minikin/lib/FamilyVariant.h"
+#include "src/ports/shaper/minikin/lib/Font.h"
+#include "src/ports/shaper/minikin/lib/FontCollection.h"
+#include "src/ports/shaper/minikin/lib/FontFamily.h"
+#include "src/ports/shaper/minikin/lib/FontStyle.h"
+#include "src/ports/shaper/minikin/lib/LayoutPieces.h"
+#include "src/ports/shaper/minikin/lib/LocaleList.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/MinikinPaint.h"
+#include "src/ports/shaper/minikin/lib/Range.h"
+#include "src/textlayout/macro.h"
+#include "src/textlayout/tt_shaper.h"
 
 using namespace ttoffice;
 // TODO: performance issues need to be optimized
@@ -41,7 +42,7 @@ class Shaper_Minikin : public TTShaper {
   ~Shaper_Minikin();
 
  public:
-  const ITypefaceHelper* GetFontById(uint32_t glyph_id) const override;
+  const Typeface* GetFontById(uint32_t glyph_id) const override;
   void ProcessBidirection(const TTParagraph* paragraph) override;
   void PreProcessParagraph(const TTParagraph* paragraph) override;
 

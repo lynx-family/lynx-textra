@@ -6,8 +6,8 @@
 #define DEMOS_DARWIN_IOS_TEXTLAYOUTDEMO_LYNXTEXTRADEMO_LYNXTEXTRADEMO_TTTEXTVIEW_H_
 
 #import <UIKit/UIKit.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/i_canvas_helper.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -16,7 +16,7 @@ using namespace tttext;
 @interface TTTextView : UIView
 
 + (void)TestWithId:(int32_t)id
-          onCanvas:(ICanvasHelper*)canvas
+          onCanvas:(Canvas*)canvas
     fontCollection:(FontmgrCollection*)font_collection;
 @end
 

@@ -35,22 +35,16 @@ No Skity C++ SDK objects cross that boundary.
 The C API adapters retain imported typefaces and borrow host canvas handles.
 The alpha.7 C API has no custom logger registration entry point, so the Android
 host no longer installs its C++ logger callbacks. Host JNI/renderer logs remain.
-alpha.7 provides cached/uncached CTFontRef import and the adapters use it.
-The reverse `skity_typeface -> CTFontRef` operation is still missing from the C
-API. Full SKITY_CORETEXT manager/typeface initializers therefore return
-UNSUPPORTED without acquiring inputs; canvas callbacks remain usable. The
-standalone full-backend test exits 77 (skip) for this explicit dependency gap.
-No font is reconstructed by family name and no C++ SDK bridge is used.
+Skity/CoreText font callbacks use Skity's C++ SDK for CTFontRef import/export
+behind C entry points. Link the optional `textra_capi_skity_coretext` bridge
+implementation when using those font initializers. Ordinary Skity callbacks
+can still use the C SDK. No Textra C++ factory is published.
 
-Both C API host adapters share one implementation for drawing, matching and
-metrics. The C++ adapters under `public/textra/platform/skity` remain unchanged
-and continue using Skity's C++ SDK. Ordinary macOS demos and image/gradient tests
-retain that C++ path. Their explicit C API demo mode renders to a C API software
-bitmap and presents an owned image through the existing C++ GPU canvas, since
-this SDK exposes no C/C++ canvas-handle conversion. Android's C API host uses
-Textra's existing callback factories for its C++ layout/draw interfaces.
-Obsolete Android sources outside src/main/jni are removed; CMake compiles only
-the migrated src/main/jni sources.
+The supported platform adapters are the C callback headers under
+`public/textra/platform`. Textra's former C++ platform factories have been
+removed; no Textra C++ fallback or compatibility factory is published. Legacy
+C++ demo/adapter tests are not the acceptance path for the C API SDK.
+
 
 Compared with v1.0.0, alpha.6 changes the Inter rendering used by
 `font_collection.png` and `align_with_bbox.png`. Their reviewed baselines are

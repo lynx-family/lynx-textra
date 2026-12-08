@@ -1,30 +1,29 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
-#include <textra/capi/platform/textra_capi_skity.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include <textra/platform/skity/skity_canvas_helper.h>
+#include <textra/platform/skity/skity_font_manager.h>
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/text_layout.h"
 
 #include "android_skity_render.hpp"
+#include "demos/skity/cpp_font_manager.h"
 
 using namespace tttext;
 class AndroidGLExample : public Renderer {
  public:
   AndroidGLExample() {
-    textra_font_manager_options_t options{};
-    options.struct_size = sizeof(options);
-    if (textra_skity_font_manager_callbacks_initialize(&options)) return;
-    font_manager_ =
-        PlatformHelper::CreateFontManager(options, RenderingBackend::kSkity);
-    collection_.SetDefaultFontManager(font_manager_);
+    auto font_manager = textra_demo::CreateCppSkityFontManager(
+        skity::FontManager::RefDefault());
+    collection_.SetDefaultFontManager(std::move(font_manager));
     text_layout_ =
         std::make_unique<TextLayout>(&collection_, RenderingBackend::kSkity);
     paragraph_ = Paragraph::Create();
-    Style style;
-    style.SetFontDescriptor({{""}, FontStyle::Normal(), 0});
-    style.SetForegroundColor(TTColor::BLACK);
+    ttoffice::tttext::Style style;
+    style.SetFontDescriptor(DefaultFontDescriptor());
+    style.SetForegroundColor(TEXTRA_COLOR_BLACK);
     style.SetTextSize(60);
     paragraph_->AddTextRun(&style, "第11章, test font weight, 😄🇨🇳");
     auto region = std::make_unique<LayoutRegion>(1000, 1000);
@@ -34,12 +33,8 @@ class AndroidGLExample : public Renderer {
   ~AndroidGLExample() override = default;
 
  protected:
-  void onDraw(skity_canvas canvas) override {
-    textra_canvas_options_t options{};
-    options.struct_size = sizeof(options);
-    options.native_canvas = canvas;
-    if (textra_skity_canvas_callbacks_initialize(&options)) return;
-    auto canvas_helper = PlatformHelper::CreateCanvasHelper(options);
+  void onDraw(skity::Canvas* canvas) override {
+    auto canvas_helper = CreateSkityCanvas(canvas);
     if (region_ && canvas_helper) {
       LayoutDrawer drawer(canvas_helper.get());
       drawer.DrawLayoutPage(region_.get());
@@ -47,10 +42,9 @@ class AndroidGLExample : public Renderer {
   }
 
  private:
-  TTTextContext context_;
-  std::unique_ptr<TextLayout> text_layout_;
-  FontManagerRef font_manager_;
+  textra_text_context_t context_ = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   FontmgrCollection collection_;
+  std::unique_ptr<TextLayout> text_layout_;
   std::unique_ptr<Paragraph> paragraph_;
   std::unique_ptr<LayoutRegion> region_;
 };

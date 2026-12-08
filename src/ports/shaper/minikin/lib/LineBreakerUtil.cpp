@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "LineBreakerUtil.h"
+#include "src/ports/shaper/minikin/lib/LineBreakerUtil.h"
 
 namespace minikin {
 

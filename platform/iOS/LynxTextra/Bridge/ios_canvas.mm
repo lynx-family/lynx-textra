@@ -1,52 +1,46 @@
 // Copyright 2025 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
-
 #include "ios_canvas.h"
 
-#include "ios_layout_drawer_listener.h"
-#include "ios_run_delegate.h"
-IOSCanvas::IOSCanvas() {
-  context_ = UIGraphicsGetCurrentContext();
-  run_delegate_drawer_ = nullptr;
+namespace {
+struct IOSCanvasState {
+  textra_canvas_t canvas{};
+  textra_backend_canvas_api_t callbacks{};
+  void(TEXTRA_CALL* native_destroy)(void*, void*) = nullptr;
+  void* native_userdata = nullptr;
+  id<TTTextDrawerDelegate> drawer;
+};
+void TEXTRA_CALL DestroyIOSCanvasState(void* userdata, void* native_canvas) {
+  auto* state = static_cast<IOSCanvasState*>(userdata);
+  if (state->native_destroy)
+    state->native_destroy(state->native_userdata, native_canvas);
+  delete state;
 }
-IOSCanvas::IOSCanvas(CGContextRef context)
-    : IOSCanvasBase(context), run_delegate_drawer_(nullptr) {}
-IOSCanvas::IOSCanvas(CGContextRef context, id<TTTextDrawerDelegate> drawer)
-    : IOSCanvasBase(context), run_delegate_drawer_(drawer) {}
-IOSCanvas::~IOSCanvas() = default;
-void IOSCanvas::DrawRunDelegate(const RunDelegate* run_delegate, float left,
-                                float top, float right, float bottom,
-                                TTPainter* painter) {
-  if (!CheckValide()) return;
-  auto* ios_run_delegate = (IOSRunDelegate*)run_delegate;
-  if (run_delegate_drawer_ == nullptr) {
-    TTTextRunDelegateImpl* impl =
-        (TTTextRunDelegateImpl*)ios_run_delegate->GetRunDelegate();
-    UIImage* image = (UIImage*)impl.GetAttachment;
-    CGRect rect = CGRectMake(0, 0, right - left, bottom - top);
-    CGContextSaveGState(context_);
-    CGContextTranslateCTM(context_, 0, rect.size.height);
-    CGContextScaleCTM(context_, image.size.width / rect.size.width,
-                      -image.size.height / rect.size.height);
-    CGContextDrawImage(context_, rect, image.CGImage);
-    CGContextRestoreGState(context_);
-  } else {
-    // The rect passed here is the absolute rect relative to the screen
-    CGRect rect = CGRectMake(left, top, right - left, bottom - top);
-    [run_delegate_drawer_ DrawRunDelegate:ios_run_delegate->GetRunDelegate()
-                                   InRect:rect];
-  }
-  CGContextResetClip(context_);
+}  // namespace
+
+void DestroyIOSCanvas(textra_canvas_t* canvas) {
+  if (canvas && TEXTRA_CANVAS_CALLBACK(canvas, destroy))
+    canvas->callbacks->destroy(canvas->userdata, canvas->native_canvas);
 }
-void IOSCanvas::DrawBackgroundDelegate(const RunDelegate* run_delegate,
-                                       TTPainter* painter) {
-  if (!CheckValide()) return;
-  auto* ios_run_delegate = (IOSRunDelegate*)run_delegate;
-  if (run_delegate_drawer_ != nullptr) {
-    [run_delegate_drawer_
-        DrawBackgroundDelegate:ios_run_delegate->GetRunDelegate()];
-  }
-  CGContextResetClip(context_);
+
+IOSCanvasOwner CreateIOSCanvas(CGContextRef context,
+                               id<TTTextDrawerDelegate> drawer) {
+  auto state = std::make_unique<IOSCanvasState>();
+  state->canvas.struct_size = sizeof(state->canvas);
+  state->canvas.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  state->canvas.native_canvas = context;
+  if (textra_native_canvas_callbacks_initialize(&state->canvas) !=
+      TEXTRA_STATUS_OK)
+    return {nullptr, DestroyIOSCanvas};
+  state->drawer = drawer;
+  state->callbacks = *state->canvas.callbacks;
+  state->native_destroy = state->callbacks.destroy;
+  state->native_userdata = state->canvas.userdata;
+  state->callbacks.destroy = DestroyIOSCanvasState;
+  state->canvas.callbacks = &state->callbacks;
+  state->canvas.userdata = state.get();
+  state->canvas.delegate_userdata = (__bridge void*)drawer;
+  auto* canvas = &state.release()->canvas;
+  return {canvas, DestroyIOSCanvas};
 }
-void IOSCanvas::DrawBlockRegion(textlayout::BlockRegion* block) {}

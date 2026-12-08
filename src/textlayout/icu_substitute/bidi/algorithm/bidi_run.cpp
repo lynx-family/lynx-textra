@@ -9,4 +9,4 @@
 // Modifications 2021 The Lynx Authors.
 // Modifications licensed under the same terms as the original ICU license.
 
-#include "bidi_run.h"
+#include "src/textlayout/icu_substitute/bidi/algorithm/bidi_run.h"

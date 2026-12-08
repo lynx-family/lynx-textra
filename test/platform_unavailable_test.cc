@@ -2,10 +2,12 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 // Without shaper implementation definitions every backend is unavailable.
-#include <textra/platform_helper.h>
-
 #include <cstdio>
 #include <cstdlib>
+
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 
 #define CHECK(condition)            \
   do {                              \
@@ -13,7 +15,6 @@
   } while (0)
 
 int main() {
-  using ttoffice::tttext::PlatformHelper;
   using ttoffice::tttext::RenderingBackend;
   for (auto platform :
        {RenderingBackend::kAndroid, RenderingBackend::kIOS,
@@ -23,7 +24,8 @@ int main() {
         RenderingBackend::kIOSSelfRendering,
         RenderingBackend::kMacOSSelfRendering, static_cast<RenderingBackend>(0),
         static_cast<RenderingBackend>(999)}) {
-    CHECK(!PlatformHelper::IsBackendAvailable(platform));
+    CHECK(!IsRenderingBackendAvailable(
+        static_cast<textra_rendering_backend_t>(platform)));
   }
   std::puts("Disabled shaping backends are unavailable");
 }

@@ -5,8 +5,9 @@
 #include <algorithm>
 #include <memory>
 
-#include "src/capi/textra_canvas_proxy.h"
+#include "src/capi/textra_canvas_internal.h"
 #include "src/capi/textra_internal.h"
+#include "src/textlayout/backend_resources.h"
 
 using namespace textra_capi;
 
@@ -31,15 +32,17 @@ textra_status_t Draw(textra_layout_drawer* drawer,
         (range->start > range->end || range->end > line->GetCharCount()))
       return TEXTRA_STATUS_OUT_OF_RANGE;
   }
-  OperationScope scope(drawer->canvas.get());
+  OperationScope scope;
   if (region) scope.local.drawing_regions.push_back(region);
-  CanvasProxy canvas(drawer->canvas->impl.get());
+  auto& canvas = *drawer->canvas;
   tt::LayoutDrawer impl(&canvas);
   impl.SetListener(&drawer->listener);
-  canvas.StartPaint();
+  if (auto callback = TEXTRA_CANVAS_CALLBACK(&canvas, start_paint))
+    Fail(callback(canvas.native_canvas));
   if (p) {
     if (!impl.DrawSingleLine(*p->impl, x, y)) {
-      canvas.EndPaint();
+      if (auto callback = TEXTRA_CANVAS_CALLBACK(&canvas, end_paint))
+        Fail(callback(canvas.native_canvas));
       return TEXTRA_STATUS_INVALID_STATE;
     }
   } else if (line) {
@@ -47,13 +50,18 @@ textra_status_t Draw(textra_layout_drawer* drawer,
                       range ? range->end : line->GetCharCount());
   } else {
     if (translate_region) {
-      canvas.Save();
-      canvas.Translate(x, y);
+      if (auto callback = TEXTRA_CANVAS_CALLBACK(&canvas, save))
+        Fail(callback(canvas.native_canvas));
+      if (auto callback = TEXTRA_CANVAS_CALLBACK(&canvas, translate))
+        Fail(callback(canvas.native_canvas, x, y));
     }
     impl.DrawLayoutPage(&*region->impl);
-    if (translate_region) canvas.Restore();
+    if (translate_region)
+      if (auto callback = TEXTRA_CANVAS_CALLBACK(&canvas, restore))
+        Fail(callback(canvas.native_canvas));
   }
-  canvas.EndPaint();
+  if (auto callback = TEXTRA_CANVAS_CALLBACK(&canvas, end_paint))
+    Fail(callback(canvas.native_canvas));
   return scope.local.error;
 }
 }  // namespace
@@ -74,20 +82,19 @@ textra_layout_drawer_create(const textra_layout_drawer_options_t* options,
       static_cast<const textra_layout_drawer_callbacks_t*>(nullptr));
   if (table) {
     if (!ValidStruct(table)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-    if (TEXTRA_READ(table, version, uint32_t{0}) != 1)
+    if (TEXTRA_READ(table, version, uint32_t{0}) != TEXTRA_ABI_VERSION)
       return TEXTRA_STATUS_UNSUPPORTED;
     value->callbacks.struct_size = sizeof(value->callbacks);
-    value->callbacks.version = 1;
+    value->callbacks.version = TEXTRA_ABI_VERSION;
     value->callbacks.resolve_color = TEXTRA_READ(
         table, resolve_color, decltype(table->resolve_color){nullptr});
     value->callbacks.destroy =
         TEXTRA_READ(table, destroy, decltype(table->destroy){nullptr});
   }
   value->userdata = TEXTRA_READ(options, userdata, static_cast<void*>(nullptr));
-  textra_canvas_t* canvas = nullptr;
-  auto status = textra_canvas_create(canvas_options, &canvas);
-  if (status) return status;
-  value->canvas = Ref<textra_canvas>::Adopt(canvas);
+  auto status = ValidateCanvas(canvas_options);
+  if (status != TEXTRA_STATUS_OK) return status;
+  value->canvas = const_cast<textra_canvas_t*>(canvas_options);
   value->adopted = true;
   *out_drawer = value.release();
   return TEXTRA_STATUS_OK;
@@ -118,18 +125,15 @@ textra_status_t TEXTRA_CALL textra_layout_drawer_draw_single_line(
 
 textra_status_t TEXTRA_CALL textra_canvas_get_native_context(
     const textra_canvas_t* canvas, textra_rendering_backend_t* out_backend,
-    void** out_native_canvas, void** out_userdata) {
-  if (!out_backend || !out_native_canvas || !out_userdata)
-    return TEXTRA_STATUS_INVALID_ARGUMENT;
+    void** out_native_canvas) {
+  if (!out_backend || !out_native_canvas) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_backend = 0;
   *out_native_canvas = nullptr;
-  *out_userdata = nullptr;
   if (!canvas) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (!operation || operation->delegate_canvas != canvas)
     return TEXTRA_STATUS_INVALID_STATE;
   *out_backend = canvas->backend;
   *out_native_canvas = canvas->native_canvas;
-  *out_userdata = canvas->userdata;
   return TEXTRA_STATUS_OK;
 }
 
@@ -152,12 +156,15 @@ textra_status_t TEXTRA_CALL textra_canvas_draw_region(
   // clears the ordinary operation guard or starts/ends host painting twice.
   auto* previous_delegate = operation->delegate_canvas;
   operation->delegate_canvas = nullptr;
-  CanvasProxy proxy(canvas->impl.get());
+  auto& proxy = *canvas;
   tt::LayoutDrawer drawer(&proxy);
-  proxy.Save();
-  proxy.Translate(x, y);
+  if (auto callback = TEXTRA_CANVAS_CALLBACK(&proxy, save))
+    Fail(callback(proxy.native_canvas));
+  if (auto callback = TEXTRA_CANVAS_CALLBACK(&proxy, translate))
+    Fail(callback(proxy.native_canvas, x, y));
   drawer.DrawLayoutPage(&*region->impl);
-  proxy.Restore();
+  if (auto callback = TEXTRA_CANVAS_CALLBACK(&proxy, restore))
+    Fail(callback(proxy.native_canvas));
   regions.pop_back();
   operation->delegate_canvas = previous_delegate;
   return operation->error;

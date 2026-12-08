@@ -8,25 +8,25 @@ shared_library("lynxtextra") {
   output_name = "lynxtextra"
   deps = [ "../../../src:capi" ]
   libs = [
-    "libace_napi.z.so",
-    "libace_ndk.z.so",
-    "libnative_drawing.so",
-    "libnative_display_manager.so",
+    "ace_napi.z",
+    "ace_ndk.z",
+    "native_drawing",
+    "native_display_manager",
   ]
   include_dirs = [ "src/main/cpp/include" ]
   sources = [
-    "src/main/cpp/arkui_base_node.h",
-    "src/main/cpp/arkui_node.h",
-    "src/main/cpp/harmony_run_delegate.h",
-    "src/main/cpp/i_document_view.h",
+    "src/main/cpp/include/arkui_base_node.h",
+    "src/main/cpp/include/arkui_node.h",
+    "src/main/cpp/include/harmony_run_delegate.h",
+    "src/main/cpp/include/i_document_view.h",
+    "src/main/cpp/include/native_module.h",
+    "src/main/cpp/include/native_paragraph.h",
+    "src/main/cpp/include/native_text_node.h",
+    "src/main/cpp/include/tt_text_view.h",
     "src/main/cpp/napi_init.cc",
-    "src/main/cpp/native_module.h",
     "src/main/cpp/native_paragraph.cc",
-    "src/main/cpp/native_paragraph.h",
     "src/main/cpp/native_text_node.cc",
-    "src/main/cpp/native_text_node.h",
     "src/main/cpp/tt_text_view.cc",
-    "src/main/cpp/tt_text_view.h",
   ]
   ldflags = [
     "-fuse-ld=lld",

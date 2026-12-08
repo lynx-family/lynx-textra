@@ -4,15 +4,6 @@
 
 #ifndef SRC_TEXTLAYOUT_TT_SHAPER_H_
 #define SRC_TEXTLAYOUT_TT_SHAPER_H_
-
-#include <textra/font_info.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/i_typeface_helper.h>
-#include <textra/layout_definition.h>
-#include <textra/macro.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
-
 #include <array>
 #include <memory>
 #include <string>
@@ -20,17 +11,26 @@
 #include <utility>
 #include <vector>
 
+#include "src/capi/textra_text_context_internal.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/macro.h"
+#include "src/textlayout/shape_style.h"
+#include "src/textlayout/text_layout.h"
+
 namespace ttoffice {
 namespace tttext {
 class ShapeResult;
 class ShapeKey;
 class ShapeCache;
 class ShapeStyle;
-class StyleImpl;
+class Style;
 class TTShaper {
  public:
   TTShaper() noexcept = delete;
-  explicit TTShaper(FontmgrCollection font_collection) noexcept;
+  explicit TTShaper(FontmgrCollection& font_collection) noexcept;
   virtual ~TTShaper();
   TTShaper(const TTShaper& other) = delete;
   void operator=(const TTShaper& other) = delete;
@@ -45,8 +45,8 @@ class TTShaper {
   const FontmgrCollection& GetFontCollection() const noexcept {
     return font_collection_;
   }
-  virtual void SetContext(TTTextContext& context) { context_ = &context; }
-  virtual void ProcessShapeStyleTransform(StyleImpl& style) {}
+  virtual void SetContext(textra_text_context_t& context) { context_ = &context; }
+  virtual void ProcessShapeStyleTransform(textra_style_t& style) {}
   virtual void ProcessBidirection(const char32_t* text, uint32_t length,
                                   WriteDirection write_direction,
                                   uint32_t* visual_map, uint32_t* logical_map,
@@ -58,87 +58,18 @@ class TTShaper {
 
  protected:
   RenderingBackend backend_ = RenderingBackend::kInvalid;
-  FontmgrCollection font_collection_;
-  TTTextContext* context_;
+  FontmgrCollection& font_collection_;
+  textra_text_context_t* context_;
 };
 
-class ShapeStyle {
-  friend std::hash<ShapeStyle>;
-
- public:
-  ShapeStyle() : hash_(UpdateHash()) {}
-
-  ShapeStyle(const FontDescriptor& font_descriptor, float font_size)
-      : font_descriptor_(font_descriptor),
-        font_size_(font_size),
-        hash_(UpdateHash()) {}
-
- public:
-  const FontDescriptor& GetFontDescriptor() const { return font_descriptor_; }
-  float GetFontSize() const { return font_size_; }
-  void SetFontDescriptor(const FontDescriptor& font_descriptor) {
-    font_descriptor_ = font_descriptor;
-    hash_ = UpdateHash();
-  }
-
- private:
-  std::size_t UpdateHash() const {
-    std::size_t seed = 0;
-    const auto hash_combine = [&seed](size_t value) {
-      seed ^= value + 0x9e3779b9 + (seed << 6) + (seed >> 2);
-    };
-    for (const auto& font_family : font_descriptor_.font_family_list_) {
-      hash_combine(std::hash<std::string>()(font_family));
-    }
-    for (const auto& [tag, value] : font_descriptor_.font_feature_settings_) {
-      hash_combine(std::hash<std::string_view>()(std::string_view(tag, 4)));
-      hash_combine(std::hash<int32_t>()(value));
-    }
-    hash_combine(std::hash<uint64_t>()(font_descriptor_.platform_font_));
-    hash_combine(std::hash<int32_t>()(font_descriptor_.font_style_.Value()));
-    hash_combine(std::hash<float>()(font_size_));
-    return seed;
-  }
-
- public:
-  bool operator==(const ShapeStyle& o) const {
-    TTASSERT(hash_ == UpdateHash());
-    TTASSERT(o.hash_ == o.UpdateHash());
-    return hash_ == o.hash_ && font_descriptor_ == o.font_descriptor_ &&
-           font_size_ == o.font_size_;
-  }
-  std::size_t operator()(const ShapeStyle& k) const {
-    TTASSERT(hash_ == UpdateHash());
-    return hash_;
-  }
-
- private:
-  FontDescriptor font_descriptor_{};
-  float font_size_ = 0;
-  std::size_t hash_ = 0;
-};
-}  // namespace tttext
-}  // namespace ttoffice
-
-namespace std {
-template <>
-struct hash<tttext::ShapeStyle> {
-  size_t operator()(const tttext::ShapeStyle& record) const noexcept {
-    return record.hash_;
-  }
-};
-}  // namespace std
-
-namespace ttoffice {
-namespace tttext {
 class ShapeKey {
   friend std::hash<const ShapeKey>;
   friend std::hash<ShapeKey>;
 
  public:
   ShapeKey() : text_(), style_(), rtl_(false), hash_(UpdateHash()) {}
-  ShapeKey(const char32_t* text, uint32_t length, FontDescriptor&& p_font_list,
-           float font_size, bool rtl)
+  ShapeKey(const char32_t* text, uint32_t length,
+           const FontDescriptor& p_font_list, float font_size, bool rtl)
       : text_(text, length),
         style_(std::move(p_font_list), font_size),
         rtl_(rtl),
@@ -205,6 +136,7 @@ class PlatformShapingResultReader {
   virtual float ReadPositionY(uint32_t idx) const { return 0; }
   virtual uint32_t ReadIndices(uint32_t idx) const = 0;
   virtual TypefaceRef ReadFontId(uint32_t idx) const = 0;
+  virtual FontRef ReadFont(uint32_t idx) const { return nullptr; }
 };
 
 class ShapeResult {
@@ -230,12 +162,12 @@ class ShapeResult {
   const float* Positions(const uint32_t& idx) const {
     return position_[idx].data();
   }
-  const TypefaceRef& Font(const uint32_t& glyph_idx) const {
+  const FontRef& Font(const uint32_t& glyph_idx) const {
     return font_[glyph_idx];
   }
-  const TypefaceRef& FontByCharId(const uint32_t& char_idx) const {
+  const FontRef& FontByCharId(const uint32_t& char_idx) const {
     if (font_.empty()) {
-      static const TypefaceRef no_font;
+      static const FontRef no_font;
       return no_font;
     }
     auto glyph_pos = CharToGlyph(char_idx);
@@ -253,7 +185,8 @@ class ShapeResult {
                : static_cast<uint32_t>(c2glyph_indices_.size());
   }
   bool IsRTL() const { return is_rtl_; }
-  void AppendPlatformShapingResult(const PlatformShapingResultReader& reader);
+  void AppendPlatformShapingResult(const PlatformShapingResultReader& reader,
+                                   float font_size = 24);
   void ReserveGlyphCount(const uint32_t& glyph_count) {
     glyphs_.resize(glyph_count);
     font_.resize(glyph_count);
@@ -267,7 +200,7 @@ class ShapeResult {
  private:
   bool is_rtl_ = false;
   std::vector<GlyphID> glyphs_;
-  std::vector<TypefaceRef> font_;               // size equal to glyph count
+  std::vector<FontRef> font_;                   // size equal to glyph count
   std::vector<std::array<float, 2>> advances_;  // size equal to char count
   std::vector<std::array<float, 2>> position_;  // size equal to char count
   std::vector<uint32_t> c2glyph_indices_;       // size equal to char count

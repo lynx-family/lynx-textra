@@ -2,17 +2,17 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-
 #ifndef SRC_PORTS_SHAPER_MINIKIN_FONT_HELPER_
 #define SRC_PORTS_SHAPER_MINIKIN_FONT_HELPER_
 
-#include "i_typeface_helper.h"
-#include "shaper/minikin/lib/MinikinFont.h"
+#include "src/textlayout/backend_resources.h"
+
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
 
 namespace minikin {
 class FontHelper : public MinikinFont {
  public:
-  explicit FontHelper(std::shared_ptr<ttoffice::ITypefaceHelper> typeface);
+  explicit FontHelper(std::shared_ptr<ttoffice::Typeface> typeface);
   ~FontHelper() override;
 
   // MinikinFont overrides.
@@ -32,13 +32,13 @@ class FontHelper : public MinikinFont {
   }
 
  public:
-  std::shared_ptr<ttoffice::ITypefaceHelper> GetTypeface() const;
+  std::shared_ptr<ttoffice::Typeface> GetTypeface() const;
   uint16_t UnicodeToGlyph(uint32_t codepoint,
                           uint32_t variationSelector) const override;
   void GetFontInfo(TTFontInfo& info, float font_size) const override;
 
  private:
-  std::shared_ptr<ttoffice::ITypefaceHelper> typeface_;
+  std::shared_ptr<ttoffice::Typeface> typeface_;
   std::vector<minikin::FontVariation> axes_;
 };
 }  // namespace minikin

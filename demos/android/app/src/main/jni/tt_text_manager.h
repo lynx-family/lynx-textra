@@ -5,17 +5,16 @@
 #ifndef DEMOS_ANDROID_APP_SRC_MAIN_JNI_TT_TEXT_MANAGER_H_
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_TT_TEXT_MANAGER_H_
 
-#include <textra/font_info.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/i_canvas_helper.h>
-#include <textra/i_font_manager.h>
-#include <textra/icu_wrapper.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/paragraph_style.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/icu_wrapper.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/paragraph_style.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include <memory>
 
@@ -29,16 +28,16 @@ class TTTextManager {
   void CreateParagraph();
   void AddText(const char* content, float font_size, uint32_t color);
   LayoutRegion* LayoutContent(float height);
-  FontManagerRef GetDefaultFontManager() {
+  FontManager* GetDefaultFontManager() {
     return font_collection_.GetDefaultFontManager();
   }
   LayoutRegion* GetRetgion() { return region_.get(); }
 
  private:
-  std::unique_ptr<Paragraph> paragraph;
-  std::unique_ptr<TextLayout> layout_;
-  std::unique_ptr<TTTextContext> context_;
   FontmgrCollection font_collection_;
+  std::unique_ptr<TextLayout> layout_;
+  std::unique_ptr<Paragraph> paragraph;
+  std::unique_ptr<textra_text_context_t> context_;
   std::unique_ptr<LayoutRegion> region_;
 };
 

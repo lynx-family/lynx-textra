@@ -9,6 +9,7 @@
 #include <textra/platform/skia/skia_typeface_helper.h>
 
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
+#include <textra/textra.h>
 namespace glapp {
 GLAppDemoSkia::~GLAppDemoSkia() {}
 
@@ -43,12 +44,19 @@ void GLAppDemoSkia::OnStart() {
 }
 void GLAppDemoSkia::OnUpdate(float elapsed_time) {
   GLApp::OnUpdate(elapsed_time);
-  SkiaCanvasHelper canvas(GetCanvas());
+  auto canvas = CreateSkiaCanvas(GetCanvas());
   ParagraphTest paragraph_test;
   auto font_mgr = SkFontMgr::RefDefault();
-  auto emoji_typeface = font_mgr->makeFromFile(EMOJI_FONT_PATH);
+  auto emoji_typeface = ([&] {
+    auto* source = font_mgr.get();
+    void* face = nullptr;
+    auto status = source->callbacks.make_from_file(
+        source->userdata, source->native_manager, EMOJI_FONT_PATH, &face);
+    return ttoffice::tttext::AdoptTypefaceRef(
+        textra_font_manager_adopt_typeface(source, face, status));
+  }());
   paragraph_test.TestTTParagraph(
-      &canvas,
+      canvas.get(),
       "💀🫱🏿‍🫲🏻🌴🐢🐐🍄⚽🫧👑📸👀🚨🏡🕊"
       "️"
       "🏆"

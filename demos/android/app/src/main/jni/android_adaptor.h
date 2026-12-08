@@ -4,8 +4,9 @@
 
 #ifndef DEMOS_ANDROID_APP_SRC_MAIN_JNI_ANDROID_ADAPTOR_H_
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_ANDROID_ADAPTOR_H_
-#include <textra/painter.h>
-#include <textra/run_delegate.h>
+#include <textra/textra.h>
+#include "src/textlayout/backend_resources.h"
+
 /**
  * A concrete implementation of LayoutObject for Mac platform
  * Mainly responds to external calls, returns the size of the object,
@@ -22,7 +23,7 @@ class ImageObject : public TTRunDelegate {
   float GetDescent() const override { return 0; }
   float GetAdvance() const override { return w_; }
   void Layout() override {}
-  void Draw(ttoffice::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(ttoffice::Canvas* canvas, float x, float y) override {
     TTPainter painter;
     painter.SetColor(0xFF00FF00);
     painter.SetFillStyle(ttoffice::FillStyle::kStrokeAndFill);
@@ -45,13 +46,14 @@ class TestShape : public ttoffice::RunDelegate {
   float GetAscent() const override { return -height_; }
   float GetDescent() const override { return 0; }
   float GetAdvance() const override { return width_; }
-  void Draw(ttoffice::ICanvasHelper* canvas, float x, float y) override {
+  void Draw(ttoffice::Canvas* canvas, float x, float y) override {
     auto paint = std::make_unique<TTPainter>();
     paint->SetFillStyle(ttoffice::FillStyle::kFill);
     paint->SetColor(0xFF00FF00);
     float left = 0;
     float top = 0;
-    canvas->DrawRect(left, top, left + width_, top + height_, paint.get());
+    ttoffice::tttext::CanvasDrawRect(canvas, left, top, left + width_,
+                                     top + height_, paint.get());
   }
 };
 #endif  // DEMOS_ANDROID_APP_SRC_MAIN_JNI_ANDROID_ADAPTOR_H_

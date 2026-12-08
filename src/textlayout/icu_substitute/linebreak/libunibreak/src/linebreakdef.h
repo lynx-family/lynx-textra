@@ -52,7 +52,7 @@
 #ifndef LINEBREAKDEF_H
 #define LINEBREAKDEF_H
 
-#include "unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
 
 /**
  * Line break classes.  This is a mapping of Table 1 of Unicode

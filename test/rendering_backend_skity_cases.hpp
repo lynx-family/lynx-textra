@@ -7,7 +7,7 @@
 #define TEST_RENDERING_BACKEND_SKITY_CASES_HPP_
 
 #include <CoreText/CoreText.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -16,6 +16,8 @@
 
 #include "demos/capi/skity_capi_utils.hpp"
 #include "src/capi/textra_internal.h"
+#include "src/textlayout/backend_resources.h"
+#include "test/capi/canvas_operations_test_support.h"
 
 #define CHECK(condition)                                                   \
   do {                                                                     \
@@ -39,20 +41,21 @@ inline void RunSkityCanvasCallbacksTest(
   textra_canvas_options_t options{};
   options.struct_size = sizeof(options);
   options.native_canvas = native.get();
-  options.userdata = &userdata;
+  options.delegate_userdata = &userdata;
   options.flags = 1;
   CHECK(initialize(&options) == TEXTRA_STATUS_INVALID_ARGUMENT);
   CHECK(options.native_canvas == native.get() && options.backend == 0);
   options.flags = 0;
   CHECK(initialize(&options) == TEXTRA_STATUS_OK);
-  CHECK(options.native_canvas == native.get() && options.userdata == &userdata);
+  CHECK(options.native_canvas == native.get() &&
+        options.delegate_userdata == &userdata);
   CHECK(options.backend == backend && options.callbacks);
   CHECK(initialize(&options) == TEXTRA_STATUS_OK);
   std::memset(static_cast<uint8_t*>(skity_bitmap_get_pixels(bitmap.get())), 0,
               skity_bitmap_get_row_bytes(bitmap.get()) *
                   skity_bitmap_get_height(bitmap.get()));
-  CHECK(options.callbacks->draw_color(options.userdata, options.native_canvas,
-                                      0xffff0000u) == TEXTRA_STATUS_OK);
+  CHECK(options.callbacks->draw_color(options.native_canvas, 0xffff0000u) ==
+        TEXTRA_STATUS_OK);
   CHECK(static_cast<uint8_t*>(skity_bitmap_get_pixels(bitmap.get()))[0] ||
         static_cast<uint8_t*>(skity_bitmap_get_pixels(bitmap.get()))[3]);
   for (int i = 0; i < 2; ++i) {
@@ -100,13 +103,16 @@ inline int RunSkityBackendTest(
   textra_font_descriptor_t* descriptor = nullptr;
   OK(textra_font_descriptor_create(&descriptor));
   OK(textra_font_descriptor_set_typeface(descriptor, &fo));
-  auto face = descriptor->typeface.get();
+  auto face = descriptor->typeface;
   auto engine_manager = layout->fonts.GetDefaultFontManager();
-  const void* token = engine_manager->getPlatformFontFromTypeface(face->impl);
+  const void* token = const_cast<void*>(
+      textra_font_manager_get_native_font(engine_manager.get(), face));
   CHECK(token);
-  auto roundtrip = engine_manager->createTypefaceFromPlatformFont(token);
+  auto roundtrip = ttoffice::tttext::AdoptTypefaceRef(
+      textra_font_manager_get_typeface_from_native(engine_manager.get(),
+                                                   token));
   CHECK(roundtrip);
-  if (backend == TEXTRA_RENDERING_BACKEND_SKITY) CHECK(roundtrip == face->impl);
+  if (backend == TEXTRA_RENDERING_BACKEND_SKITY) CHECK(roundtrip.get() == face);
   textra_style_t* style = nullptr;
   OK(textra_style_create(&style));
   OK(textra_style_set_font_descriptor(style, descriptor));
@@ -131,6 +137,7 @@ inline int RunSkityBackendTest(
   OK(initialize_canvas(&co));
   textra_layout_drawer_options_t opt{sizeof(opt), &co};
   textra_layout_drawer_t* drawer = nullptr;
+  OK(InitializeTestCanvas(opt.canvas));
   OK(textra_layout_drawer_create(&opt, &drawer));
   const size_t size = skity_bitmap_get_row_bytes(bitmap.get()) *
                       skity_bitmap_get_height(bitmap.get());

@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "lib/GraphemeBreak.h"
+#include "src/ports/shaper/minikin/lib/GraphemeBreak.h"
 
 #include <algorithm>
 #include <cstdint>
@@ -23,7 +23,7 @@
 #include <unicode/uchar.h>
 #include <unicode/utf16.h>
 
-#include "lib/Emoji.h"
+#include "src/ports/shaper/minikin/lib/Emoji.h"
 
 namespace minikin {
 

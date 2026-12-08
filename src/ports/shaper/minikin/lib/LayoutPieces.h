@@ -19,9 +19,9 @@
 
 #include <unordered_map>
 
-#include "lib/LayoutCache.h"
-#include "lib/LayoutCore.h"
-#include "lib/MinikinPaint.h"
+#include "src/ports/shaper/minikin/lib/LayoutCache.h"
+#include "src/ports/shaper/minikin/lib/LayoutCore.h"
+#include "src/ports/shaper/minikin/lib/MinikinPaint.h"
 
 namespace minikin {
 

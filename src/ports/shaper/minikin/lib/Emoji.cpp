@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "lib/Emoji.h"
+#include "src/ports/shaper/minikin/lib/Emoji.h"
 
 namespace minikin {
 

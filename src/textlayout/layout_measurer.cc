@@ -4,9 +4,9 @@
 
 #include "src/textlayout/layout_measurer.h"
 
-#include <textra/layout_definition.h>
-#include <textra/paragraph_style.h>
-#include <textra/text_line.h>
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/style/paragraph_style.h"
+#include "src/textlayout/text_line.h"
 
 #include <algorithm>
 #include <cmath>

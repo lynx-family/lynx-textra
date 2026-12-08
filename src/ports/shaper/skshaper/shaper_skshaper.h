@@ -5,8 +5,8 @@
 #ifndef SRC_PORTS_SHAPER_SKSHAPER_SHAPER_SKSHAPER_H_
 #define SRC_PORTS_SHAPER_SKSHAPER_SHAPER_SKSHAPER_H_
 
-#include <textra/fontmgr_collection.h>
-#include <textra/i_typeface_helper.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
 
 #include <map>
 #include <memory>
@@ -19,7 +19,7 @@ namespace tttext {
 
 class OneLineShaper;
 
-using TTFont = std::shared_ptr<ITypefaceHelper>;
+using TTFont = std::shared_ptr<Typeface>;
 
 class ShaperSkShaper : public TTShaper {
  public:
@@ -28,8 +28,8 @@ class ShaperSkShaper : public TTShaper {
   static bool Preload();
 
  public:
-  void SetContext(TTTextContext& context) override;
-  void ProcessShapeStyleTransform(StyleImpl& style) override;
+  void SetContext(textra_text_context_t& context) override;
+  void ProcessShapeStyleTransform(textra_style_t& style) override;
   void ProcessBidirection(const char32_t* text, uint32_t length,
                           WriteDirection write_direction, uint32_t* visual_map,
                           uint32_t* logical_map, uint8_t* dir_vec) override;

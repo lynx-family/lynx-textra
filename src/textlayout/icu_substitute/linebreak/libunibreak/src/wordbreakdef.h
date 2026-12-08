@@ -51,7 +51,7 @@
 #ifndef WORDBREAKDEF_H
 #define WORDBREAKDEF_H
 
-#include "unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
 
 /**
  * Word break classes.  This is a direct mapping of Table 3 of Unicode

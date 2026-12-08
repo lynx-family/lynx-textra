@@ -8,8 +8,8 @@
 
 #include "core/SkRefCnt.h"
 #include "font_info.h"
-#include "ports/shaper/minikin/lib/Macros.h"
-#include "ports/shaper/minikin/lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
 #include "painter.h"
 
 class SkTypeface;

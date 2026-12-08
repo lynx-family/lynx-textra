@@ -5,14 +5,14 @@
 #ifndef SRC_TEXTLAYOUT_UTILS_LOG_UTIL_H_
 #define SRC_TEXTLAYOUT_UTILS_LOG_UTIL_H_
 
-#include <textra/macro.h>
-
 #include <chrono>  // NOLINT [build/c++11]
 #include <cinttypes>
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <string>
+
+#include "src/textlayout/macro.h"
 
 enum class LogLevel {
   kVerbose,
@@ -73,7 +73,7 @@ enum class LogLevel {
 #endif
 #endif
 
-class L_EXPORT LogUtil {
+class LogUtil {
  public:
   template <typename... Args>
   static void V(const char* format, const Args&... args) {

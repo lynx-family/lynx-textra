@@ -25,8 +25,7 @@ class RunPiece {
 class ShaperArkGraphics : public TTShaper {
  public:
   ShaperArkGraphics() = delete;
-  explicit ShaperArkGraphics(
-      const FontmgrCollection& font_collections) noexcept;
+  explicit ShaperArkGraphics(FontmgrCollection& font_collections) noexcept;
   ~ShaperArkGraphics() override;
 
  public:

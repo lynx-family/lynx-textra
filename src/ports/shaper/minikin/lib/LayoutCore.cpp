@@ -16,14 +16,14 @@
 
 #define LOG_TAG "Minikin"
 
-#include "lib/LayoutCore.h"
+#include "src/ports/shaper/minikin/lib/LayoutCore.h"
 
 // #include <hb-icu.h>
 #include <hb-ot.h>
 //#include <log/log.h>
 #include "unicode/ubidi.h"
 #include "unicode/utf16.h"
-#include "utils/LruCache.h"
+#include "src/ports/shaper/minikin/lib/utils/LruCache.h"
 
 #include <cmath>
 #include <iostream>
@@ -31,15 +31,15 @@
 #include <string>
 #include <vector>
 
-#include "BidiUtils.h"
-#include "LayoutUtils.h"
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
-#include "lib/Emoji.h"
-#include "lib/HbUtils.h"
-#include "lib/LayoutCache.h"
-#include "lib/LayoutPieces.h"
-#include "lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/BidiUtils.h"
+#include "src/ports/shaper/minikin/lib/LayoutUtils.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/Emoji.h"
+#include "src/ports/shaper/minikin/lib/HbUtils.h"
+#include "src/ports/shaper/minikin/lib/LayoutCache.h"
+#include "src/ports/shaper/minikin/lib/LayoutPieces.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
 
 namespace minikin {
 

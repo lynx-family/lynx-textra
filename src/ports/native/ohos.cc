@@ -1,18 +1,17 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
+#include "src/textlayout/backend_resources.h"
 #include "src/ports/native/ark_graphics/ag_canvas_helper.h"
 #include "src/ports/native/ark_graphics/ag_font_manager.h"
 #include "src/ports/native/native_helpers.h"
-namespace ttoffice {
-namespace tttext {
-namespace native {
-FontManagerRef OHOSFontManager() { return std::make_shared<AGFontManager>(); }
-std::unique_ptr<ICanvasHelper> OHOSCanvas(void* target, const FontManagerRef&) {
-  return std::make_unique<AGCanvasHelper>(target);
+using namespace ttoffice::tttext;
+textra_font_manager_t* NativeOHOSFontManager(void) {
+  return ag_manager::Create();
 }
-TypefaceRef OHOSTypeface(const void* font, const FontManagerRef& manager) {
-  return manager->createTypefaceFromPlatformFont(font);
+textra_canvas_t NativeOHOSCanvas(void* target, textra_font_manager_t*) {
+  return ag_canvas::MakeCanvas(target);
 }
-}  // namespace native
-}  // namespace tttext
-}  // namespace ttoffice
+textra_typeface_t* NativeOHOSTypeface(const void* font,
+                                      textra_font_manager_t* manager) {
+  return textra_font_manager_get_typeface_from_native(manager, font);
+}

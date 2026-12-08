@@ -4,12 +4,12 @@
 
 #include "demos/darwin/macos/ttreaderdemo/TTReaderDemo.h"
 
-#include <textra/fontmgr_collection.h>
-#include <textra/macro.h>
-#include <textra/platform/skia/skia_canvas_helper.h>
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/macro.h"
 #include <textra/platform/skia/skia_font_manager.h>
 
 #include <memory>
+#include <textra/platform/skia/skia_canvas_helper->h>
 
 #include "demos/darwin/macos/skia_app_demo/SkiaAdaptor.h"
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
@@ -25,12 +25,11 @@ int MainWork(const char* path, const char* password, const char* output,
              int width, int height, uint32_t test_id, bool count = false) {
   SkPictureRecorder recoder;
   auto recorder_canvas = recoder.beginRecording(width, height);
-  SkiaCanvasHelper skia_canvas_helper(recorder_canvas);
+  auto skia_canvas_helper = CreateSkiaCanvas(recorder_canvas);
 
-  FontmgrCollection font_collection_(
-      std::make_shared<SkiaFontManager>(skia_font_mgr));
+  FontmgrCollection font_collection_(CreateSkiaFontManager(skia_font_mgr));
   ParagraphTest paragraph_test(RenderingBackend::kSkia, &font_collection_);
-  paragraph_test.TestWithId(&skia_canvas_helper, width, test_id);
+  paragraph_test.TestWithId(skia_canvas_helper.get(), width, test_id);
   auto skpicture = recoder.finishRecordingAsPicture();
   SkBitmap bitmap;
   SkImageInfo imageInfo =

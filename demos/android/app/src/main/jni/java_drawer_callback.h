@@ -6,11 +6,12 @@
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_JAVA_DRAWER_CALLBACK_H_
 
 #include <jni.h>
-#include <textra/layout_drawer_listener.h>
-#include <textra/macro.h>
 
 #include <map>
-class L_EXPORT JavaDrawerCallback final : public tttext::LayoutDrawerListener {
+
+#include "src/textlayout/layout_drawer_listener.h"
+#include "src/textlayout/macro.h"
+class JavaDrawerCallback final : public tttext::LayoutDrawerListener {
  public:
   JavaDrawerCallback(JNIEnv* env, jobject callback) {}
   ~JavaDrawerCallback() override = default;

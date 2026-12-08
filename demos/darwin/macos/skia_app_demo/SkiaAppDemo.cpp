@@ -98,13 +98,12 @@ void SkiaAppDemo::onPaint(SkSurface* surface) {
   sk_canvas->scale(2.0f, 2.0f);
   sk_canvas->clear(SK_ColorWHITE);
 
-  SkiaCanvasHelper skia_canvas_helper(sk_canvas);
+  auto skia_canvas_helper = CreateSkiaCanvas(sk_canvas);
 
-  auto font_mgr = std::make_shared<TestFontMgr>(
-      std::vector<std::shared_ptr<ITypefaceHelper>>{TFH_DEFAULT});
+  auto font_mgr = CreateSkiaDemoFontManager();
   tttext::FontmgrCollection font_collection(font_mgr);
   ParagraphTest paragraph_test(RenderingBackend::kSkia, &font_collection);
-  paragraph_test.TestWithId(&skia_canvas_helper, test_width_, test_id_);
+  paragraph_test.TestWithId(skia_canvas_helper.get(), test_width_, test_id_);
   //  SkPaint paint;
   //  paint.setColor(0xFF00FF00);
   //  sk_canvas->drawLine(test_width_, 0, test_width_, fWindow->height(),

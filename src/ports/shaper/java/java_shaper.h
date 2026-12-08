@@ -6,7 +6,7 @@
 #define SRC_PORTS_SHAPER_JAVA_JAVA_SHAPER_H_
 
 #include <jni.h>
-#include <textra/fontmgr_collection.h>
+#include "src/textlayout/fontmgr_collection.h"
 
 #include <map>
 #include <memory>
@@ -42,7 +42,7 @@ class JavaShapingFontManager;
 class JavaShaper final : public TTShaper {
  public:
   JavaShaper() noexcept = delete;
-  explicit JavaShaper(const FontmgrCollection& font_collection);
+  explicit JavaShaper(FontmgrCollection& font_collection);
   ~JavaShaper() override;
 
   void OnShapeText(const ShapeKey& key, ShapeResult* result) const override;
@@ -52,7 +52,7 @@ class JavaShaper final : public TTShaper {
                           uint8_t* dir_vec) override;
 
  private:
-  static std::map<FontKey, std::shared_ptr<JavaTypeface>> font_lst_;
+  static std::map<FontKey, std::shared_ptr<JavaTypefaceState>> font_lst_;
   static std::mutex font_lst_lock_;
   std::unique_ptr<ScopedGlobalRef> java_instance_;
   std::unique_ptr<JavaShapingFontManager> font_manager_;

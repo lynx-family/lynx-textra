@@ -7,29 +7,30 @@
 
 #include "paragraph_test.h"  // NOLINT
 
-#include <textra/fontmgr_collection.h>
-#include <textra/i_font_manager.h>
-#include <textra/layout_definition.h>
-#include <textra/layout_drawer.h>
-#include <textra/macro.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/macro.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include <cmath>
+
 
 ParagraphTest::ParagraphTest(RenderingBackend type,
                              FontmgrCollection* font_collection)
     : shaper_type_(type),
       font_collection_(std::move(font_collection)),
       painter_(nullptr) {}
-void ParagraphTest::DrawParagraph(ICanvasHelper* canvas, Paragraph& paragraph,
+void ParagraphTest::DrawParagraph(Canvas* canvas, Paragraph& paragraph,
                                   float width, LayoutMode width_mode,
                                   LayoutMode height_mode, uint32_t start,
                                   uint32_t end) const {
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 500, width_mode,
                                                  LayoutMode::kAtMost);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   auto& page = *page_ptr;
@@ -48,18 +49,20 @@ void ParagraphTest::DrawParagraph(ICanvasHelper* canvas, Paragraph& paragraph,
       }
     }
   }
-  auto paint = canvas->CreatePainter();
+  auto paint = std::make_unique<textra_paint_t>();
   auto page_width = page.GetPageWidth();
   auto page_height = page.GetPageHeight();
   auto layout_width = page.GetLayoutedWidth();
   auto layout_height = page.GetLayoutedHeight();
   if (draw_page_bound_) {
-    paint->SetStrokeColor(TTColor::BLACK);
-    canvas->DrawRect(0, 0, page_width, page_height, paint.get());
+    paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
+    ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_width, page_height,
+                                     paint.get());
   }
   if (draw_layouted_bound_) {
-    paint->SetStrokeColor(TTColor::GREEN);
-    canvas->DrawRect(0, 0, layout_width, layout_height, paint.get());
+    paint->SetStrokeColor(TEXTRA_COLOR_GREEN);
+    ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, layout_width, layout_height,
+                                     paint.get());
   }
   if (draw_tight_bound_) {
     paint->SetStrokeWidth(1);
@@ -67,14 +70,16 @@ void ParagraphTest::DrawParagraph(ICanvasHelper* canvas, Paragraph& paragraph,
     for (int i = 0; i < line_count; i++) {
       auto line = page.GetLine(0);
       auto baseline = line->GetLineBaseLine();
-      paint->SetStrokeColor(TTColor::BLUE);
-      canvas->DrawLine(0, baseline, layout_width, baseline, paint.get());
+      paint->SetStrokeColor(TEXTRA_COLOR_BLUE);
+      ttoffice::tttext::CanvasDrawLine(canvas, 0, baseline, layout_width,
+                                       baseline, paint.get());
       float bound[4];
       line->GetTightBoundingRectByCharRange(bound, line->GetStartCharPos(),
                                             line->GetEndCharPos());
-      paint->SetStrokeColor(TTColor::RED);
-      canvas->DrawRect(bound[0], bound[1] + baseline, bound[2],
-                       bound[3] + baseline, paint.get());
+      paint->SetStrokeColor(TEXTRA_COLOR_RED);
+      ttoffice::tttext::CanvasDrawRect(canvas, bound[0], bound[1] + baseline,
+                                       bound[2], bound[3] + baseline,
+                                       paint.get());
     }
   }
 }
@@ -154,15 +159,14 @@ ParagraphTest::GetTestCaseIdAndName() {
   return test_case_list;
 }
 
-void ParagraphTest::TestWithId(ICanvasHelper* canvas, float width,
-                               uint32_t test_id) {
+void ParagraphTest::TestWithId(Canvas* canvas, float width, uint32_t test_id) {
   auto test_cases = GetTestCases();
   if (test_id < test_cases.size()) {
     TestCaseFunction test_case_func = std::get<1>(test_cases[test_id]);
     (this->*test_case_func)(canvas, width);
   }
 }
-void ParagraphTest::DefaultTest(ICanvasHelper* canvas) {
+void ParagraphTest::DefaultTest(Canvas* canvas) {
   std::string para_content1 =
       "如果上面加上一行。This is a line of English text.\n"
       "上面再加上一行。\n"
@@ -273,8 +277,7 @@ void ParagraphTest::DefaultTest(ICanvasHelper* canvas) {
     TestTTParagraph(canvas, text, test_width);
   }
 }
-void ParagraphTest::TestSkParagraph(ICanvasHelper* canvas,
-                                    const std::string& text) {
+void ParagraphTest::TestSkParagraph(Canvas* canvas, const std::string& text) {
 #ifdef SKP_TEST
   font_collection_->setDefaultFontManager(SkFontMgr::RefDefault());
   skia::textlayout::ParagraphStyle paragraph_style;
@@ -294,14 +297,13 @@ void ParagraphTest::TestSkParagraph(ICanvasHelper* canvas,
   paragraph->paint(canvas, 500, 0);
 #endif
 }
-void ParagraphTest::TestTTParagraph(ICanvasHelper* canvas,
-                                    const std::string& text,
+void ParagraphTest::TestTTParagraph(Canvas* canvas, const std::string& text,
                                     float width) const {
   auto paragraph = Paragraph::Create();
   auto& ppr = paragraph->GetParagraphStyle();
   ppr.SetWriteDirection(WriteDirection::kLTR);
   ppr.SetHorizontalAlign(ParagraphHorizontalAlignment::kLeft);
-  Style run_pr;
+  ttoffice::tttext::Style run_pr;
   run_pr.SetTextSize(20);
   paragraph->AddTextRun(&run_pr, text.c_str(),
                         static_cast<uint32_t>(text.length()));
@@ -325,18 +327,17 @@ void ParagraphTest::TestTTParagraph(ICanvasHelper* canvas,
   // paint->SetColor(0xFF00FF00);
   // canvas->DrawRect(0, 0, width, height, paint.get());
 }
-void ParagraphTest::DisplayInfo(ICanvasHelper* canvas, float width) const {}
-void ParagraphTest::BlockTest(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::DisplayInfo(Canvas* canvas, float width) const {}
+void ParagraphTest::BlockTest(Canvas* canvas, float width) const {
   // Note: not implemented
 }
-void ParagraphTest::ParagraphBlockTest(ICanvasHelper* canvas,
-                                       float width) const {
+void ParagraphTest::ParagraphBlockTest(Canvas* canvas, float width) const {
   // Note: not implemented
 }
-void ParagraphTest::TestSupSub(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestSupSub(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   std::string content = "中国中国中国中国";
   run_style.SetTextSize(base_size);
@@ -366,39 +367,37 @@ void ParagraphTest::TestSupSub(ICanvasHelper* canvas, float width) const {
 
   DrawParagraph(canvas, paragraph, width);
 }
-void ParagraphTest::TestMultiStyleInWord(ICanvasHelper* canvas,
-                                         float width) const {
+void ParagraphTest::TestMultiStyleInWord(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kDistributed);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   run_style.SetTextSize(base_size);
   paragraph.AddTextRun(&run_style, "two egg");
-  TTColor color(TTColor::BLUE);
+  textra_color_t color(TEXTRA_COLOR_BLUE);
   run_style.SetForegroundColor(color);
   run_style.SetDecorationType(DecorationType::kUnderLine);
-  color = TTColor ::RED;
+  color = textra_color_t ::RED;
   run_style.SetDecorationColor(color);
   paragraph.AddTextRun(&run_style, "s");
-  color.SetColor(TTColor::GREEN);
+  color.SetColor(TEXTRA_COLOR_GREEN);
   run_style.SetBackgroundColor(color);
   paragraph.AddTextRun(&run_style, "dse");
   run_style.SetDecorationType(DecorationType::kNone);
-  run_style.SetBackgroundColor(TTColor(0));
-  color = TTColor::BLACK;
+  run_style.SetBackgroundColor(textra_color_t(0));
+  color = TEXTRA_COLOR_BLACK;
   run_style.SetForegroundColor(color);
   paragraph.AddTextRun(&run_style, " qwerqwerqwerqwe");
   DrawParagraph(canvas, paragraph, width);
 }
-void ParagraphTest::TestMultiParagraph(ICanvasHelper* canvas,
-                                       float width) const {
+void ParagraphTest::TestMultiParagraph(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   run_style.SetTextSize(base_size);
   // clang-format off
@@ -409,32 +408,32 @@ void ParagraphTest::TestMultiParagraph(ICanvasHelper* canvas,
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 10000);
   auto& page = *page_ptr;
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   layout.Layout(&paragraph, &page, context);
   LayoutDrawer drawer(canvas);
   drawer.DrawLayoutPage(&page);
 }
-void ParagraphTest::TestLargeImg(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestLargeImg(Canvas* canvas, float width) const {
   TextLayout layout(font_collection_, shaper_type_);
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   TestShape object(test_width + 100, 100);
   paragraph.AddTextRun(nullptr, "\n");
   auto page = std::make_unique<LayoutRegion>(test_width, test_height);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   layout.Layout(&paragraph, page.get(), context);
   DrawParagraph(canvas, paragraph, width);
 }
-void ParagraphTest::TestOneString(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestOneString(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   run_style.SetTextSize(base_size);
   // clang-format off
@@ -447,25 +446,25 @@ void ParagraphTest::TestOneString(ICanvasHelper* canvas, float width) const {
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 10000);
   auto& page = *page_ptr;
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   layout.Layout(&paragraph, &page, context);
   LayoutDrawer drawer(canvas);
   drawer.DrawLayoutPage(&page);
-  auto paint = canvas->CreatePainter();
-  paint->SetStrokeColor(TTColor::BLACK);
-  canvas->DrawRect(0, 0, page.GetPageWidth(), page.GetPageHeight(),
-                   paint.get());
+  auto paint = std::make_unique<textra_paint_t>();
+  paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page.GetPageWidth(),
+                                   page.GetPageHeight(), paint.get());
 }
-void ParagraphTest::TestLineSpacing(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestLineSpacing(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   auto font_size = 24;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kJustify);
   paragraph.GetParagraphStyle().SetLineHeightInPxExact(font_size * 1.5);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   run_style.SetTextSize(font_size);
   // clang-format off
   paragraph.AddTextRun(
@@ -475,15 +474,16 @@ void ParagraphTest::TestLineSpacing(ICanvasHelper* canvas, float width) const {
   // clang-format on
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 10000);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   layout.Layout(&paragraph, page_ptr.get(), context);
   LayoutDrawer drawer(canvas);
   drawer.DrawLayoutPage(page_ptr.get());
-  auto paint = canvas->CreatePainter();
-  paint->SetStrokeColor(TTColor::BLACK);
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), font_size, paint.get());
+  auto paint = std::make_unique<textra_paint_t>();
+  paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   font_size, paint.get());
 
   paragraph.GetParagraphStyle().SetLineHeightInPercent(1);
   page_ptr = std::make_unique<LayoutRegion>(width, 10000);
@@ -491,55 +491,55 @@ void ParagraphTest::TestLineSpacing(ICanvasHelper* canvas, float width) const {
   context.SetLastLineCanOverflow(false);
   context.Reset();
   layout.Layout(&paragraph, page_ptr.get(), context);
-  canvas->Save();
-  canvas->Translate(width, 0);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, width, 0);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), font_size, paint.get());
-  canvas->Restore();
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   font_size, paint.get());
+  ttoffice::tttext::CanvasRestore(canvas);
 }
 
-void ParagraphTest::TestDecoration(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestDecoration(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   run_style.SetDecorationType(DecorationType::kUnderLine);
-  run_style.SetDecorationColor(TTColor(0xFF000000));
+  run_style.SetDecorationColor(textra_color_t(0xFF000000));
   paragraph.AddTextRun(&run_style, "下划线 Underline");
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 10000);
   auto& page = *page_ptr;
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   layout.Layout(&paragraph, &page, context);
   LayoutDrawer drawer(canvas);
   drawer.DrawLayoutPage(&page);
-  auto paint = canvas->CreatePainter();
-  paint->SetStrokeColor(TTColor::BLACK);
-  canvas->DrawRect(0, 0, page.GetPageWidth(), page.GetPageHeight(),
-                   paint.get());
+  auto paint = std::make_unique<textra_paint_t>();
+  paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page.GetPageWidth(),
+                                   page.GetPageHeight(), paint.get());
 }
 
-void ParagraphTest::TestRTLDecorationBounds(ICanvasHelper* canvas,
-                                            float width) const {
-  canvas->Save();
+void ParagraphTest::TestRTLDecorationBounds(Canvas* canvas, float width) const {
+  ttoffice::tttext::CanvasSave(canvas);
   {
     auto paragraph = Paragraph::Create();
     auto& paragraph_style = paragraph->GetParagraphStyle();
     paragraph_style.SetWriteDirection(WriteDirection::kRTL);
     paragraph_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kRight);
 
-    Style decorated_style;
+    ttoffice::tttext::Style decorated_style;
     decorated_style.SetTextSize(32);
-    decorated_style.SetBackgroundColor(TTColor(0x332196F3));
+    decorated_style.SetBackgroundColor(textra_color_t(0x332196F3));
     decorated_style.SetDecorationType(DecorationType::kUnderLine);
     decorated_style.SetDecorationStyle(LineType::kSolid);
-    decorated_style.SetDecorationColor(TTColor(0xFFCC3300));
+    decorated_style.SetDecorationColor(textra_color_t(0xFFCC3300));
     paragraph->AddTextRun(&decorated_style, "abc שלום");
 
-    Style normal_style;
+    ttoffice::tttext::Style normal_style;
     normal_style.SetTextSize(32);
     paragraph->AddTextRun(&normal_style, " def");
 
@@ -547,7 +547,7 @@ void ParagraphTest::TestRTLDecorationBounds(ICanvasHelper* canvas,
                   LayoutMode::kIndefinite);
   }
 
-  canvas->Translate(0, 120);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 120);
   {
     draw_page_bound_ = false;
     draw_tight_bound_ = true;
@@ -555,17 +555,17 @@ void ParagraphTest::TestRTLDecorationBounds(ICanvasHelper* canvas,
     paragraph->GetParagraphStyle().SetHorizontalAlign(
         ParagraphHorizontalAlignment::kLeft);
 
-    Style label_style;
+    ttoffice::tttext::Style label_style;
     label_style.SetTextSize(32);
     paragraph->AddTextRun(&label_style, "Italic tight bounds: ");
 
-    Style italic_style;
+    ttoffice::tttext::Style italic_style;
     italic_style.SetTextSize(32);
     italic_style.SetItalic(true);
-    italic_style.SetBackgroundColor(TTColor(0x33FF9800));
+    italic_style.SetBackgroundColor(textra_color_t(0x33FF9800));
     italic_style.SetDecorationType(DecorationType::kUnderLine);
     italic_style.SetDecorationStyle(LineType::kDashed);
-    italic_style.SetDecorationColor(TTColor(0xFF1B5E20));
+    italic_style.SetDecorationColor(textra_color_t(0xFF1B5E20));
     italic_style.SetDecorationElementLength(8.f);
     italic_style.SetDecorationGapLength(4.f);
     italic_style.SetDecorationSideMargin(2.f);
@@ -574,17 +574,17 @@ void ParagraphTest::TestRTLDecorationBounds(ICanvasHelper* canvas,
     DrawParagraph(canvas, *paragraph, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
   }
-  canvas->Restore();
+  ttoffice::tttext::CanvasRestore(canvas);
 }
 
-void ParagraphTest::TestMaxLine(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestMaxLine(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   auto font_size = 24;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
   paragraph.GetParagraphStyle().SetMaxLines(3);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   run_style.SetTextSize(font_size);
   // clang-format off
   paragraph.AddTextRun(
@@ -594,15 +594,16 @@ void ParagraphTest::TestMaxLine(ICanvasHelper* canvas, float width) const {
   // clang-format on
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 10000);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   layout.Layout(&paragraph, page_ptr.get(), context);
   LayoutDrawer drawer(canvas);
   drawer.DrawLayoutPage(page_ptr.get());
-  auto paint = canvas->CreatePainter();
-  paint->SetStrokeColor(TTColor::BLACK);
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), font_size, paint.get());
+  auto paint = std::make_unique<textra_paint_t>();
+  paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   font_size, paint.get());
 
   paragraph.GetParagraphStyle().SetMaxLines(0);
   page_ptr = std::make_unique<LayoutRegion>(width, 10000);
@@ -610,19 +611,20 @@ void ParagraphTest::TestMaxLine(ICanvasHelper* canvas, float width) const {
   context.SetLastLineCanOverflow(false);
   context.Reset();
   layout.Layout(&paragraph, page_ptr.get(), context);
-  canvas->Save();
-  canvas->Translate(width, 0);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, width, 0);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), font_size, paint.get());
-  canvas->Restore();
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   font_size, paint.get());
+  ttoffice::tttext::CanvasRestore(canvas);
 }
-void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestPageHeight(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   auto font_size = 24;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   run_style.SetTextSize(font_size);
   // clang-format off
   paragraph.AddTextRun(
@@ -630,10 +632,10 @@ void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
       "You can have Word hyphenate your text automatically as you type your text, 24.5% or later, in one pass. You can also use manual hyphenation to have Word make hyphenation suggestions. Automatic hyphenation is quicker and easier, although manual hyphenation provides more control.\n"
       "“哦...emm...brotherbrother...dont...kill...me...no...no...no...”\n");
   // clang-format on
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutDrawer drawer(canvas);
-  auto paint = canvas->CreatePainter();
-  paint->SetStrokeColor(TTColor::BLACK);
+  auto paint = std::make_unique<textra_paint_t>();
+  paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
   auto page_ptr = std::make_unique<LayoutRegion>(width, 50);
 
   context.SetSkipSpacingBeforeFirstLine(false);
@@ -641,8 +643,8 @@ void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
   TextLayout layout(font_collection_, shaper_type_);
   layout.Layout(&paragraph, page_ptr.get(), context);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), page_ptr->GetPageHeight(),
-                   paint.get());
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   page_ptr->GetPageHeight(), paint.get());
 
   paragraph.GetParagraphStyle().SetMaxLines(0);
   page_ptr = std::make_unique<LayoutRegion>(width, 40);
@@ -650,12 +652,12 @@ void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
   context.SetLastLineCanOverflow(false);
   context.Reset();
   layout.Layout(&paragraph, page_ptr.get(), context);
-  canvas->Save();
-  canvas->Translate(width, 0);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, width, 0);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), page_ptr->GetPageHeight(),
-                   paint.get());
-  canvas->Restore();
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   page_ptr->GetPageHeight(), paint.get());
+  ttoffice::tttext::CanvasRestore(canvas);
 
   paragraph.GetParagraphStyle().SetMaxLines(0);
   page_ptr = std::make_unique<LayoutRegion>(width, 40);
@@ -663,12 +665,12 @@ void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
   context.SetLastLineCanOverflow(true);
   context.Reset();
   layout.Layout(&paragraph, page_ptr.get(), context);
-  canvas->Save();
-  canvas->Translate(2 * width, 0);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, 2 * width, 0);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), page_ptr->GetPageHeight(),
-                   paint.get());
-  canvas->Restore();
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   page_ptr->GetPageHeight(), paint.get());
+  ttoffice::tttext::CanvasRestore(canvas);
 
   paragraph.GetParagraphStyle().SetMaxLines(0);
   page_ptr = std::make_unique<LayoutRegion>(width, 10);
@@ -676,12 +678,12 @@ void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
   context.SetLastLineCanOverflow(false);
   context.Reset();
   layout.Layout(&paragraph, page_ptr.get(), context);
-  canvas->Save();
-  canvas->Translate(0 * width, 100);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, 0 * width, 100);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), page_ptr->GetPageHeight(),
-                   paint.get());
-  canvas->Restore();
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   page_ptr->GetPageHeight(), paint.get());
+  ttoffice::tttext::CanvasRestore(canvas);
 
   paragraph.GetParagraphStyle().SetMaxLines(0);
   page_ptr = std::make_unique<LayoutRegion>(width, 10);
@@ -689,23 +691,22 @@ void ParagraphTest::TestPageHeight(ICanvasHelper* canvas, float width) const {
   context.SetLastLineCanOverflow(true);
   context.Reset();
   layout.Layout(&paragraph, page_ptr.get(), context);
-  canvas->Save();
-  canvas->Translate(1 * width, 100);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, 1 * width, 100);
   drawer.DrawLayoutPage(page_ptr.get());
-  canvas->DrawRect(0, 0, page_ptr->GetPageWidth(), page_ptr->GetPageHeight(),
-                   paint.get());
-  canvas->Restore();
+  ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_ptr->GetPageWidth(),
+                                   page_ptr->GetPageHeight(), paint.get());
+  ttoffice::tttext::CanvasRestore(canvas);
 }
-void ParagraphTest::TestGhostContent(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestGhostContent(Canvas* canvas, float width) const {
   // Note: not implemented
 }
-void ParagraphTest::TestLetterSpacing(ICanvasHelper* canvas,
-                                      float width) const {
+void ParagraphTest::TestLetterSpacing(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   run_style.SetTextSize(24);
   run_style.SetLetterSpacing(0);
   paragraph.AddTextRun(&run_style, "letter-spacing:0\n");
@@ -719,13 +720,13 @@ void ParagraphTest::TestLetterSpacing(ICanvasHelper* canvas,
   paragraph.AddTextRun(&run_style, "中国人民共和国 letter-spacing:-5\n");
   DrawParagraph(canvas, paragraph, width);
 }
-void ParagraphTest::TestEllipsis(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestEllipsis(Canvas* canvas, float width) const {
   ParagraphStyle paragraph_style;
   paragraph_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kLeft);
   paragraph_style.SetEllipsis(u"…");
   auto paragraph = Paragraph::Create();
   paragraph->SetParagraphStyle(&paragraph_style);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   run_style.SetTextSize(base_size);
   // clang-format off
@@ -735,12 +736,12 @@ void ParagraphTest::TestEllipsis(ICanvasHelper* canvas, float width) const {
   // clang-format on
   DrawParagraph(canvas, *paragraph, width, LayoutMode::kAtMost);
 
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   paragraph_style.SetMaxLines(1);
   paragraph->SetParagraphStyle(&paragraph_style);
   DrawParagraph(canvas, *paragraph, width, LayoutMode::kAtMost);
 
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   paragraph = Paragraph::Create();
   paragraph->SetParagraphStyle(&paragraph_style);
   // bad case: \n in paragraph will not work with at most
@@ -749,17 +750,17 @@ void ParagraphTest::TestEllipsis(ICanvasHelper* canvas, float width) const {
                         "是功能强大的富文本编辑器”\n");
   DrawParagraph(canvas, *paragraph, width, LayoutMode::kAtMost);
 
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   paragraph_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kRight);
   paragraph->SetParagraphStyle(&paragraph_style);
   DrawParagraph(canvas, *paragraph, width, LayoutMode::kAtMost);
 }
-void ParagraphTest::TestWordBreak(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestWordBreak(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   run_style.SetTextSize(base_size);
   run_style.SetWordBreak(WordBreakType::kBreakAll);
@@ -774,18 +775,18 @@ void ParagraphTest::TestWordBreak(ICanvasHelper* canvas, float width) const {
   DrawParagraph(canvas, paragraph, width);
 }
 
-void ParagraphTest::TestLigature(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestLigature(Canvas* canvas, float width) const {
 #ifdef ANDROID
 #else
   // auto fc = std::make_shared<FontCollection>();
   // auto font_mgr = std::make_shared<TestFontMgr>(
-  //     std::vector<std::shared_ptr<ITypefaceHelper>>{TFH_DEFAULT});
-  // fc->SetDefaultFontManager(IFontManager::RefDefault());
+  //     std::vector<std::shared_ptr<Typeface>>{TFH_DEFAULT});
+  // fc->SetDefaultFontManager(FontManager::RefDefault());
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style run_style;
+  ttoffice::tttext::Style run_style;
   float base_size = 24;
   run_style.SetTextSize(base_size);
   // clang-format off
@@ -796,11 +797,10 @@ void ParagraphTest::TestLigature(ICanvasHelper* canvas, float width) const {
 #endif
 }
 
-void ParagraphTest::ShapeWithOffsetYTest(ICanvasHelper* canvas,
-                                         float width) const {
+void ParagraphTest::ShapeWithOffsetYTest(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
-  Style default_rpr;
+  ttoffice::tttext::Style default_rpr;
   default_rpr.SetTextSize(24);
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
   paragraph.AddTextRun(nullptr, "一二三\n");
@@ -812,39 +812,39 @@ void ParagraphTest::ShapeWithOffsetYTest(ICanvasHelper* canvas,
 }
 #define EXPECT_EQ(x, y) x
 #define EXPECT_FLOAT_EQ(x, y) x
-void ParagraphTest::TestFontStyle(ICanvasHelper* canvas, float width) const {
-  Style default_rpr;
+void ParagraphTest::TestFontStyle(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style default_rpr;
   default_rpr.SetTextSize(24);
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
-  Style font_size_rpr;
+  ttoffice::tttext::Style font_size_rpr;
   font_size_rpr.SetTextSize(30);
   paragraph.AddTextRun(&font_size_rpr, "字体大小\n");
-  Style font_color_rpr;
-  font_color_rpr.SetForegroundColor(TTColor(0xFF00FF00));
+  ttoffice::tttext::Style font_color_rpr;
+  font_color_rpr.SetForegroundColor(textra_color_t(0xFF00FF00));
   paragraph.AddTextRun(&font_color_rpr, "字体颜色\n");
-  Style font_background_color_rpr;
-  font_background_color_rpr.SetBackgroundColor(TTColor(0xFFFF0000));
+  ttoffice::tttext::Style font_background_color_rpr;
+  font_background_color_rpr.SetBackgroundColor(textra_color_t(0xFFFF0000));
   paragraph.AddTextRun(&font_background_color_rpr, "字体背景颜色\n");
-  Style font_weight_rpr;
+  ttoffice::tttext::Style font_weight_rpr;
   font_weight_rpr.SetBold(true);
   paragraph.AddTextRun(&font_weight_rpr, "字体粗细\n");
   // TODO(hfuttyh): italic not working
-  Style font_italic_rpr;
+  ttoffice::tttext::Style font_italic_rpr;
   font_italic_rpr.SetItalic(true);
   paragraph.AddTextRun(&font_italic_rpr, "斜体字");
   font_italic_rpr.SetItalic(false);
   paragraph.AddTextRun(&font_italic_rpr, "斜体后文本\n");
-  Style decorator_rpr;
+  ttoffice::tttext::Style decorator_rpr;
   decorator_rpr.SetDecorationType(DecorationType::kUnderLine);
-  decorator_rpr.SetDecorationColor(TTColor(0xFF00FF00));
+  decorator_rpr.SetDecorationColor(textra_color_t(0xFF00FF00));
   paragraph.AddTextRun(&decorator_rpr, "下划线\n");
-  Style text_stroke;
+  ttoffice::tttext::Style text_stroke;
   paragraph.AddTextRun(&text_stroke, "文本描边:");
-  text_stroke.SetTextStrokeStyle(TTColor::GREEN, 0.5);
+  text_stroke.SetTextStrokeStyle(TEXTRA_COLOR_GREEN, 0.5);
   paragraph.AddTextRun(&text_stroke, "中国人, abc\n");
-  Style skew;
+  ttoffice::tttext::Style skew;
   paragraph.AddTextRun(&skew, "skew倾斜:");
   skew.SetTextSkew(-0.25);
   paragraph.AddTextRun(&skew, "往前倾斜");
@@ -852,18 +852,18 @@ void ParagraphTest::TestFontStyle(ICanvasHelper* canvas, float width) const {
   paragraph.AddTextRun(&skew, "往后倾斜\n");
   DrawParagraph(canvas, paragraph, width);
 }
-void ParagraphTest::TestCRLF(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestCRLF(Canvas* canvas, float width) const {
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
-  Style default_rpr;
+  ttoffice::tttext::Style default_rpr;
   default_rpr.SetTextSize(24);
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
   paragraph.AddTextRun(nullptr, "硬换行\\n\n软换行\\r\r四五六");
   DrawParagraph(canvas, paragraph, width);
 }
 
-void ParagraphTest::TestLineBreak(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestLineBreak(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto paragraph_ptr = Paragraph::Create();
   auto& paragraph = *paragraph_ptr;
@@ -883,25 +883,25 @@ void ParagraphTest::TestLineBreak(ICanvasHelper* canvas, float width) const {
                        static_cast<uint32_t>(string.length()));
   DrawParagraph(canvas, paragraph, width);
 }
-void ParagraphTest::TestLayoutMode(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestLayoutMode(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(48);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
   const auto* str = "根据《Global Change Biology》上的一项研究🇨🇳";
   para->AddTextRun(nullptr, str);
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost);
-  canvas->Translate(0, 200);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
   DrawParagraph(canvas, *para, std::numeric_limits<float>::max(),
                 LayoutMode::kAtMost);
-  canvas->Translate(0, 200);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kCenter);
   DrawParagraph(canvas, *para, std::numeric_limits<float>::max(),
                 LayoutMode::kAtMost);
 }
-void ParagraphTest::TestLayoutMode2(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestLayoutMode2(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -912,14 +912,14 @@ void ParagraphTest::TestLayoutMode2(ICanvasHelper* canvas, float width) const {
       "根据《Global Change Biology》上的一项研究根据《Global Change "
       "Biology》上的一项研究根据《Global Change Biology》上的一项研究");
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost);
-  canvas->Translate(0, 200);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost);
 }
 
-void ParagraphTest::TestRTLText(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestRTLText(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -957,9 +957,9 @@ void ParagraphTest::TestRTLText(ICanvasHelper* canvas, float width) const {
   DrawParagraph(canvas, *para, width);
 }
 
-void ParagraphTest::TestLineHeight(ICanvasHelper* canvas, float width) const {
-  canvas->Save();
-  Style style;
+void ParagraphTest::TestLineHeight(Canvas* canvas, float width) const {
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::Style style;
   style.SetTextSize(12);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -973,24 +973,24 @@ void ParagraphTest::TestLineHeight(ICanvasHelper* canvas, float width) const {
       "根据《Global Change Biology》上的一项研究根据《Global Change "
       "Biology》上的一项研究根据《Global Change Biology》上的一项研究");
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxExact(10);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxExact(20);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxAtLeast(5);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxAtLeast(10);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxAtLeast(20);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Restore();
-  canvas->Save();
-  canvas->Translate(width, 0);
+  ttoffice::tttext::CanvasRestore(canvas);
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::CanvasTranslate(canvas, width, 0);
   auto image = std::make_unique<TestShape>(20, 20);
   para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -1001,38 +1001,37 @@ void ParagraphTest::TestLineHeight(ICanvasHelper* canvas, float width) const {
   para->AddShapeRun(nullptr, std::move(image), false);
   para->AddTextRun(nullptr, "根据《Global Change Biology》上的一项研究");
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxExact(10);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxExact(20);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxAtLeast(5);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxAtLeast(10);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxAtLeast(20);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Restore();
+  ttoffice::tttext::CanvasRestore(canvas);
 }
 
-void ParagraphTest::TestFontCollection(ICanvasHelper* canvas,
-                                       float width) const {
+void ParagraphTest::TestFontCollection(Canvas* canvas, float width) const {
 #ifndef ANDROID
-  FontStyle font_style(FontStyle::kNormal_Weight, FontStyle::kNormal_Width,
-                       FontStyle::kUpright_Slant);
-  auto default_font_mgr = font_collection_->GetDefaultFontManager();
-  auto asset_font_mgr = font_collection_->GetAssetFontManager();
-  // Use explicit repository fixtures rather than the variable Menlo alias.
-  auto default_typeface =
-      default_font_mgr->matchFamilyStyle("NotoSansCJK", font_style);
-  auto font_mgr = std::make_shared<TestFontMgr>(std::vector{default_typeface});
-  font_collection_->SetDefaultFontManager(font_mgr);
+  textra_font_style_t font_style(400, 5,
+                       0);
+  auto make_source = [&] {
+    return AdoptFontManager(CreatePlatformFontManager(
+        static_cast<uint32_t>(shaper_type_), nullptr));
+  };
+  FontmgrCollection fonts(
+      CreateTestFontManager(make_source(), "NotoSansCJK", shaper_type_));
+  ParagraphTest renderer(shaper_type_, &fonts);
 
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -1040,25 +1039,20 @@ void ParagraphTest::TestFontCollection(ICanvasHelper* canvas,
   std::string para_content5 = "This is a FontCollection Test";
 
   para->AddTextRun(&style, para_content5.c_str());
-  DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
-                LayoutMode::kDefinite);
-  canvas->Translate(0, 200);
+  renderer.DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
+                         LayoutMode::kDefinite);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
 
-  auto asset_typeface = default_font_mgr->matchFamilyStyle("Inter", font_style);
-  auto new_asset_font_mgr =
-      std::make_shared<TestFontMgr>(std::vector{asset_typeface});
-  font_collection_->SetAssetFontManager(new_asset_font_mgr);
-  DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
-                LayoutMode::kDefinite);
-  font_collection_->SetDefaultFontManager(default_font_mgr);
-  font_collection_->SetAssetFontManager(asset_font_mgr);
+  fonts.SetAssetFontManager(
+      CreateTestFontManager(make_source(), "Inter", shaper_type_));
+  renderer.DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
+                         LayoutMode::kDefinite);
 #endif
 }
 
-void ParagraphTest::TestLineHeightOverride(ICanvasHelper* canvas,
-                                           float width) const {
-  canvas->Save();
-  Style style;
+void ParagraphTest::TestLineHeightOverride(Canvas* canvas, float width) const {
+  ttoffice::tttext::CanvasSave(canvas);
+  ttoffice::tttext::Style style;
   style.SetTextSize(12);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -1071,25 +1065,24 @@ void ParagraphTest::TestLineHeightOverride(ICanvasHelper* canvas,
       "根据《Global Change Biology》上的一项研究根据《Global Change "
       "Biology》上的一项研究根据《Global Change Biology》上的一项研究");
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightOverride(false);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   para->GetParagraphStyle().SetLineHeightInPxExact(12);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite);
-  canvas->Restore();
+  ttoffice::tttext::CanvasRestore(canvas);
 }
-void ParagraphTest::TestEmoji(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestEmoji(Canvas* canvas, float width) const {
   const char* content = "🤗🤗🤗测试中文能看到中文吗🤗🤗🤗";
   TestTTParagraph(canvas, content, width);
 }
 
-void ParagraphTest::TestIntrinsicWidth(ICanvasHelper* canvas,
-                                       float width) const {
+void ParagraphTest::TestIntrinsicWidth(Canvas* canvas, float width) const {
   const char* content = "测试文本一\n测 试 文 本 二\n";
   const char* content2 = "测 试 文 本 二\n";
   TextLayout layout(font_collection_, shaper_type_);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.Reset();
   auto paragraph = Paragraph::Create();
   ParagraphStyle pstyle;
@@ -1114,7 +1107,7 @@ void ParagraphTest::TestIntrinsicWidth(ICanvasHelper* canvas,
   TTASSERT(width1 == width2);
 }
 
-void ParagraphTest::TestLongestLine(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestLongestLine(Canvas* canvas, float width) const {
   const char* content = "测试文本一\n测 试 文 本 二\n";
   const char* content2 = "测 试 文 本 二\n";
   TextLayout layout(font_collection_, shaper_type_);
@@ -1125,7 +1118,7 @@ void ParagraphTest::TestLongestLine(ICanvasHelper* canvas, float width) const {
   paragraph->AddTextRun(nullptr, content);
   auto page_ptr = std::make_unique<LayoutRegion>(
       width, 500, LayoutMode::kAtMost, LayoutMode::kAtMost);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   layout.Layout(paragraph.get(), page_ptr.get(), context);
 
   auto paragraph2 = Paragraph::Create();
@@ -1141,8 +1134,8 @@ void ParagraphTest::TestLongestLine(ICanvasHelper* canvas, float width) const {
   auto width2 = page_ptr2->GetLayoutedWidth();
   TTASSERT(width1 == width2);
 }
-void ParagraphTest::TestAlignment(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestAlignment(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetHorizontalAlign(
@@ -1155,14 +1148,14 @@ The following is a relatively long English text, and it will wrap in the middle 
 )";
   para->AddTextRun(&style, para_content5.c_str());
   DrawParagraph(canvas, *para, width);
-  canvas->Translate(0, 300);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 300);
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kJustify);
   DrawParagraph(canvas, *para, width);
 }
 
-void ParagraphTest::TestStartEndAlignmentWithWriteDirection(
-    ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestStartEndAlignmentWithWriteDirection(Canvas* canvas,
+                                                            float width) const {
   struct AlignmentCase {
     const char* text;
     WriteDirection write_direction;
@@ -1195,11 +1188,11 @@ void ParagraphTest::TestStartEndAlignmentWithWriteDirection(
   const float page_gap = 6.f;
   const float position_tolerance = 0.5f;
 
-  canvas->Save();
+  ttoffice::tttext::CanvasSave(canvas);
   for (const auto& test_case : kCases) {
-    Style style;
+    ttoffice::tttext::Style style;
     style.SetTextSize(24);
-    style.SetBackgroundColor(TTColor(test_case.background_color));
+    style.SetBackgroundColor(textra_color_t(test_case.background_color));
 
     auto paragraph = Paragraph::Create();
     auto& paragraph_style = paragraph->GetParagraphStyle();
@@ -1208,7 +1201,7 @@ void ParagraphTest::TestStartEndAlignmentWithWriteDirection(
     paragraph->AddTextRun(&style, test_case.text);
 
     TextLayout layout(font_collection_, shaper_type_);
-    TTTextContext context;
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     context.SetSkipSpacingBeforeFirstLine(false);
     context.SetLastLineCanOverflow(false);
     auto page = std::make_unique<LayoutRegion>(
@@ -1228,22 +1221,23 @@ void ParagraphTest::TestStartEndAlignmentWithWriteDirection(
     LayoutDrawer drawer(canvas);
     drawer.DrawLayoutPage(page.get());
 
-    auto paint = canvas->CreatePainter();
-    paint->SetStrokeColor(TTColor::BLACK);
-    canvas->DrawRect(0, 0, page_width, page_height, paint.get());
-    paint->SetStrokeColor(TTColor(0xFF1E88E5));
-    canvas->DrawLine(0, 0, 0, page_height, paint.get());
-    paint->SetStrokeColor(TTColor(0xFFD81B60));
-    canvas->DrawLine(page_width, 0, page_width, page_height, paint.get());
+    auto paint = std::make_unique<textra_paint_t>();
+    paint->SetStrokeColor(TEXTRA_COLOR_BLACK);
+    ttoffice::tttext::CanvasDrawRect(canvas, 0, 0, page_width, page_height,
+                                     paint.get());
+    paint->SetStrokeColor(textra_color_t(0xFF1E88E5));
+    ttoffice::tttext::CanvasDrawLine(canvas, 0, 0, 0, page_height, paint.get());
+    paint->SetStrokeColor(textra_color_t(0xFFD81B60));
+    ttoffice::tttext::CanvasDrawLine(canvas, page_width, 0, page_width,
+                                     page_height, paint.get());
 
-    canvas->Translate(0, page_height + page_gap);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, page_height + page_gap);
   }
-  canvas->Restore();
+  ttoffice::tttext::CanvasRestore(canvas);
 }
 
-void ParagraphTest::TestBaselineOffset(ICanvasHelper* canvas,
-                                       float width) const {
-  Style style;
+void ParagraphTest::TestBaselineOffset(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetHorizontalAlign(
@@ -1261,14 +1255,14 @@ void ParagraphTest::TestBaselineOffset(ICanvasHelper* canvas,
   para->AddShapeRun(&style, shape, false);
   DrawParagraph(canvas, *para, width);
 }
-void ParagraphTest::TestPieceDraw(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestPieceDraw(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   style.SetDecorationStyle(LineType::kSolid);
   style.SetDecorationType(DecorationType::kLineThrough);
   style.SetDecorationThicknessMultiplier(1);
-  style.SetDecorationColor(TTColor(TTColor::BLACK));
-  style.SetBackgroundColor(TTColor(TTColor::GREEN));
+  style.SetDecorationColor(textra_color_t(TEXTRA_COLOR_BLACK));
+  style.SetBackgroundColor(textra_color_t(TEXTRA_COLOR_GREEN));
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
   para->AddTextRun(
@@ -1277,13 +1271,13 @@ void ParagraphTest::TestPieceDraw(ICanvasHelper* canvas, float width) const {
       "Biology》上的一项研究根据《Global Change Biology》上的一项研究");
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                 LayoutMode::kIndefinite, 0, 20);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                 LayoutMode::kIndefinite, 20, 40);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                 LayoutMode::kIndefinite, 40, 100);
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   ParagraphStyle& paragraph_style = para->GetParagraphStyle();
   paragraph_style.SetWriteDirection(WriteDirection::kRTL);
   paragraph_style.SetMaxLines(1);
@@ -1292,13 +1286,13 @@ void ParagraphTest::TestPieceDraw(ICanvasHelper* canvas, float width) const {
                 LayoutMode::kIndefinite, 0, 10);
 }
 
-void ParagraphTest::TestWordBoundary(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestWordBoundary(Canvas* canvas, float width) const {
   {
     const char* text =
         "12345  67890 12345 67890 12345 67890 12345 "
         "67890 12345 67890 12345 67890 12345";
     const size_t len = strlen(text);
-    Style style;
+    ttoffice::tttext::Style style;
     auto para = Paragraph::Create();
     para->GetParagraphStyle().SetDefaultStyle(style);
     para->AddTextRun(nullptr, text);
@@ -1374,7 +1368,7 @@ void ParagraphTest::TestWordBoundary(ICanvasHelper* canvas, float width) const {
   }
   {
     const char* text = "文字 引擎";
-    Style style;
+    ttoffice::tttext::Style style;
     auto para = Paragraph::Create();
     para->GetParagraphStyle().SetDefaultStyle(style);
     para->AddTextRun(nullptr, text);
@@ -1403,9 +1397,8 @@ void ParagraphTest::TestWordBoundary(ICanvasHelper* canvas, float width) const {
   }
 }
 
-void ParagraphTest::TestRunDelegateEllipsis(ICanvasHelper* canvas,
-                                            float width) const {
-  Style style;
+void ParagraphTest::TestRunDelegateEllipsis(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -1420,14 +1413,13 @@ void ParagraphTest::TestRunDelegateEllipsis(ICanvasHelper* canvas,
                 LayoutMode::kIndefinite);
   auto shape = std::make_unique<TestShape>(96, 24);
   paragraph_style.SetEllipsis(std::move(shape));
-  canvas->Translate(0, 100);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                 LayoutMode::kIndefinite);
 }
 
-void ParagraphTest::TestWhiteSpaceBreakLine(ICanvasHelper* canvas,
-                                            float width) const {
-  Style style;
+void ParagraphTest::TestWhiteSpaceBreakLine(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -1440,9 +1432,8 @@ void ParagraphTest::TestWhiteSpaceBreakLine(ICanvasHelper* canvas,
                 LayoutMode::kIndefinite);
 }
 
-void ParagraphTest::TestLayoutedWidth(ICanvasHelper* canvas,
-                                      float width) const {
-  Style style;
+void ParagraphTest::TestLayoutedWidth(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
@@ -1454,19 +1445,19 @@ void ParagraphTest::TestLayoutedWidth(ICanvasHelper* canvas,
                 LayoutMode::kIndefinite);
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kCenter);
-  canvas->Translate(0, 200);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
   DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                 LayoutMode::kIndefinite);
 }
 
-void ParagraphTest::TestCharacterVerticalAlignment(ICanvasHelper* canvas,
+void ParagraphTest::TestCharacterVerticalAlignment(Canvas* canvas,
                                                    float width) const {
   draw_page_bound_ = false;
 
   {
-    Style style;
+    ttoffice::tttext::Style style;
     style.SetTextSize(24);
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTextTop);
     auto para = Paragraph::Create();
     auto shape = std::make_shared<TestShape>(10, 10);
@@ -1477,14 +1468,14 @@ void ParagraphTest::TestCharacterVerticalAlignment(ICanvasHelper* canvas,
     para->AddTextRun(&style, "Large Text");
     para->GetParagraphStyle().SetLineHeightInPxExact(100);
     para->GetParagraphStyle().SetLineHeightOverride(true);
-    canvas->Translate(0, 50);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, 50);
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
   }
 
   {
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     style.SetVerticalAlignment(CharacterVerticalAlignment::kMiddle);
     auto shape = std::make_shared<TestShape>(10, 10);
@@ -1495,14 +1486,14 @@ void ParagraphTest::TestCharacterVerticalAlignment(ICanvasHelper* canvas,
     para->AddTextRun(&style, "Large Text");
     para->GetParagraphStyle().SetLineHeightInPxExact(100);
     para->GetParagraphStyle().SetLineHeightOverride(true);
-    canvas->Translate(0, 200);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
   }
 
   {
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTextBottom);
     auto shape = std::make_shared<TestShape>(10, 10);
@@ -1513,17 +1504,17 @@ void ParagraphTest::TestCharacterVerticalAlignment(ICanvasHelper* canvas,
     para->AddTextRun(&style, "Large Text");
     para->GetParagraphStyle().SetLineHeightInPxExact(100);
     para->GetParagraphStyle().SetLineHeightOverride(true);
-    canvas->Translate(0, 200);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
   }
 }
 
-void ParagraphTest::TestParagraphVerticalAlignment(ICanvasHelper* canvas,
+void ParagraphTest::TestParagraphVerticalAlignment(Canvas* canvas,
                                                    float width) const {
   draw_page_bound_ = false;
   width = 1000;
-  canvas->Translate(0, 10);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 10);
   auto y_step = 80;
   auto line_height = 50.f;
 
@@ -1540,7 +1531,7 @@ void ParagraphTest::TestParagraphVerticalAlignment(ICanvasHelper* canvas,
         pva_text = "PVA:kBottom";
         break;
     }
-    Style style;
+    ttoffice::tttext::Style style;
     auto para = Paragraph::Create();
     para->GetParagraphStyle().SetVerticalAlign(pva);
     auto shape = std::make_shared<TestShape>(10, 10);
@@ -1553,26 +1544,26 @@ void ParagraphTest::TestParagraphVerticalAlignment(ICanvasHelper* canvas,
     para->AddTextRun(&style, "LargeText{");
     style.SetTextSize(12);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTop);
-    style.SetBackgroundColor(TTColor(0x0F00FF00));
+    style.SetBackgroundColor(textra_color_t(0x0F00FF00));
     para->AddTextRun(&style, "C:kTop");
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTextTop);
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     para->AddTextRun(&style, "C:kTextTop");
     style.SetVerticalAlignment(CharacterVerticalAlignment::kMiddle);
-    style.SetBackgroundColor(TTColor(0x0F00FF00));
+    style.SetBackgroundColor(textra_color_t(0x0F00FF00));
     para->AddTextRun(&style, "C:kMiddle");
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBaseLine);
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     para->AddTextRun(&style, "C:kBaseLine");
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTextBottom);
-    style.SetBackgroundColor(TTColor(0x0F00FF00));
+    style.SetBackgroundColor(textra_color_t(0x0F00FF00));
     para->AddTextRun(&style, "C:kTextBottom");
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBottom);
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     para->AddTextRun(&style, "C:kBottom");
     style.SetTextSize(24);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBaseLine);
-    style.SetBackgroundColor(TTColor(0x00FFFFFF));
+    style.SetBackgroundColor(textra_color_t(0x00FFFFFF));
     para->AddTextRun(&style, "}End");
     para->GetParagraphStyle().SetLineHeightInPxExact(line_height);
     para->GetParagraphStyle().SetLineHeightOverride(true);
@@ -1580,22 +1571,26 @@ void ParagraphTest::TestParagraphVerticalAlignment(ICanvasHelper* canvas,
                   LayoutMode::kIndefinite);
   };
 
-  { _func(ParagraphVerticalAlignment::kTop); }
   {
-    canvas->Translate(0, y_step);
+    _func(ParagraphVerticalAlignment::kTop);
+  }
+  {
+    ttoffice::tttext::CanvasTranslate(canvas, 0, y_step);
     _func(ParagraphVerticalAlignment::kCenter);
   }
   {
-    canvas->Translate(0, y_step);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, y_step);
     _func(ParagraphVerticalAlignment::kBottom);
   }
 }
 
-void ParagraphTest::TestItalicFont(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestItalicFont(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   auto para = Paragraph::Create();
-  FontDescriptor fd;
-  fd.font_style_ = FontStyle::Italic();
+  FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      fd_cleanup(&fd, textra_font_descriptor_reset);
+  fd.font_style = {400, 5, 1};
   style.SetFontDescriptor(fd);
   style.SetTextSize(48);
   para->AddTextRun(&style, "Italic Large Text,");
@@ -1603,8 +1598,8 @@ void ParagraphTest::TestItalicFont(ICanvasHelper* canvas, float width) const {
                 LayoutMode::kIndefinite);
 }
 
-void ParagraphTest::TestCJKBreak(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestCJKBreak(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   auto para = Paragraph::Create();
   style.SetTextSize(48);
   para->AddTextRun(&style,
@@ -1613,7 +1608,7 @@ void ParagraphTest::TestCJKBreak(ICanvasHelper* canvas, float width) const {
                 LayoutMode::kIndefinite);
 }
 
-void ParagraphTest::TestPunctuationCompression(ICanvasHelper* canvas,
+void ParagraphTest::TestPunctuationCompression(Canvas* canvas,
                                                float width) const {
   struct DemoCase {
     const char* disabled_label;
@@ -1656,22 +1651,27 @@ void ParagraphTest::TestPunctuationCompression(ICanvasHelper* canvas,
   draw_page_bound_ = false;
   draw_layouted_bound_ = true;
 
-  canvas->Save();
+  ttoffice::tttext::CanvasSave(canvas);
   constexpr float kColumnWidth = 190.f;
   constexpr float kColumnGap = 24.f;
-  canvas->Translate((width - 2 * kColumnWidth - kColumnGap) / 2, 0);
+  ttoffice::tttext::CanvasTranslate(
+      canvas, (width - 2 * kColumnWidth - kColumnGap) / 2, 0);
   for (const auto& test_case : kCases) {
     const auto draw_sample = [&](const char* label,
                                  PunctuationCompressOption options,
                                  bool enabled) {
-      FontDescriptor font_descriptor;
-      font_descriptor.font_family_list_.emplace_back("NotoSansSC");
-      Style label_style;
+      FontDescriptor font_descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+      std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+          font_descriptor_cleanup(&font_descriptor,
+                                  textra_font_descriptor_reset);
+      textra_font_descriptor_add_family(&font_descriptor, "NotoSansSC",
+                                        sizeof("NotoSansSC") - 1, TEXTRA_TRUE);
+      ttoffice::tttext::Style label_style;
       label_style.SetFontDescriptor(font_descriptor);
       label_style.SetTextSize(13.f);
       label_style.SetForegroundColor(
-          TTColor(enabled ? 0xFF168A45 : 0xFF777777));
-      Style sample_style;
+          textra_color_t(enabled ? 0xFF168A45 : 0xFF777777));
+      ttoffice::tttext::Style sample_style;
       sample_style.SetFontDescriptor(font_descriptor);
       sample_style.SetTextSize(18.f);
 
@@ -1689,127 +1689,146 @@ void ParagraphTest::TestPunctuationCompression(ICanvasHelper* canvas,
                     LayoutMode::kIndefinite);
     };
 
-    canvas->Save();
+    ttoffice::tttext::CanvasSave(canvas);
     draw_sample(test_case.disabled_label, PunctuationCompressOption::kNone,
                 false);
-    canvas->Translate(kColumnWidth + kColumnGap, 0);
+    ttoffice::tttext::CanvasTranslate(canvas, kColumnWidth + kColumnGap, 0);
     draw_sample(test_case.enabled_label, test_case.options, true);
-    canvas->Restore();
-    canvas->Translate(0, test_case.row_height);
+    ttoffice::tttext::CanvasRestore(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, test_case.row_height);
   }
-  canvas->Restore();
+  ttoffice::tttext::CanvasRestore(canvas);
 
   draw_page_bound_ = draw_page_bound;
   draw_layouted_bound_ = draw_layouted_bound;
 }
 
-void ParagraphTest::TestAlignWithBBox(ICanvasHelper* canvas,
-                                      float width) const {
+void ParagraphTest::TestAlignWithBBox(Canvas* canvas, float width) const {
   draw_page_bound_ = false;
   {
-    canvas->Save();
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.EnableTextBounds(true);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("Inter");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "Inter", sizeof("Inter") - 1,
+                                      TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kMiddle);
     style.SetTextSize(24);
     para->AddTextRun(&style, "123");
-    fd.font_family_list_[0] = "NotoSansCJK";
+    textra_font_descriptor_clear_families(&fd);
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetTextSize(48);
     style.SetFontDescriptor(fd);
     para->AddTextRun(&style, "123");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(300, 0);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 300, 0);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.EnableTextBounds(false);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_family_list_.emplace_back("Inter");
-    fd.font_style_ = FontStyle::Normal();
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    textra_font_descriptor_add_family(&fd, "Inter", sizeof("Inter") - 1,
+                                      TEXTRA_TRUE);
+    fd.font_style = {400, 5, 0};
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kMiddle);
     style.SetTextSize(24);
     para->AddTextRun(&style, "123");
-    fd.font_family_list_[0] = "NotoSansCJK";
+    textra_font_descriptor_clear_families(&fd);
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetTextSize(48);
     style.SetFontDescriptor(fd);
     para->AddTextRun(&style, "123");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(0, 100);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.EnableTextBounds(true);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_family_list_.emplace_back("Inter");
-    fd.font_style_ = FontStyle::Normal();
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    textra_font_descriptor_add_family(&fd, "Inter", sizeof("Inter") - 1,
+                                      TEXTRA_TRUE);
+    fd.font_style = {400, 5, 0};
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTop);
     style.SetTextSize(24);
     para->AddTextRun(&style, "123");
-    fd.font_family_list_[0] = "NotoSansCJK";
+    textra_font_descriptor_clear_families(&fd);
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(48);
     para->AddTextRun(&style, "123");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(300, 100);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 300, 100);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.EnableTextBounds(false);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_family_list_.emplace_back("Inter");
-    fd.font_style_ = FontStyle::Normal();
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    textra_font_descriptor_add_family(&fd, "Inter", sizeof("Inter") - 1,
+                                      TEXTRA_TRUE);
+    fd.font_style = {400, 5, 0};
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kTop);
     style.SetTextSize(24);
     para->AddTextRun(&style, "123");
-    fd.font_family_list_[0] = "NotoSansCJK";
+    textra_font_descriptor_clear_families(&fd);
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(48);
     para->AddTextRun(&style, "123");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
 }
-void ParagraphTest::TestModifyHAlignAfterLayout(ICanvasHelper* canvas,
+void ParagraphTest::TestModifyHAlignAfterLayout(Canvas* canvas,
                                                 float width) const {
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
   para->AddTextRun(nullptr, "一段文本");
-  Style y_offset = style;
+  ttoffice::tttext::Style y_offset = style;
   y_offset.SetBaselineOffset(10);
   para->AddTextRun(&y_offset, "一段文本");
   para->AddTextRun(nullptr,
@@ -1817,11 +1836,11 @@ void ParagraphTest::TestModifyHAlignAfterLayout(ICanvasHelper* canvas,
                    "一段文本一段文本一段文本一段文本一段文本");
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
                 LayoutMode::kIndefinite);
-  canvas->Translate(0, 200);
+  ttoffice::tttext::CanvasTranslate(canvas, 0, 200);
   TextLayout layout(font_collection_, shaper_type_);
   auto page_ptr = std::make_unique<LayoutRegion>(
       width, 500, LayoutMode::kDefinite, LayoutMode::kAtMost);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetSkipSpacingBeforeFirstLine(false);
   context.SetLastLineCanOverflow(false);
   auto& page = *page_ptr;
@@ -1836,261 +1855,289 @@ void ParagraphTest::TestModifyHAlignAfterLayout(ICanvasHelper* canvas,
   drawer.DrawLayoutPage(&page);
 }
 
-void ParagraphTest::TestApplyStyleInRange(ICanvasHelper* canvas,
-                                          float width) const {
-  Style style;
+void ParagraphTest::TestApplyStyleInRange(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
   para->AddTextRun(nullptr, "一段文本");
-  Style y_offset = style;
+  ttoffice::tttext::Style y_offset = style;
   y_offset.SetBaselineOffset(10);
   para->AddTextRun(&y_offset, "一段文本");
   para->AddTextRun(nullptr,
                    "一段文本一段文本一段文本一段文本一段文本一段文本一段文本"
                    "一段文本一段文本一段文本一段文本一段文本");
-  Style style1;
-  style1.SetForegroundColor(TTColor(0xffff0000));
+  ttoffice::tttext::Style style1;
+  style1.SetForegroundColor(textra_color_t(0xffff0000));
   para->ApplyStyleInRange(style1, 10, 20);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
                 LayoutMode::kIndefinite);
 }
 
-void ParagraphTest::TestTextShadow(ICanvasHelper* canvas, float width) const {
-  Style style;
+void ParagraphTest::TestTextShadow(Canvas* canvas, float width) const {
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(style);
   para->AddTextRun(nullptr, "一段文本");
-  Style text_shadow = style;
-  std::vector<TextShadow> shadow_list;
-  TextShadow shadow;
-  shadow.color_ = TTColor::GREEN;
-  shadow.offset_[0] = 5;
-  shadow.offset_[1] = 5;
-  shadow.blur_radius_ = 0.5;
+  ttoffice::tttext::Style text_shadow = style;
+  std::vector<textra_text_shadow_t> shadow_list;
+  textra_text_shadow_t shadow;
+  shadow.argb = TEXTRA_COLOR_GREEN;
+  shadow.offset_x = 5;
+  shadow.offset_y = 5;
+  shadow.blur_radius = 0.5;
   shadow_list.emplace_back(shadow);
   text_shadow.SetTextShadowList(shadow_list);
   para->AddTextRun(&text_shadow, "TextShadow");
-  Style style1;
-  style1.SetForegroundColor(TTColor(0xffff0000));
+  ttoffice::tttext::Style style1;
+  style1.SetForegroundColor(textra_color_t(0xffff0000));
   para->ApplyStyleInRange(style1, 10, 20);
   DrawParagraph(canvas, *para, width, LayoutMode::kDefinite,
                 LayoutMode::kIndefinite);
 }
-void ParagraphTest::TestHalfLeading(ICanvasHelper* canvas, float width) const {
+void ParagraphTest::TestHalfLeading(Canvas* canvas, float width) const {
   draw_page_bound_ = false;
   {
-    canvas->Save();
-    canvas->Translate(0, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetLineHeightOverride(true);
     para_style.SetHalfLeading(false);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBottom);
     style.SetTextSize(24);
     para->AddTextRun(&style, "No HalfLeading");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
 
   {
-    canvas->Save();
-    canvas->Translate(200, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 200, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetLineHeightOverride(true);
     para_style.SetHalfLeading(true);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBottom);
     style.SetTextSize(24);
     para->AddTextRun(&style, "Enable HalfLeading");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
 
   {
-    canvas->Save();
-    canvas->Translate(0, 100);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 0, 100);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetLineHeightOverride(true);
     para_style.SetHalfLeading(false);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBottom);
     style.SetTextSize(24);
     para->AddTextRun(&style, "中文效果");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
 
   {
-    canvas->Save();
-    canvas->Translate(200, 100);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 200, 100);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetLineHeightOverride(true);
     para_style.SetHalfLeading(true);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetVerticalAlignment(CharacterVerticalAlignment::kBottom);
     style.SetTextSize(24);
     para->AddTextRun(&style, "中文效果");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
 }
-void ParagraphTest::TestDominateBaseline(ICanvasHelper* canvas,
-                                         float width) const {
+void ParagraphTest::TestDominateBaseline(Canvas* canvas, float width) const {
   draw_page_bound_ = false;
   draw_tight_bound_ = true;
   {
-    canvas->Save();
-    canvas->Translate(10, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 10, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetDominantBaseline(DominantBaseline::kTop);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(24);
     para->AddTextRun(&style, "Top");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
 
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(100, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 100, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetDominantBaseline(DominantBaseline::kMiddle);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(24);
     para->AddTextRun(&style, "Middle");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
 
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(200, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 200, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetDominantBaseline(DominantBaseline::kBottom);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(24);
     para->AddTextRun(&style, "Bottom");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
 
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(300, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 300, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetDominantBaseline(DominantBaseline::kAlphabetic);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(50);
     para->AddTextRun(&style, "test");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
 
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(450, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 450, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetDominantBaseline(DominantBaseline::kHanging);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(24);
     para->AddTextRun(&style, "Hanging");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
 
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   {
-    canvas->Save();
-    canvas->Translate(550, 10);
-    Style style;
-    style.SetBackgroundColor(TTColor(0x0F0000FF));
+    ttoffice::tttext::CanvasSave(canvas);
+    ttoffice::tttext::CanvasTranslate(canvas, 550, 10);
+    ttoffice::tttext::Style style;
+    style.SetBackgroundColor(textra_color_t(0x0F0000FF));
     auto para = Paragraph::Create();
     ParagraphStyle para_style;
     para_style.SetDominantBaseline(DominantBaseline::kIdeographic);
     para->SetParagraphStyle(&para_style);
-    FontDescriptor fd;
-    fd.font_style_ = FontStyle::Normal();
-    fd.font_family_list_.emplace_back("NotoSansCJK");
+    FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        fd_cleanup(&fd, textra_font_descriptor_reset);
+    fd.font_style = {400, 5, 0};
+    textra_font_descriptor_add_family(&fd, "NotoSansCJK",
+                                      sizeof("NotoSansCJK") - 1, TEXTRA_TRUE);
     style.SetFontDescriptor(fd);
     style.SetTextSize(24);
     para->AddTextRun(&style, "Ideographic");
     DrawParagraph(canvas, *para, width, LayoutMode::kAtMost,
                   LayoutMode::kIndefinite);
 
-    canvas->Restore();
+    ttoffice::tttext::CanvasRestore(canvas);
   }
   draw_tight_bound_ = false;
 }

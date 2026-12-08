@@ -4,7 +4,7 @@
 
 #include "src/textlayout/internal/boundary_analyst.h"
 
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 
 #include <algorithm>
 #include <memory>
@@ -12,7 +12,7 @@
 
 #include "src/textlayout/style/style_manager.h"
 #ifdef BOUNDARY_ANALYST_ICU
-#include <textra/icu_wrapper.h>
+#include "src/textlayout/icu_wrapper.h"
 #endif
 namespace ttoffice {
 namespace tttext {

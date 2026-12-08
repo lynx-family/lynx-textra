@@ -6,45 +6,90 @@
 
 #include <CoreText/CoreText.h>
 #include <json_parser/json_parser.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/style.h>
-#include <textra/text_layout.h>
 
 #include <memory>
 #include <unordered_map>
 
 #import "JsonDataManager.h"
 #include "paragraph_test.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/style.h"
+#include "src/textlayout/text_layout.h"
 
 namespace {
 // Demo-only bundled-font aliases. Native font/canvas implementations stay
 // private.
-class DemoAssetFonts final : public IFontManager {
- public:
-  void Add(const char* family, CTFontRef font) {
-    fonts_[family] = PlatformHelper::CreateTypefaceHelper(font);
-  }
-  int countFamilies() const override { return static_cast<int>(fonts_.size()); }
-  TypefaceRef matchFamilyStyle(const char* family, const FontStyle&) override {
-    auto found = fonts_.find(family ? family : "");
-    return found == fonts_.end() ? nullptr : found->second;
-  }
-  TypefaceRef matchFamilyStyleCharacter(const char*, const FontStyle&,
-                                        const char*[], int, uint32_t) override {
-    return nullptr;
-  }
-  TypefaceRef makeFromFile(const char*, int) override { return nullptr; }
-  TypefaceRef legacyMakeTypeface(const char*, FontStyle) const override {
-    return nullptr;
-  }
-
- private:
-  std::unordered_map<std::string, TypefaceRef> fonts_;
+struct DemoAssetFonts {
+  std::unordered_map<std::string, CTFontRef> fonts;
 };
+void AddAssetFont(DemoAssetFonts& state, const char* family, CTFontRef font) {
+  auto& slot = state.fonts[family];
+  if (slot) CFRelease(slot);
+  slot = static_cast<CTFontRef>(CFRetain(font));
+}
+FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
+                                        FontManager* native) {
+  static const auto callbacks = [] {
+    textra_backend_font_manager_api_t a{};
+    a.struct_size = sizeof(a);
+    a.version = TEXTRA_ABI_VERSION;
+    a.destroy = [](void*, void* p) {
+      auto* s = static_cast<DemoAssetFonts*>(p);
+      for (auto& f : s->fonts) CFRelease(f.second);
+      delete s;
+    };
+    a.count_families = [](void*, void* p, int32_t* out) -> textra_status_t {
+      *out = static_cast<DemoAssetFonts*>(p)->fonts.size();
+      return TEXTRA_STATUS_OK;
+    };
+    a.match_family_style = [](void*, void* p, const char* family,
+                              const textra_font_style_t*,
+                              void** out) -> textra_status_t {
+      auto& fonts = static_cast<DemoAssetFonts*>(p)->fonts;
+      auto i = fonts.find(family ? family : "");
+      *out =
+          i == fonts.end() ? nullptr : const_cast<void*>(CFRetain(i->second));
+      return TEXTRA_STATUS_OK;
+    };
+    a.match_family_style_literal = a.match_family_style;
+    a.match_generic_family = [](void*, void*, const char*,
+                                const textra_font_style_t*,
+                                void** out) -> textra_status_t {
+      *out = nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    a.legacy_make_typeface = a.match_generic_family;
+    a.legacy_make_typeface_literal = a.match_generic_family;
+    a.match_family_style_character = [](void*, void*, const char*,
+                                        const textra_font_style_t*,
+                                        const char* const*, uint32_t, uint32_t,
+                                        void** out) -> textra_status_t {
+      *out = nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    a.make_from_file = [](void*, void*, const char*, int32_t,
+                          void** out) -> textra_status_t {
+      *out = nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    return a;
+  }();
+  textra_font_manager_options_t options{};
+  options.struct_size = sizeof(options);
+  options.font_manager = state.get();
+  options.manager_callbacks = &callbacks;
+  options.typeface_callbacks = &native->typeface_callbacks;
+  auto result = AdoptFontManager(textra_font_manager_create_callback_resource(
+      options.manager_callbacks, options.typeface_callbacks, options.userdata,
+      options.font_manager, static_cast<uint32_t>(RenderingBackend::kIOS)));
+  if (result) state.release();
+  return result;
+}
 }  // namespace
 
 @interface TTTextTestView () {
@@ -80,22 +125,24 @@ class DemoAssetFonts final : public IFontManager {
   auto font = CTFontCreateWithGraphicsFont(graphics_font, 24, nullptr, nullptr);
   CGFontRelease(graphics_font);
   if (!font) return;
-  fontmgr->Add(font_name, font);
+  AddAssetFont(*fontmgr, font_name, font);
   CFRelease(font);
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
-  auto fontmgr = PlatformHelper::CreateFontManager();
-  auto assets = std::make_shared<DemoAssetFonts>();
+  auto fontmgr = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+  auto assets = std::make_unique<DemoAssetFonts>();
   [self registerFontWithName:@"Inter/Inter-VariableFont_opsz,wght.ttf"
                           to:assets.get()
                           as:"Inter"];
   [self registerFontWithName:@"Noto_Sans_CJK/NotoSansCJK-Regular.ttc"
                           to:assets.get()
                           as:"NotoSansCJK"];
-  font_collection_ = std::make_unique<FontmgrCollection>(fontmgr);
-  font_collection_->SetAssetFontManager(assets);
+  font_collection_ = std::make_unique<FontmgrCollection>(std::move(fontmgr));
+  font_collection_->SetAssetFontManager(CreateAssetFontManager(
+      std::move(assets), font_collection_->GetDefaultFontManager()));
   paragraph_test_ = std::make_unique<ParagraphTest>(RenderingBackend::kIOS,
                                                     font_collection_.get());
   testId_ = 0;
@@ -124,9 +171,11 @@ class DemoAssetFonts final : public IFontManager {
 - (void)drawRect:(CGRect)rect {
   [super drawRect:rect];
   UIGraphicsGetCurrentContext();
-  auto ios_canvas =
-      PlatformHelper::CreateCanvasHelper(UIGraphicsGetCurrentContext());
-  ios_canvas->DrawColor(0xFFFFFFFF);
+  auto ios_canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(),
+                           UIGraphicsGetCurrentContext(), nullptr),
+      DestroyPlatformCanvas);
+  ttoffice::tttext::CanvasDrawColor(ios_canvas.get(), 0xFFFFFFFF);
 
   // If JSON file name exists, use JSON file for testing
   if (jsonFileName_) {
@@ -138,7 +187,7 @@ class DemoAssetFonts final : public IFontManager {
   }
 }
 
-- (void)drawJsonTest:(ICanvasHelper*)ios_canvas {
+- (void)drawJsonTest:(Canvas*)ios_canvas {
   // Read JSON file content
   NSString* jsonContent =
       [jsonDataManager_ getJsonContentForFile:jsonFileName_];

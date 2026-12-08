@@ -4,7 +4,7 @@
 
 #ifndef SRC_TEXTLAYOUT_INTERNAL_BOUNDARY_ANALYST_H_
 #define SRC_TEXTLAYOUT_INTERNAL_BOUNDARY_ANALYST_H_
-#include <textra/layout_definition.h>
+#include "src/textlayout/layout_definition.h"
 
 #include <vector>
 

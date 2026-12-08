@@ -51,10 +51,10 @@
 #include <assert.h>
 #include <stddef.h>
 #include <string.h>
-#include "unibreakdef.h"
-#include "wordbreak.h"
-#include "wordbreakdata.c"
-#include "emojidef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/wordbreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/wordbreakdata.c"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/emojidef.h"
 
 /**
  * Initializes the wordbreak internals.  It currently does nothing, but

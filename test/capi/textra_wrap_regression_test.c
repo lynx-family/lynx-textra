@@ -4,7 +4,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -89,7 +89,7 @@ static void test_wrap(textra_text_layout_t* layout, enum wrap_mode mode) {
   struct wrap_state state = {mode, 0, 0};
   textra_layout_page_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.get_ranges = get_ranges;
   textra_layout_region_t* region = create_region(&callbacks, &state);
   textra_paragraph_options_t options = {0};
@@ -112,7 +112,7 @@ static void test_wrap(textra_text_layout_t* layout, enum wrap_mode mode) {
   if (mode == ADVANCE_FOR_HEIGHT || mode >= WIDTH_FOR_HEIGHT_LEGACY) {
     textra_run_callbacks_t object_callbacks = {0};
     object_callbacks.struct_size = sizeof(object_callbacks);
-    object_callbacks.version = 1;
+    object_callbacks.version = TEXTRA_ABI_VERSION;
     object_callbacks.measure = measure_object;
     textra_run_delegate_t* object = NULL;
     OK(textra_run_delegate_create(&object_callbacks, NULL, &object));
@@ -135,13 +135,13 @@ static void test_wrap(textra_text_layout_t* layout, enum wrap_mode mode) {
     CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
     CHECK(position == char_count && metrics.line_count == 1);
     textra_text_line_metrics_t line = {0};
-    line.struct_size = sizeof(line);
+
     OK(textra_text_line_get_metrics(region, 0, &line));
     const float expected_top = mode == ADVANCE_TOP          ? 80
                                : mode == ADVANCE_FOR_HEIGHT ? 100
                                                             : 0;
-    CHECK(fabsf(line.top - expected_top) < 0.001f);
-    CHECK(line.bottom > line.top);
+    CHECK(fabsf(line.bounds.top - expected_top) < 0.001f);
+    CHECK(line.bounds.bottom > line.bounds.top);
     if (mode >= WIDTH_FOR_HEIGHT_LEGACY) {
       CHECK(state.max_queried_height >= 40);
       CHECK(state.calls <= 4);

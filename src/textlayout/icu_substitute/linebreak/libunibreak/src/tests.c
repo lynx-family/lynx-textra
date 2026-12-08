@@ -27,11 +27,11 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <string.h>
-#include "linebreak.h"
-#include "wordbreak.h"
-#include "graphemebreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/wordbreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/graphemebreak.h"
 
-#include "test_skips.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/test_skips.h"
 
 #define TEST_LINE_LEN 1000
 

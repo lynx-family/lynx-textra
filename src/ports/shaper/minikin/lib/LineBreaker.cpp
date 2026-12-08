@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-#include "lib/LineBreaker.h"
+#include "src/ports/shaper/minikin/lib/LineBreaker.h"
 
-#include "GreedyLineBreaker.h"
-#include "OptimalLineBreaker.h"
+#include "src/ports/shaper/minikin/lib/GreedyLineBreaker.h"
+#include "src/ports/shaper/minikin/lib/OptimalLineBreaker.h"
 
 namespace minikin {
 

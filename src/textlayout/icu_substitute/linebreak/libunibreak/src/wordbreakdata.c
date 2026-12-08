@@ -3,7 +3,7 @@
 # Date: 2021-07-10, 00:35:32 GMT
 */
 
-#include "wordbreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/wordbreakdef.h"
 
 static const struct WordBreakProperties wb_prop_default[] = {
 	{0x000A, 0x000A, WBP_LF},

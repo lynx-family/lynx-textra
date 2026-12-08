@@ -9,7 +9,7 @@
 // Modifications 2021 The Lynx Authors.
 // Modifications licensed under the same terms as the original ICU license.
 
-#include "bidi_brackets.h"
+#include "src/textlayout/icu_substitute/bidi/algorithm/bidi_brackets.h"
 
 BidiBrackets::DtMap BidiBrackets::Create_mData() {
   BidiBrackets::DtMap data;

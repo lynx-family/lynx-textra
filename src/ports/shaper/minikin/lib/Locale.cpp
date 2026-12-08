@@ -14,17 +14,17 @@
  * limitations under the License.
  */
 
-#include "Locale.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
 
 #include <algorithm>
 
 #include <hb.h>
 
-#include "lib/LocaleList.h"
+#include "src/ports/shaper/minikin/lib/LocaleList.h"
 
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
-#include "StringPiece.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/StringPiece.h"
 
 namespace minikin {
 

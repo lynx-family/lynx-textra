@@ -29,8 +29,8 @@
  * @author  Andreas Röver
  */
 
-#include "emojidef.h"
-#include "emojidata.c"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/emojidef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/emojidata.c"
 
 /**
  * Finds out if a codepoint is extended pictographic.

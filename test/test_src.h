@@ -5,10 +5,10 @@
 #ifndef TEST_TEST_SRC_H_
 #define TEST_TEST_SRC_H_
 
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/run_delegate.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 
 #include "src/textlayout/paragraph_impl.h"
 namespace ttoffice {

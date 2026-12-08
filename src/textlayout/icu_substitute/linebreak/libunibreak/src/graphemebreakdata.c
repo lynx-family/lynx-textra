@@ -3,7 +3,7 @@
 # Date: 2021-08-12, 23:13:02 GMT
 */
 
-#include "graphemebreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/graphemebreakdef.h"
 
 static const struct GraphemeBreakProperties gb_prop_default[] = {
 	{0x0000, 0x0009, GBP_Control},

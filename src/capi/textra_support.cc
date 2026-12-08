@@ -1,7 +1,7 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
-#include <textra/capi/textra_platform.h>
+#include <textra/textra_platform.h>
 
 #include <cstdlib>
 
@@ -35,9 +35,3 @@ textra_layout_region::~textra_layout_region() {
 textra_layout_drawer::~textra_layout_drawer() {
   if (adopted && callbacks.destroy) callbacks.destroy(userdata);
 }
-
-#if !defined(TEXTRA_ENABLE_ANDROID_BACKEND)
-textra_status_t TEXTRA_CALL textra_android_runtime_initialize(void*) {
-  return TEXTRA_STATUS_UNSUPPORTED;
-}
-#endif
