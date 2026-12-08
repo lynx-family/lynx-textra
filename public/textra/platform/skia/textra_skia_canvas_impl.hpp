@@ -145,7 +145,7 @@ inline textra_status_t TEXTRA_CALL DrawLine(void* object, float x1, float y1,
   auto canvas = static_cast<SkCanvas*>(object);
   if (!paint) return TEXTRA_STATUS_INVALID_ARGUMENT;
   auto native_paint = Paint(paint);
-  if (paint_gradient) {
+  if (paint_gradient && !HostPaint(paint)) {
     native_paint.setShader(nullptr);
     native_paint.setColor(paint_stroke_color);
   }
