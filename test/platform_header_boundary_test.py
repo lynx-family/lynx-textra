@@ -1,15 +1,33 @@
 #!/usr/bin/env python3
 """Host adapter headers stay private; renderer SDKs stay outside core."""
+import re
 import unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 class PlatformHeaderBoundaryTest(unittest.TestCase):
+    def podspec_files(self, attribute, next_attribute):
+        spec = (ROOT / "LynxTextra.podspec").read_text()
+        block = spec.split("sp." + attribute, 1)[1].split("sp." + next_attribute, 1)[0]
+        result = set()
+        for pattern in re.findall(r'"([^"\n]+)"', block):
+            patterns = [pattern]
+            if "{h,hpp}" in pattern:
+                patterns = [pattern.replace("{h,hpp}", extension)
+                            for extension in ("h", "hpp")]
+            for expanded in patterns:
+                result.update(path.relative_to(ROOT).as_posix()
+                              for path in ROOT.glob(expanded) if path.is_file())
+        return result
+
     def test_only_c_platform_adapters_are_published(self):
         self.assertFalse((ROOT / "public/textra/capi").exists())
         spec = (ROOT / "LynxTextra.podspec").read_text()
         public = spec.split("sp.public_header_files", 1)[1].split("sp.private_header_files", 1)[0]
-        self.assertIn('"public/textra/*.h"', public)
-        self.assertNotIn('"public/textra/paragraph.h"', public)
+        published = self.podspec_files("public_header_files", "private_header_files")
+        expected = {path.relative_to(ROOT).as_posix()
+                    for path in (ROOT / "public/textra").glob("*.h")}
+        self.assertEqual(published, expected)
+        self.assertNotIn("public/textra/paragraph.h", published)
         self.assertNotIn("public/textra/capi/", spec)
         self.assertTrue((ROOT / "public/textra/platform").is_dir())
     def test_cpp_engine_headers_are_private(self):
@@ -48,7 +66,9 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
         spec = (ROOT / "LynxTextra.podspec").read_text()
         public = spec.split("sp.public_header_files", 1)[1].split("sp.private_header_files", 1)[0]
         self.assertNotIn("src/ports/native", public)
-        self.assertIn('"src/ports/native/ios/*.h"', spec)
+        private = self.podspec_files("private_header_files", "source_files")
+        for header in (ROOT / "src/ports/native/ios").glob("*.h"):
+            self.assertIn(header.relative_to(ROOT).as_posix(), private)
 
     def test_core_boundary(self):
         paths = list((ROOT / "src/capi").glob("*.cc")) + [ROOT / "src/ports/platform_helper.c"]
@@ -75,10 +95,16 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
         spec = (ROOT / "LynxTextra.podspec").read_text()
         public = spec.split("sp.public_header_files", 1)[1].split("sp.private_header_files", 1)[0]
         private = spec.split("sp.private_header_files", 1)[1].split("sp.source_files", 1)[0]
-        self.assertNotIn("platform", public)
-        self.assertIn('"public/textra/platform/**/*.{h,hpp}"', private)
-        self.assertIn('"public/textra/platform/**/*.{h,hpp}"',
-                      spec.split("sp.source_files", 1)[1])
+        public_files = self.podspec_files("public_header_files", "private_header_files")
+        private_files = self.podspec_files("private_header_files", "source_files")
+        source_files = self.podspec_files("source_files", "pod_target_xcconfig")
+        adapters = {path.relative_to(ROOT).as_posix()
+                    for path in (ROOT / "public/textra/platform").rglob("*")
+                    if path.suffix in (".h", ".hpp")}
+        self.assertTrue(adapters)
+        self.assertTrue(adapters.isdisjoint(public_files))
+        self.assertTrue(adapters <= private_files, adapters - private_files)
+        self.assertTrue(adapters <= source_files, adapters - source_files)
         root = ROOT / "public/textra/platform"
         self.assertFalse((ROOT / "public/textra/platform/capi").exists())
         for path in list(root.rglob("*.hpp")) + list(root.rglob("*.h")):

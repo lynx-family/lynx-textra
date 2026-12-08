@@ -17,6 +17,7 @@ group("test") {
     ":run_delegate_test",
     ":script_shaping_test",
     ":style_storage_test",
+    ":textra_unicode_test",
     ":typeface_tables_test",
     ":unicode_script_test",
   ]
@@ -42,6 +43,7 @@ executable("TextLayoutLiteTest") {
     "capi/textra_gradient_test.cc",
     "capi/textra_paint_test.cc",
     "capi/textra_style_storage_test.cc",
+    "capi/textra_unicode_test.cc",
     "ellipsis_foreground_color_test.cc",
     "gradient_skity_test.cc",
     "inline_block_test.cc",
@@ -521,4 +523,13 @@ executable("paragraph_style_storage_test") {
       "CoreText.framework",
     ]
   }
+}
+
+executable("textra_unicode_test") {
+  testonly = true
+  sources = [ "capi/textra_unicode_test.cc" ]
+  deps = [
+    "//src:capi",
+    "//third_party/googletest:gtest_main",
+  ]
 }
