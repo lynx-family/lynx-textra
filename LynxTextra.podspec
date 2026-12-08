@@ -43,9 +43,15 @@ Pod::Spec.new do |s|
                                 "public/textra/textra_text_layout.h",
                                 "public/textra/textra_text_line.h",
                                 "public/textra/textra_typeface.h",
-                                "public/textra/textra_types.h"
+                                "public/textra/textra_types.h",
+                                "public/textra/textra_unicode.h"
 
-    sp.private_header_files   = "src/capi/*.{h,hpp}",
+    sp.private_header_files   = "public/textra/platform/*.{h,hpp}",
+                                "public/textra/platform/skia/*.{h,hpp}",
+                                "public/textra/platform/skity/*.{h,hpp}",
+                                "public/textra/platform/skity_common/*.{h,hpp}",
+                                "public/textra/platform/skity_coretext/*.{h,hpp}",
+                                "src/capi/*.{h,hpp}",
                                 "src/ports/*.{h,hpp}",
                                 "src/ports/native/*.{h,hpp}",
                                 "src/ports/native/ios/*.{h,hpp}",
@@ -58,7 +64,24 @@ Pod::Spec.new do |s|
                                 "src/textlayout/style/*.{h,hpp}",
                                 "src/textlayout/utils/*.{h,hpp}"
 
-    sp.source_files           = "public/textra/textra.h",
+    sp.source_files           = "public/textra/platform/skia/textra_skia_backend.h",
+                                "public/textra/platform/skia/textra_skia_canvas_impl.hpp",
+                                "public/textra/platform/skia/textra_skia_font_manager_impl.hpp",
+                                "public/textra/platform/skia/textra_skia_gradient_impl.hpp",
+                                "public/textra/platform/skia/textra_skia_paint_impl.hpp",
+                                "public/textra/platform/skia/textra_skia_support.hpp",
+                                "public/textra/platform/skia/textra_skia_typeface_impl.hpp",
+                                "public/textra/platform/skity/textra_skity_backend.h",
+                                "public/textra/platform/skity_common/textra_skity_canvas_impl.h",
+                                "public/textra/platform/skity_common/textra_skity_common.h",
+                                "public/textra/platform/skity_common/textra_skity_font_manager_impl.h",
+                                "public/textra/platform/skity_common/textra_skity_paint_impl.h",
+                                "public/textra/platform/skity_common/textra_skity_typeface_impl.h",
+                                "public/textra/platform/skity_coretext/textra_skity_coretext_backend.h",
+                                "public/textra/platform/textra_capi_skia.h",
+                                "public/textra/platform/textra_capi_skity.h",
+                                "public/textra/platform/textra_capi_skity_coretext.h",
+                                "public/textra/textra.h",
                                 "public/textra/textra_backend.h",
                                 "public/textra/textra_canvas.h",
                                 "public/textra/textra_color.h",
@@ -82,6 +105,7 @@ Pod::Spec.new do |s|
                                 "public/textra/textra_text_line.h",
                                 "public/textra/textra_typeface.h",
                                 "public/textra/textra_types.h",
+                                "public/textra/textra_unicode.h",
                                 "src/capi/font_manager_cache.cc",
                                 "src/capi/font_manager_cache.h",
                                 "src/capi/font_manager_cache_internal.h",
@@ -122,6 +146,7 @@ Pod::Spec.new do |s|
                                 "src/capi/textra_text_context_internal.h",
                                 "src/capi/textra_typeface.c",
                                 "src/capi/textra_typeface_internal.h",
+                                "src/capi/textra_unicode.cc",
                                 "src/ports/native/android_runtime.cc",
                                 "src/ports/native/ios.mm",
                                 "src/ports/native/ios/coregraphics_gradient.h",
@@ -233,9 +258,9 @@ Pod::Spec.new do |s|
                                 "src/textlayout/utils/value_utils.h"
 
     sp.pod_target_xcconfig    = {
-                                  "GCC_PREPROCESSOR_DEFINITIONS" => "ENABLE_CTSHAPER \
-                                                                 TEXTRA_ENABLE_IOS_BACKEND \
+                                  "GCC_PREPROCESSOR_DEFINITIONS" => "TEXTRA_ENABLE_IOS_BACKEND \
                                                                  USE_LRU_CACHE=1 \
+                                                                 ENABLE_CTSHAPER \
                                                                  TTTEXT_OS_IOS",
                                   "HEADER_SEARCH_PATHS" => "\"${PODS_TARGET_SRCROOT}/\" \
                                                         \"${PODS_TARGET_SRCROOT}/public/\" \

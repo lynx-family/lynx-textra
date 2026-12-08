@@ -28,6 +28,7 @@
 #include <textra/textra_text_line.h>
 #include <textra/textra_typeface.h>
 #include <textra/textra_types.h>
+#include <textra/textra_unicode.h>
 
 /* C-only facade declarations. C++ users may include this header too; symbols
  * have C linkage. See textra_common.h for ABI and lifetime rules.

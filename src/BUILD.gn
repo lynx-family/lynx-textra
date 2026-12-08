@@ -190,6 +190,7 @@ textlayout_public_headers = [
   "$prj_root/public/textra/textra_text_layout.h",
   "$prj_root/public/textra/textra_text_line.h",
   "$prj_root/public/textra/textra_types.h",
+  "$prj_root/public/textra/textra_unicode.h",
 ]
 
 source_set("textlayout") {
@@ -439,7 +440,9 @@ source_set("skshaper") {
   sources = []
   if (is_android) {
     configs += [ ":icu" ]
-    sources += [ "$prj_root/src/textlayout/utils/icu_wrapper.cc" ]
+    if (!enable_javashaper) {
+      sources += [ "$prj_root/src/textlayout/utils/icu_wrapper.cc" ]
+    }
   } else if (is_harmony) {
     configs += [ ":icu" ]
     sources += [ "$prj_root/src/textlayout/utils/icu_wrapper_static.cc" ]
@@ -638,6 +641,9 @@ source_set("backend") {
 
 source_set("capi") {
   configs += [ ":textlayout_internal" ]
+  if (is_android) {
+    configs += [ ":icu" ]
+  }
 
   # Compile optional runtime hooks for the selected shaping ports.
   if (enable_harmony) {
@@ -669,5 +675,6 @@ source_set("capi") {
     "capi/textra_paragraph.cc",
     "capi/textra_platform_internal.h",
     "capi/textra_support.cc",
+    "capi/textra_unicode.cc",
   ]
 }
