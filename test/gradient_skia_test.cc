@@ -326,9 +326,9 @@ TEST(SkiaPaintTest, EachDrawPaintUsesItsOwnProperties) {
   textra_paint_t view{};
 
   view.text_size = 14;
-  view.fill_color = SK_ColorGREEN;
+  textra_paint_set_fill_color(&view, SK_ColorGREEN);
   const auto first = textra_native::skia_backend::Paint(&view);
-  view.fill_color = SK_ColorRED;
+  textra_paint_set_fill_color(&view, SK_ColorRED);
   const auto second = textra_native::skia_backend::Paint(&view);
   EXPECT_EQ(first.getColor(), SK_ColorGREEN);
   EXPECT_EQ(second.getColor(), SK_ColorRED);
