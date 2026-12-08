@@ -275,6 +275,56 @@ class ReleasePlanTest(unittest.TestCase):
                 git.assert_not_called()
 
 
+class PublicationPolicyTest(unittest.TestCase):
+    def test_release_flag_controls_policy_independently_of_version_name(self):
+        for tag in ["1.2.3", "v1.2.3-rc.1"]:
+            for prerelease in [True, False]:
+                with self.subTest(tag=tag, prerelease=prerelease):
+                    data = {"tagName": tag, "isDraft": False,
+                            "isPrerelease": prerelease, "assets": []}
+                    with mock.patch.object(subprocess, "check_output",
+                                           return_value=json.dumps(data)) as gh:
+                        self.assertEqual(
+                            release_utils.publication_policy("owner/repo", tag),
+                            {"publish_registries": str(not prerelease).lower()})
+                        self.assertIn("tagName,isDraft,isPrerelease,assets",
+                                      gh.call_args.args[0])
+
+    def test_missing_or_invalid_status_fails_closed(self):
+        for status in [None, "false", "true", 0, 1]:
+            with self.subTest(status=status), \
+                    mock.patch.object(release_utils, "release",
+                                      return_value={"isPrerelease": status}):
+                with self.assertRaisesRegex(ValueError, "prerelease status"):
+                    release_utils.publication_policy("owner/repo", "1.2.3")
+
+    def test_draft_mismatch_and_api_failure_do_not_enable_publication(self):
+        for data in [{"tagName": "1.2.3", "isDraft": True, "isPrerelease": False},
+                     {"tagName": "1.2.4", "isDraft": False, "isPrerelease": False}]:
+            with self.subTest(data=data), mock.patch.object(
+                    subprocess, "check_output", return_value=json.dumps(data)):
+                with self.assertRaises(ValueError):
+                    release_utils.publication_policy("owner/repo", "1.2.3")
+        with mock.patch.object(subprocess, "check_output", side_effect=
+                               subprocess.CalledProcessError(1, ["gh"])):
+            with self.assertRaises(subprocess.CalledProcessError):
+                release_utils.publication_policy("owner/repo", "1.2.3")
+
+    def test_cli_emits_lowercase_boolean_job_output(self):
+        for prerelease in [True, False]:
+            with self.subTest(prerelease=prerelease), tempfile.TemporaryDirectory() as directory:
+                output = Path(directory) / "outputs"
+                with mock.patch.object(sys, "argv", [
+                        "release_utils.py", "publication-policy", "--repository",
+                        "owner/repo", "--tag", "1.2.3", "--github-output", str(output)]), \
+                        mock.patch.object(release_utils, "release",
+                                          return_value={"isPrerelease": prerelease}), \
+                        redirect_stdout(io.StringIO()):
+                    release_utils.main()
+                self.assertEqual(output.read_text(),
+                                 "publish_registries=" + str(not prerelease).lower() + "\n")
+
+
 class ReleaseAssetTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()

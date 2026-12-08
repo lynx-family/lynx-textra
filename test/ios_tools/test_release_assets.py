@@ -1,0 +1,215 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License, Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+import json
+from pathlib import Path
+import plistlib
+import sys
+import tempfile
+import unittest
+from unittest import mock
+import zipfile
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/ios_tools"))
+import release_assets  # noqa: E402
+import release_utils  # noqa: E402
+
+
+class PackagePromotionTest(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.build = self.root / "build"
+        self.build.mkdir()
+        self.tag = "v1.2.3"
+        self.sha = "a" * 40
+        self.repository = "owner/repo"
+        self.remote = {}
+        self.prerelease = True
+        self.uploads = []
+        self.patch("release", side_effect=self.release)
+        self.patch("github_api", return_value={
+            "object": {"type": "commit", "sha": self.sha}})
+        self.patch("download", side_effect=self.download)
+        self.patch("upload_asset", side_effect=self.upload_asset)
+
+    def patch(self, name, **kwargs):
+        patch = mock.patch.object(release_utils, name, **kwargs)
+        value = patch.start()
+        self.addCleanup(patch.stop)
+        return value
+
+    def release(self, repository, tag):
+        return {"assets": [{"name": name} for name in self.remote],
+                "isPrerelease": self.prerelease}
+
+    def download(self, repository, tag, name, directory):
+        (Path(directory) / name).write_bytes(self.remote[name])
+
+    def upload_asset(self, repository, tag, path):
+        self.uploads.append(path.name)
+        if path.name in self.remote:
+            self.assertEqual(self.remote[path.name], path.read_bytes())
+        self.remote[path.name] = path.read_bytes()
+
+    def make_package(self, platform):
+        names = release_assets.asset_names(platform, self.tag)
+        for name in names:
+            (self.build / name).write_bytes(b"package content")
+        if platform == "android":
+            self.make_maven_bundle()
+        elif platform == "ios":
+            self.make_xcframework()
+
+    def make_maven_bundle(self, version="1.2.3", aar=b"package content"):
+        prefix = "org/lynxsdk/lynx/lynxtextra/1.2.3/lynxtextra-1.2.3"
+        bundle = self.build / release_assets.asset_names("android", self.tag)[1]
+        pom = ('<project xmlns="http://maven.apache.org/POM/4.0.0">'
+               '<groupId>org.lynxsdk.lynx</groupId><artifactId>lynxtextra</artifactId>'
+               f'<version>{version}</version></project>')
+        with zipfile.ZipFile(bundle, "w") as package:
+            for extension, content in [("aar", aar), ("pom", pom)]:
+                package.writestr(prefix + "." + extension, content)
+                # Fixtures test packaging/integrity, not cryptographic signing.
+                package.writestr(prefix + "." + extension + ".asc", b"signature")
+
+    def make_xcframework(self):
+        archive = self.build / release_assets.asset_names("ios", self.tag)[0]
+        libraries = []
+        with zipfile.ZipFile(archive, "w") as package:
+            for variant in ["device", "simulator"]:
+                library = {"SupportedPlatform": "ios", "LibraryIdentifier": variant,
+                           "LibraryPath": "LynxTextra.framework",
+                           "SupportedArchitectures": ["arm64"]}
+                if variant == "simulator":
+                    library["SupportedPlatformVariant"] = variant
+                libraries.append(library)
+                package.writestr(
+                    f"LynxTextra.xcframework/{variant}/LynxTextra.framework/Info.plist",
+                    plistlib.dumps({"MinimumOSVersion": "12.0"}))
+            package.writestr("LynxTextra.xcframework/Info.plist",
+                             plistlib.dumps({"AvailableLibraries": libraries}))
+        spec = {"platforms": {"ios": "12.0"},
+                "source": {"sha256": release_utils.sha256(archive)}}
+        (self.build / "LynxTextra.podspec.json").write_text(json.dumps(spec))
+
+    def upload(self, platform):
+        release_assets.upload(self.repository, platform, self.tag, self.sha,
+                              self.build)
+
+    def restore(self, platform, required=True):
+        return release_assets.restore(self.repository, platform, self.tag,
+                                      self.sha, self.root / "publish", required)
+
+    def test_prerelease_to_regular_release_reuses_exact_bytes_for_every_platform(self):
+        for platform in ["android", "ios", "harmony"]:
+            with self.subTest(platform=platform):
+                self.remote.clear()
+                self.uploads.clear()
+                self.make_package(platform)
+                self.upload(platform)
+                manifest = release_assets.manifest_name(platform, self.tag)
+                self.assertEqual(self.uploads[-1], manifest)
+                self.prerelease = True
+                with self.assertRaisesRegex(ValueError, "regular GitHub Release"):
+                    release_assets.require_stable(self.repository, self.tag)
+                self.prerelease = False
+                release_assets.require_stable(self.repository, self.tag)
+                self.assertTrue(self.restore(platform))
+                for name in release_assets.asset_names(platform, self.tag):
+                    self.assertEqual((self.root / "publish" / name).read_bytes(),
+                                     (self.build / name).read_bytes())
+                self.assertEqual(len(self.uploads), len(self.remote))
+
+    def test_absent_packages_may_build_only_when_not_publish_only(self):
+        self.assertFalse(self.restore("android", required=False))
+        with self.assertRaisesRegex(ValueError, "refusing to rebuild"):
+            self.restore("android")
+
+    def test_partial_and_legacy_packages_are_never_rebuilt(self):
+        for platform in ["android", "ios", "harmony"]:
+            with self.subTest(platform=platform):
+                self.remote = {release_assets.asset_names(platform, self.tag)[0]: b"old"}
+                with self.assertRaisesRegex(ValueError, "refusing to rebuild"):
+                    self.restore(platform, required=False)
+
+    def test_missing_file_and_corrupted_bytes_fail_before_exposing_to_publisher(self):
+        self.make_package("android")
+        self.upload("android")
+        name = release_assets.asset_names("android", self.tag)[0]
+        original = self.remote.pop(name)
+        with self.assertRaisesRegex(ValueError, "assets are missing"):
+            self.restore("android")
+        self.remote[name] = original
+        manifest = release_assets.manifest_name("android", self.tag)
+        data = json.loads(self.remote[manifest])
+        data["files"][name]["sha256"] = "0" * 64
+        self.remote[manifest] = json.dumps(data).encode()
+        with self.assertRaisesRegex(ValueError, "checksum mismatch"):
+            self.restore("android")
+        self.assertFalse((self.root / "publish").exists())
+
+    def test_moved_tag_and_wrong_source_manifest_are_rejected(self):
+        self.make_package("harmony")
+        self.upload("harmony")
+        with mock.patch.object(release_utils, "github_api", return_value={
+                "object": {"type": "commit", "sha": "b" * 40}}):
+            with self.assertRaisesRegex(ValueError, "no longer matches"):
+                self.restore("harmony")
+        name = release_assets.manifest_name("harmony", self.tag)
+        data = json.loads(self.remote[name])
+        data["source_sha"] = "b" * 40
+        self.remote[name] = json.dumps(data).encode()
+        with self.assertRaisesRegex(ValueError, "source or checksum mismatch"):
+            self.restore("harmony")
+
+    def test_android_bundle_requires_identical_aar_correct_version_and_signatures(self):
+        self.make_package("android")
+        for version, aar in [("9.9.9", b"package content"), ("1.2.3", b"other")]:
+            with self.subTest(version=version, aar=aar):
+                self.make_maven_bundle(version, aar)
+                with self.assertRaises(ValueError):
+                    self.upload("android")
+        bundle = self.build / release_assets.asset_names("android", self.tag)[1]
+        with zipfile.ZipFile(bundle, "w") as package:
+            package.writestr("../outside", b"unsafe")
+        with self.assertRaisesRegex(ValueError, "Unsafe"):
+            self.upload("android")
+        self.assertEqual(self.remote, {})
+
+    def test_unsigned_maven_bundle_cannot_be_uploaded(self):
+        self.make_package("android")
+        bundle = self.build / release_assets.asset_names("android", self.tag)[1]
+        with zipfile.ZipFile(bundle) as package:
+            contents = {name: package.read(name) for name in package.namelist()
+                        if not name.endswith(".asc")}
+        with zipfile.ZipFile(bundle, "w") as package:
+            for name, content in contents.items():
+                package.writestr(name, content)
+        with self.assertRaisesRegex(ValueError, "signed AAR and POM"):
+            self.upload("android")
+        self.assertEqual(self.remote, {})
+
+    def test_corrupt_ios_archive_and_cross_release_manifest_are_rejected(self):
+        self.make_package("ios")
+        archive = self.build / release_assets.asset_names("ios", self.tag)[0]
+        with archive.open("ab") as output:
+            output.write(b"changed archive")
+        with self.assertRaisesRegex(ValueError, "SHA256"):
+            self.upload("ios")
+        self.make_package("harmony")
+        self.upload("harmony")
+        name = release_assets.manifest_name("harmony", self.tag)
+        data = json.loads(self.remote[name])
+        data["tag"] = "v9.9.9"
+        self.remote[name] = json.dumps(data).encode()
+        with self.assertRaisesRegex(ValueError, "manifest"):
+            self.restore("harmony")
+
+
+if __name__ == "__main__":
+    unittest.main()
