@@ -11,7 +11,26 @@ declare_args() {
 source_set("LynxTextra") {
   # Platform clients use the C API callback headers.
   public = []
+
+  # Package optional header-only adapters without adding them to the umbrella.
   sources = [
+    "$root_path/public/textra/platform/skia/textra_skia_backend.h",
+    "$root_path/public/textra/platform/skia/textra_skia_canvas_impl.hpp",
+    "$root_path/public/textra/platform/skia/textra_skia_font_manager_impl.hpp",
+    "$root_path/public/textra/platform/skia/textra_skia_gradient_impl.hpp",
+    "$root_path/public/textra/platform/skia/textra_skia_paint_impl.hpp",
+    "$root_path/public/textra/platform/skia/textra_skia_support.hpp",
+    "$root_path/public/textra/platform/skia/textra_skia_typeface_impl.hpp",
+    "$root_path/public/textra/platform/skity/textra_skity_backend.h",
+    "$root_path/public/textra/platform/skity_common/textra_skity_canvas_impl.h",
+    "$root_path/public/textra/platform/skity_common/textra_skity_common.h",
+    "$root_path/public/textra/platform/skity_common/textra_skity_font_manager_impl.h",
+    "$root_path/public/textra/platform/skity_common/textra_skity_paint_impl.h",
+    "$root_path/public/textra/platform/skity_common/textra_skity_typeface_impl.h",
+    "$root_path/public/textra/platform/skity_coretext/textra_skity_coretext_backend.h",
+    "$root_path/public/textra/platform/textra_capi_skia.h",
+    "$root_path/public/textra/platform/textra_capi_skity.h",
+    "$root_path/public/textra/platform/textra_capi_skity_coretext.h",
   ]
   include_dirs = [
     "$root_path/public",
