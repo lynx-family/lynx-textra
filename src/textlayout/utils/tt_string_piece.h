@@ -5,24 +5,23 @@
 #ifndef SRC_TEXTLAYOUT_UTILS_TT_STRING_PIECE_H_
 #define SRC_TEXTLAYOUT_UTILS_TT_STRING_PIECE_H_
 
-#include <textra/macro.h>
-
 #include <string>
 #include <vector>
 
+#include "src/textlayout/macro.h"
 #include "src/textlayout/utils/tt_string.h"
 namespace ttoffice {
 namespace tttext {
-class L_EXPORT TTStringPiece final : public TTStringInterface {
+class TTStringPiece final : public TTStringInterface {
  public:
   TTStringPiece() = delete;
-  L_EXPORT TTStringPiece(const TTString* tt_string, uint32_t char_offset,
-                         uint32_t char_count);
-  L_EXPORT ~TTStringPiece() override = default;
+  TTStringPiece(const TTString* tt_string, uint32_t char_offset,
+                uint32_t char_count);
+  ~TTStringPiece() override = default;
 
  public:
   bool Empty() const override { return char_count_ == 0; }
-  L_EXPORT std::string ToString() const override;
+  std::string ToString() const override;
   const char* Data() const override {
     return tt_string_->Data() + tt_string_->CharPosToUtf8Pos(char_offset_);
   }
@@ -31,7 +30,7 @@ class L_EXPORT TTStringPiece final : public TTStringInterface {
                                                  char_offset_ + char_count_);
   }
   uint32_t GetCharCount() const override { return char_count_; }
-  L_EXPORT uint32_t GetUnicode(uint32_t char_idx) const override {
+  uint32_t GetUnicode(uint32_t char_idx) const override {
     return tt_string_->GetUnicode(char_offset_ + char_idx);
   }
   uint32_t CharPosToUtf8Pos(uint32_t idx) const override {

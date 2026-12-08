@@ -4,10 +4,10 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include "mocks.h"
 #include "test_utils.h"
@@ -20,7 +20,7 @@ namespace {
 std::unique_ptr<LayoutRegion> LayoutVisualSplitLine(ParagraphImpl* paragraph) {
   TextLayout layout(TestUtils::CreateFixedBidiTestShaper({0, 1, 4, 5, 2, 3},
                                                          {0, 0, 1, 1, 0, 0}));
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto page = std::make_unique<LayoutRegion>(100.f, 100.f);
   layout.Layout(paragraph, page.get(), context);
   return page;
@@ -33,12 +33,12 @@ TEST(LayoutDrawer, DrawTextLine) {
   const char* text = "Hello World!";
   const uint32_t text_length = strlen(text);
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   para.AddTextRun(&style, text);
   TextLayout layout(TestUtils::getTestShaper());
   auto page = std::make_unique<LayoutRegion>(100.f, 100.f);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   layout.Layout(&para, page.get(), context);
 
   ASSERT_GT(page->GetLineCount(), 0u);
@@ -47,7 +47,7 @@ TEST(LayoutDrawer, DrawTextLine) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
 
   // Assert and Act
@@ -70,10 +70,10 @@ TEST(LayoutDrawer, DrawLayoutPage_Text) {
   const char* text = "Hello World!";
   const uint32_t text_length = strlen(text);
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   para.AddTextRun(&style, "Hello World!");
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   std::unique_ptr<LayoutRegion> page =
       std::make_unique<LayoutRegion>(width, height);
   TextLayout layout(TestUtils::getTestShaper());
@@ -81,9 +81,7 @@ TEST(LayoutDrawer, DrawLayoutPage_Text) {
   // Assert
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
-  EXPECT_CALL(canvas_helper, CreatePainter()).WillOnce(Invoke([]() {
-    return std::make_unique<Painter>();
-  }));
+  // Painters are engine-owned values; draw callbacks verify their contents.
   EXPECT_CALL(canvas_helper,
               DrawGlyphs(_, text_length, _, nullptr, 0, _, _, _, _, _))
       .Times(1);
@@ -98,13 +96,13 @@ TEST(LayoutDrawer, DrawLayoutPage_TextWithUnderline) {
   const char* text = "Hello World!";
   const uint32_t text_length = strlen(text);
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   style.SetDecorationType(DecorationType::kUnderLine);
   style.SetDecorationStyle(LineType::kSolid);
-  style.SetDecorationColor(TTColor::BLACK);
+  style.SetDecorationColor(TEXTRA_COLOR_BLACK);
   para.AddTextRun(&style, "Hello World!");
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   std::unique_ptr<LayoutRegion> page =
       std::make_unique<LayoutRegion>(width, height);
   TextLayout layout(TestUtils::getTestShaper());
@@ -113,11 +111,11 @@ TEST(LayoutDrawer, DrawLayoutPage_TextWithUnderline) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   EXPECT_CALL(canvas_helper, CreatePainter()).WillRepeatedly(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
   EXPECT_CALL(canvas_helper, DrawLine(0, _, text_length, _, _))
-      .WillOnce(Invoke([](float, float, float, float, Painter* painter) {
-        EXPECT_EQ(painter->GetCap(), Cap::kRound_Cap);
+      .WillOnce(Invoke([](float, float, float, float, textra_paint_t* painter) {
+        EXPECT_EQ(painter->GetCap(), TEXTRA_PAINT_CAP_ROUND);
       }));
   // Act
   drawer.DrawLayoutPage(page.get());
@@ -130,16 +128,16 @@ TEST(LayoutDrawer,
   const float height = 100.f;
   const char* text = "Hello World!";
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   style.SetDecorationType(DecorationType::kUnderLine);
   style.SetDecorationStyle(LineType::kDashed);
-  style.SetDecorationColor(TTColor::BLACK);
+  style.SetDecorationColor(TEXTRA_COLOR_BLACK);
   style.SetDecorationElementLength(4.f);
   style.SetDecorationGapLength(2.f);
   style.SetDecorationSideMargin(1.f);
   para.AddTextRun(&style, text);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   std::unique_ptr<LayoutRegion> page =
       std::make_unique<LayoutRegion>(width, height);
   TextLayout layout(TestUtils::getTestShaper());
@@ -148,7 +146,7 @@ TEST(LayoutDrawer,
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
   EXPECT_CALL(canvas_helper, DrawLine(FloatEq(1.f), _, FloatEq(5.f), _, _))
       .Times(1);
@@ -160,12 +158,12 @@ TEST(LayoutDrawer,
 
 TEST(LayoutDrawer, DrawLineBackgroundSplitsVisuallyDiscontinuousRange) {
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   para.AddTextRun(&style, "abcdef");
 
-  Style background_style;
-  background_style.SetBackgroundColor(TTColor(0xFF00FF00));
+  ttoffice::tttext::Style background_style;
+  background_style.SetBackgroundColor(textra_color_t(0xFF00FF00));
   para.ApplyStyleInRange(background_style, 0, 4);
 
   auto page = LayoutVisualSplitLine(&para);
@@ -176,7 +174,7 @@ TEST(LayoutDrawer, DrawLineBackgroundSplitsVisuallyDiscontinuousRange) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
 
   EXPECT_CALL(canvas_helper, DrawRect(FloatEq(0.f), _, FloatEq(2.f), _, _))
@@ -189,14 +187,14 @@ TEST(LayoutDrawer, DrawLineBackgroundSplitsVisuallyDiscontinuousRange) {
 
 TEST(LayoutDrawer, DrawLineDecorationSplitsVisuallyDiscontinuousRange) {
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   para.AddTextRun(&style, "abcdef");
 
-  Style underline_style;
+  ttoffice::tttext::Style underline_style;
   underline_style.SetDecorationType(DecorationType::kUnderLine);
   underline_style.SetDecorationStyle(LineType::kSolid);
-  underline_style.SetDecorationColor(TTColor::BLACK);
+  underline_style.SetDecorationColor(TEXTRA_COLOR_BLACK);
   para.ApplyStyleInRange(underline_style, 0, 4);
 
   auto page = LayoutVisualSplitLine(&para);
@@ -207,7 +205,7 @@ TEST(LayoutDrawer, DrawLineDecorationSplitsVisuallyDiscontinuousRange) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
 
   EXPECT_CALL(canvas_helper, DrawLine(FloatEq(0.f), _, FloatEq(2.f), _, _))
@@ -224,12 +222,12 @@ TEST(LayoutDrawer, DrawTextRunPassesTextSkewToPainter) {
   const uint32_t text_length = strlen(text);
   const float text_skew = -0.25f;
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   style.SetTextSkew(text_skew);
   para.AddTextRun(&style, text);
 
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto page = std::make_unique<LayoutRegion>(100.f, 100.f);
   TextLayout layout(TestUtils::getTestShaper());
   layout.Layout(&para, page.get(), context);
@@ -241,14 +239,14 @@ TEST(LayoutDrawer, DrawTextRunPassesTextSkewToPainter) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
 
   EXPECT_CALL(canvas_helper,
               DrawGlyphs(_, text_length, _, nullptr, 0, _, _, _, _, _))
-      .WillOnce(Invoke([&](const ITypefaceHelper*, uint32_t, const uint16_t*,
-                           const char*, uint32_t, float, float, float*, float*,
-                           Painter* painter) {
+      .WillOnce(Invoke([&](const Typeface*, uint32_t, const uint16_t*,
+                           textra_write_direction_t direction, float, float,
+                           float*, float*, textra_paint_t* painter) {
         EXPECT_FLOAT_EQ(painter->GetTextSkew(), text_skew);
       }));
 
@@ -259,7 +257,8 @@ TEST(LayoutDrawer, DrawTextRunPassesTextSkewToPainter) {
 TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
   class PunctuationTypeface : public FixedMetricsTypefaceHelper {
    public:
-    void GetWidthBounds(float* ltrb, GlyphID[], uint32_t, float) override {
+    PunctuationTypeface() { BindProvider<PunctuationTypeface>(); }
+    void GetWidthBounds(float* ltrb, GlyphID[], uint32_t, float) {
       ltrb[0] = 5.f;
       ltrb[1] = -7.5f;
       ltrb[2] = 10.f;
@@ -267,7 +266,7 @@ TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
     }
   };
   ParagraphImpl paragraph;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(10.f);
   auto& paragraph_style = paragraph.GetParagraphStyle();
   paragraph_style.SetPunctuationCompressOptions(
@@ -276,7 +275,7 @@ TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
       {U'（', PunctuationType::kOpen, 0.f, 0.5f, 0.f});
   paragraph.AddTextRun(&style, u8"（A");
 
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.EnableFeature(kDisableShapeCache, true);
   LayoutRegion region(20.f, 100.f);
   TextLayout layout(TestUtils::CreateFixedBidiTestShaper(
@@ -286,7 +285,7 @@ TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
   InSequence sequence;
   EXPECT_CALL(canvas_helper,
@@ -300,17 +299,17 @@ TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
 TEST(LayoutDrawer, DrawTextLine_ExclusiveEndDoesNotDrawNextDecoration) {
   // Arrange
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   para.AddTextRun(&style, "AB");
 
-  Style underline_style;
+  ttoffice::tttext::Style underline_style;
   underline_style.SetDecorationType(DecorationType::kUnderLine);
   underline_style.SetDecorationStyle(LineType::kSolid);
-  underline_style.SetDecorationColor(TTColor::BLACK);
+  underline_style.SetDecorationColor(TEXTRA_COLOR_BLACK);
   para.ApplyStyleInRange(underline_style, 1, 1);
 
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto page = std::make_unique<LayoutRegion>(100.f, 100.f);
   TextLayout layout(TestUtils::getTestShaper());
   layout.Layout(&para, page.get(), context);
@@ -322,7 +321,7 @@ TEST(LayoutDrawer, DrawTextLine_ExclusiveEndDoesNotDrawNextDecoration) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
 
   // The end position is exclusive, so drawing [0, 1) must not draw the
@@ -347,19 +346,19 @@ TEST(LayoutDrawer, DrawLayoutPage_RunDelegate) {
   class MockTestShape : public TestShape {
    public:
     MockTestShape(float width, float height) : TestShape(width, height) {}
-    MOCK_METHOD(void, Draw, (ICanvasHelper*, float, float), (override));
+    MOCK_METHOD(void, Draw, (Canvas*, float, float), (override));
   };
   auto run_delegate = std::make_shared<NiceMock<MockTestShape>>(30.f, 10.f);
 
   ParagraphImpl para;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
   para.AddGhostShapeRun(&style, run_delegate);
   // Note: ParagraphImpl assumes that it has at least one character, otherwise
   // it crashes, thus adding "text" run to make it non-empty.
   para.AddTextRun(&style, "text");
 
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   std::unique_ptr<LayoutRegion> page =
       std::make_unique<LayoutRegion>(width, height);
   TextLayout layout(TestUtils::getTestShaper());
@@ -368,9 +367,7 @@ TEST(LayoutDrawer, DrawLayoutPage_RunDelegate) {
   // Assert
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
-  auto painter = std::make_unique<Painter>();
-  EXPECT_CALL(canvas_helper, CreatePainter())
-      .WillOnce(Return(ByMove(std::move(painter))));
+  // Inline delegates draw through the callback canvas.
   EXPECT_CALL(*run_delegate, Draw(&canvas_helper, _, _)).Times(1);
   // Act
   drawer.DrawLayoutPage(page.get());

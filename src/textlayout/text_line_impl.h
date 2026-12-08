@@ -5,7 +5,7 @@
 #ifndef SRC_TEXTLAYOUT_TEXT_LINE_IMPL_H_
 #define SRC_TEXTLAYOUT_TEXT_LINE_IMPL_H_
 
-#include <textra/text_line.h>
+#include "src/textlayout/text_line.h"
 
 #include <memory>
 #include <vector>
@@ -85,7 +85,7 @@ class TextLineImpl : public TextLine {
   bool StripContentByWidth(float space);
   void AppendGhostRun(std::unique_ptr<BaseRun> ghost_run);
   TTStringPiece GetText() const;
-  bool GetDelegatePosition(const RunDelegate* delegate, float* x,
+  bool GetDelegatePosition(const textra_run_delegate_t* delegate, float* x,
                            float* y) const;
 
  public:

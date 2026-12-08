@@ -4,6 +4,7 @@
 
 #include "src/ports/shaper/skshaper/run.h"
 
+#include "src/textlayout/backend_resources.h"
 #include "src/ports/shaper/skshaper/sk_shaper.h"
 
 namespace ttoffice {
@@ -25,7 +26,7 @@ Run::Run(const char32_t* owner, const SkShaper::RunHandler::RunInfo& info,
   //  fPositions.resize(info.glyphCount + 1);
   fClusterIndexes.resize(info.glyphCount + 1);
   //  fShifts.push_back_n(info.glyphCount + 1, 0.0);
-  fFont.GetFontInfo(&fFontMetrics);
+  fFontMetrics = textra_font_metrics_t(*textra_font_get_metrics(fFont.get()));
 
   // To make edge cases easier:
   //  fPositions[info.glyphCount] = fOffset + fAdvance;

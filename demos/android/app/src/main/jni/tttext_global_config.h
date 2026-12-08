@@ -4,9 +4,9 @@
 
 #ifndef DEMOS_ANDROID_APP_SRC_MAIN_JNI_TTTEXT_GLOBAL_CONFIG_H_
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_TTTEXT_GLOBAL_CONFIG_H_
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 namespace illusion {
-class L_EXPORT TTTextGlobalConfig {
+class TTTextGlobalConfig {
  private:
   TTTextGlobalConfig() = default;
   ~TTTextGlobalConfig() = default;

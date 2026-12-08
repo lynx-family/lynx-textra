@@ -22,12 +22,12 @@
 #include <unordered_set>
 #include <vector>
 
-#include "lib/FamilyVariant.h"
-#include "lib/Font.h"
-#include "lib/FontStyle.h"
-#include "lib/HbUtils.h"
-#include "lib/Macros.h"
-#include "lib/SparseBitSet.h"
+#include "src/ports/shaper/minikin/lib/FamilyVariant.h"
+#include "src/ports/shaper/minikin/lib/Font.h"
+#include "src/ports/shaper/minikin/lib/FontStyle.h"
+#include "src/ports/shaper/minikin/lib/HbUtils.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/SparseBitSet.h"
 
 namespace minikin {
 

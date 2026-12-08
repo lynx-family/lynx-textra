@@ -4,7 +4,7 @@
 
 #include "demos/darwin/macos/glfw/gl_app_demo_skity.h"
 
-#include <textra/fontmgr_collection.h>
+#include "src/textlayout/fontmgr_collection.h"
 #include <textra/platform/skity/skity_canvas_helper.h>
 
 #include <cstdint>
@@ -29,9 +29,8 @@ class Textlayoutdemo : public example::GLApp {
         capi_(capi),
         font_collection_(nullptr) {
     if (!capi_) {
-      auto font_mgr = std::make_shared<TestFontMgr>(
-          std::vector<std::shared_ptr<ITypefaceHelper>>{TFH_DEFAULT});
-      font_collection_.SetDefaultFontManager(font_mgr);
+      auto font_mgr = CreateSkityTestFontManager();
+      font_collection_.SetDefaultFontManager(std::move(font_mgr));
     }
   }
 
@@ -65,15 +64,15 @@ class Textlayoutdemo : public example::GLApp {
       return;
     }
     GetCanvas()->Save();
-    SkityCanvasHelper canvas(GetCanvas());
-    canvas.DrawColor(0xFFFFFFFF);
+    auto canvas = CreateSkityCanvas(GetCanvas());
+    GetCanvas()->DrawColor(0xFFFFFFFF);
     skity::Paint paint;
     paint.SetFillColor(1.0, 0, 0, 1.0f);
     paint.SetStyle(skity::Paint::kFill_Style);
     GetCanvas()->DrawRect(skity::Rect::MakeLTRB(200, 200, 300, 300), paint);
     ParagraphTest paragraph_test_(RenderingBackend::kSkity, &font_collection_);
     GetCanvas()->DrawLine(width_, 0, width_, 1000, paint);
-    paragraph_test_.TestWithId(&canvas, width_, test_id);
+    paragraph_test_.TestWithId(canvas.get(), width_, test_id);
     // draw_paragraph(GetCanvas(), 200, 20, 300, 300);
     GetCanvas()->Restore();
     GetCanvas()->Flush();

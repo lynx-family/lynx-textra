@@ -3,7 +3,7 @@
 // Standalone host test; no graphics SDK or engine library is needed.
 #include <cstdio>
 #include <cstdlib>
-#include <textra/capi/platform/skia/textra_skia_support.hpp>
+#include <textra/platform/skia/textra_skia_support.hpp>
 #include <type_traits>
 
 #define CHECK(x)            \

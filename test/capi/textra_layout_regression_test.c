@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
 
 #if defined(__APPLE__)
 #include <TargetConditionals.h>
@@ -32,7 +32,7 @@ static textra_status_t TEXTRA_CALL stop_after_line(
 static textra_layout_region_t* create_region(int stop) {
   textra_layout_page_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.on_line = stop_after_line;
   textra_layout_region_options_t options = {0};
   options.struct_size = sizeof(options);
@@ -177,7 +177,7 @@ static void test_caller_owned_lifetime(textra_rendering_backend_t backend) {
   unsigned destroyed = 0;
   textra_run_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.measure = measure_lifetime_object;
   callbacks.destroy = destroy_lifetime_object;
   textra_run_delegate_t* object = NULL;
@@ -250,7 +250,7 @@ static void test_region_clear(textra_rendering_backend_t backend) {
   struct region_callback_state state = {0};
   textra_layout_page_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.on_line = count_region_line;
   callbacks.destroy = destroy_region_callback;
   textra_layout_region_options_t options = {0};
@@ -325,21 +325,27 @@ static void test_region_clear(textra_rendering_backend_t backend) {
         metrics.exceeded_max_lines == control_metrics.exceeded_max_lines);
   for (uint32_t i = 0; i < metrics.line_count; ++i) {
     textra_text_line_metrics_t actual = {0}, expected = {0};
-    actual.struct_size = expected.struct_size = sizeof(actual);
+
     OK(textra_text_line_get_metrics(region, i, &actual));
     OK(textra_text_line_get_metrics(control, i, &expected));
-    CHECK(actual.start_char == expected.start_char &&
-          actual.end_char == expected.end_char);
-    CHECK(actual.top == expected.top && actual.baseline == expected.baseline &&
-          actual.bottom == expected.bottom);
-    CHECK(actual.left == expected.left && actual.right == expected.right);
-    CHECK(actual.content_top == expected.content_top &&
-          actual.content_bottom == expected.content_bottom);
-    CHECK(actual.ascent == expected.ascent &&
-          actual.descent == expected.descent);
-    CHECK(actual.start_indent == expected.start_indent &&
-          actual.end_indent == expected.end_indent);
-    CHECK(actual.last_line_in_paragraph == expected.last_line_in_paragraph);
+    CHECK(!memcmp(&actual, &expected, sizeof(actual)));
+    OK(textra_text_line_get_content_metrics(region, i, &actual));
+    OK(textra_text_line_get_content_metrics(control, i, &expected));
+    CHECK(!memcmp(&actual, &expected, sizeof(actual)));
+    textra_text_range_t actual_range, expected_range;
+    OK(textra_text_line_get_char_range(region, i, &actual_range));
+    OK(textra_text_line_get_char_range(control, i, &expected_range));
+    CHECK(actual_range.start == expected_range.start &&
+          actual_range.end == expected_range.end);
+    float actual_start, actual_end, expected_start, expected_end;
+    OK(textra_text_line_get_indents(region, i, &actual_start, &actual_end));
+    OK(textra_text_line_get_indents(control, i, &expected_start,
+                                    &expected_end));
+    CHECK(actual_start == expected_start && actual_end == expected_end);
+    textra_bool_t actual_last, expected_last;
+    OK(textra_text_line_is_last_line_in_paragraph(region, i, &actual_last));
+    OK(textra_text_line_is_last_line_in_paragraph(control, i, &expected_last));
+    CHECK(actual_last == expected_last);
   }
   textra_layout_region_destroy(control);
   CHECK(state.destroyed == 0);

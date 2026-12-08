@@ -11,12 +11,13 @@ if (!skityReleaseAar.isFile()) {
     throw new GradleException('Run tools/hab sync . --target-only --target skity-android first')
 }
 
-// C handles do not cross a C++ STL boundary. Import the C library directly:
-// this release's Prefab metadata rejects all STL consumers, including C API users.
+// Extract SDK headers and libraries directly; this release's Prefab metadata
+// rejects STL consumers. The demo uses the Skity C++ SDK and its C bridge.
 def skityCapiDir = file("$buildDir/generated/skity-capi")
 def extractSkityCapi = tasks.register('extractSkityCapi', Sync) {
     from(zipTree(skityReleaseAar)) {
         include 'prefab/modules/skity-capi/include/**'
+        include 'prefab/modules/skity/include/**'
         include 'jni/**'
     }
     from(zipTree(skityReleaseAar)) {

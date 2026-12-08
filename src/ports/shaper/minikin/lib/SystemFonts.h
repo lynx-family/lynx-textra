@@ -21,8 +21,8 @@
 #include <memory>
 #include <string>
 
-#include "lib/FontCollection.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/FontCollection.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
 namespace minikin {
 

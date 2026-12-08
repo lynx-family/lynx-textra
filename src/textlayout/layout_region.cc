@@ -2,10 +2,10 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/layout_definition.h>
-#include <textra/layout_region.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include <algorithm>
 
@@ -42,12 +42,12 @@ std::vector<std::array<float, 2>> LayoutRegion::GetRangeList(float* top,
   return range_list;
 }
 std::pair<LayoutResult, bool> LayoutRegion::ProcessFloatObject(
-    const TTTextContext& context, const BaseRun& run, int char_x,
+    const textra_text_context_t& context, const BaseRun& run, int char_x,
     float line_y) {
   return {LayoutResult::kNormal, false};
 }
 LayoutResult LayoutRegion::AddLine(std::unique_ptr<TextLine> line,
-                                   const TTTextContext& context) {
+                                   const textra_text_context_t& context) {
   auto* line_impl = TTDYNAMIC_CAST<TextLineImpl*>(line.get());
   UpdateLayoutedSize(line.get(), context);
   if (paragraph_list_.empty() ||
@@ -64,7 +64,7 @@ LayoutResult LayoutRegion::AddLine(std::unique_ptr<TextLine> line,
   return result;
 }
 void LayoutRegion::UpdateLayoutedSize(TextLine* line,
-                                      const TTTextContext& context) {
+                                      const textra_text_context_t& context) {
   float line_left = line->GetLineLeft() - line->GetStartIndent();
   float line_right = line->GetLineRight() + line->GetEndIndent();
   layouted_width_ = std::max(layouted_width_, line_right - line_left);

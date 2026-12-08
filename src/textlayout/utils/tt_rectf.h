@@ -12,7 +12,7 @@
 
 namespace ttoffice {
 namespace tttext {
-class L_EXPORT RectF {
+class RectF {
  public:
   RectF() : RectF(0, 0, 0, 0) {}
   RectF(float left, float top, float width, float height)

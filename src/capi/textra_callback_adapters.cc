@@ -8,32 +8,6 @@
 #include "src/capi/textra_internal.h"
 
 namespace textra_capi {
-Delegate::~Delegate() {
-  if (adopted && callbacks.destroy) callbacks.destroy(userdata);
-}
-textra_status_t Delegate::Measure() {
-  textra_run_metrics_t value{sizeof(value), 0, 0, 0};
-  auto status = callbacks.measure(userdata, &value);
-  if (status) return status;
-  if (!Finite(value.ascent) || !Finite(value.descent) ||
-      value.descent < value.ascent || !Finite(value.descent - value.ascent) ||
-      !Nonnegative(value.advance))
-    return TEXTRA_STATUS_INVALID_ARGUMENT;
-  metrics = value;
-  return TEXTRA_STATUS_OK;
-}
-void Delegate::Draw(tt::ICanvasHelper*, float x, float y) {
-  if (!operation || operation->error) return;
-  if (!callbacks.draw) {
-    Fail(TEXTRA_STATUS_UNSUPPORTED);
-    return;
-  }
-  auto* previous = operation->delegate_canvas;
-  operation->delegate_canvas = operation->canvas;
-  Fail(callbacks.draw(userdata, operation->canvas, x, y));
-  operation->delegate_canvas = previous;
-}
-
 namespace {
 struct Ranges {
   std::vector<std::array<float, 2>> values;
@@ -106,13 +80,13 @@ void PageListener::OnLineLayouted(tt::LayoutRegion* region, uint32_t index,
   *result = static_cast<tt::LayoutResult>(flow);
 }
 uint32_t DrawerListener::FetchThemeColor(tt::ThemeCategory category,
-                                         const tt::TTColor& color) {
+                                         const textra_color_t& color) {
   if (!owner->callbacks.resolve_color || (operation && operation->error))
-    return color.GetPlainColor();
+    return color;
   const auto mapped = static_cast<textra_theme_category_t>(category);
-  uint32_t result = color.GetPlainColor();
+  uint32_t result = color;
   Fail(owner->callbacks.resolve_color(owner->userdata, mapped,
-                                      color.GetPlainColor(), &result));
+                                      color, &result));
   return result;
 }
 }  // namespace textra_capi

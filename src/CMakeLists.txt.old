@@ -19,8 +19,8 @@ add_library(textlayout STATIC
         ${_ROOT}/src/textlayout/style/indent.cc
         ${_ROOT}/src/textlayout/style/margin.cc
         ${_ROOT}/src/textlayout/style/num_pr.cc
-        ${_ROOT}/src/textlayout/style/paragraph_style_impl.cc
-        ${_ROOT}/src/textlayout/style/paragraph_style_impl.h
+        ${_ROOT}/src/textlayout/style/paragraph_style.cc
+        ${_ROOT}/src/textlayout/style/paragraph_style.h
         #        ${_ROOT}/src/textlayout/style/spacing.cc
         ${_ROOT}/src/textlayout/style/style_impl.cc
         ${_ROOT}/src/textlayout/style/style_impl.h

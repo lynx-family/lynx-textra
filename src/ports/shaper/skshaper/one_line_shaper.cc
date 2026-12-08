@@ -33,12 +33,13 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "src/ports/shaper/skshaper/one_line_shaper.h"
 
-#include <textra/font_info.h>
+#include "src/textlayout/font_descriptor_internal.h"
 
 #include <algorithm>
 #include <limits>
 #include <unordered_set>
 
+#include "src/textlayout/backend_resources.h"
 #include "src/ports/shaper/skshaper/run.h"
 #include "src/ports/shaper/skshaper/script_run_iterator.h"
 #include "src/textlayout/tt_shaper.h"
@@ -70,18 +71,30 @@ void AddProtectedRange(std::vector<TextRange>* ranges, TextIndex start,
 // Skity lookups do not take one mutex acquisition per character.
 class CoverageFontIterator final : public SkShaper::FontRunIterator {
  public:
-  CoverageFontIterator(const Font& primary, const char32_t* text, size_t length,
-                       std::function<TypefaceRef(Unichar)> fallback)
-      : primary_(primary),
+  CoverageFontIterator(const FontRef& primary, const char32_t* text,
+                       size_t length,
+                       std::function<TypefaceRef(Unichar)> fallback,
+                       FontManager* manager)
+      : manager_(manager),
+        primary_(primary),
         current_(primary),
         text_(text),
         length_(length),
         fallback_(std::move(fallback)),
         primary_glyphs_(length),
         missing_index_(length) {
-    primary_.UnicharsToGlyphs(reinterpret_cast<const Unichar*>(text),
-                              static_cast<uint32_t>(length),
-                              primary_glyphs_.data());
+    {
+      auto* callback_face = primary_->typeface;
+      auto* callback_output = primary_glyphs_.data();
+      const auto callback_count = static_cast<uint32_t>(length);
+      if (callback_count)
+        std::fill(callback_output, callback_output + callback_count, 0);
+      if (callback_face->callbacks.unichars_to_glyphs)
+        callback_face->callbacks.unichars_to_glyphs(
+            callback_face->userdata, callback_face->native_font,
+            reinterpret_cast<const Unichar*>(text),
+            static_cast<uint32_t>(length), callback_output);
+    }
     for (size_t i = 0; i < length; ++i) {
       if (primary_glyphs_[i] == 0) {
         missing_index_[i] = missing_chars_.size();
@@ -91,9 +104,14 @@ class CoverageFontIterator final : public SkShaper::FontRunIterator {
   }
   void consume() override {
     auto selected = pending_ ? std::move(pending_) : select(end_);
-    current_ = Font(selected, primary_.GetSize());
-    current_.SetSubpixel(primary_.IsSubpixel());
-    current_.SetScaleX(primary_.GetScaleX());
+    if (selected.get() == primary_->typeface) {
+      current_ = primary_;
+    } else {
+      auto options = MakeFontKey(selected.get(), primary_->font_size);
+      options.subpixel = primary_->subpixel;
+      options.scale_x = primary_->scale_x;
+      current_ = FontRef(GetManagedFont(manager_, &options), textra_font_unref);
+    }
     ++end_;
     while (end_ < length_) {
       auto next = select(end_);
@@ -106,24 +124,35 @@ class CoverageFontIterator final : public SkShaper::FontRunIterator {
   }
   size_t endOfCurrentRun() const override { return end_; }
   bool atEnd() const override { return end_ == length_; }
-  const Font& currentFont() const override { return current_; }
+  const FontRef& currentFont() const override { return current_; }
 
  private:
   TypefaceRef select(size_t index) {
-    if (primary_glyphs_[index]) return primary_.GetTypeface();
+    if (primary_glyphs_[index]) return RetainTypefaceRef(primary_->typeface);
     const size_t missing = missing_index_[index];
     if (last_ && fallback_glyphs_[missing]) return last_;
     last_ = fallback_(text_[index]);
     if (last_) {
       fallback_glyphs_.resize(missing_chars_.size());
-      last_->UnicharsToGlyphs(missing_chars_.data(),
-                              static_cast<uint32_t>(missing_chars_.size()),
-                              fallback_glyphs_.data());
+      {
+        auto* callback_face = last_.get();
+        auto* callback_output = fallback_glyphs_.data();
+        const auto callback_count =
+            static_cast<uint32_t>(missing_chars_.size());
+        if (callback_count)
+          std::fill(callback_output, callback_output + callback_count, 0);
+        if (callback_face->callbacks.unichars_to_glyphs)
+          callback_face->callbacks.unichars_to_glyphs(
+              callback_face->userdata, callback_face->native_font,
+              missing_chars_.data(),
+              static_cast<uint32_t>(missing_chars_.size()), callback_output);
+      }
     }
-    return last_ ? last_ : primary_.GetTypeface();
+    return last_ ? last_ : RetainTypefaceRef(primary_->typeface);
   }
-  Font primary_;
-  Font current_;
+  FontManager* manager_;
+  FontRef primary_;
+  FontRef current_;
   const char32_t* text_;
   size_t length_;
   size_t end_ = 0;
@@ -661,22 +690,26 @@ void OneLineShaper::sortOutGlyphs(
 
 void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
                                        const TypefaceVisitor& visitor) {
-  std::vector<std::shared_ptr<ITypefaceHelper>> typefaces;
+  std::vector<std::shared_ptr<Typeface>> typefaces;
   auto fd = textStyle.GetFontDescriptor();
-  auto font_style = fd.font_style_;
+  auto font_style = textra_font_style_t(fd.font_style);
 
-  if (fd.platform_font_ != 0) {
+  if (fd.typeface != nullptr) {
+    typefaces.emplace_back(RetainTypefaceRef(fd.typeface));
+  } else if (fd.platform_font != 0) {
     auto font_mgr = fFontCollection_.GetDefaultFontManager();
     if (font_mgr != nullptr) {
-      auto typeface = font_mgr->createTypefaceFromPlatformFont(
-          reinterpret_cast<const void*>(fd.platform_font_));
+      const auto* platform_font =
+          reinterpret_cast<const void*>(fd.platform_font);
+      TypefaceRef typeface(
+          textra_font_manager_get_typeface_from_native(font_mgr, platform_font),
+          textra_typeface_unref);
       if (typeface != nullptr) {
         typefaces.emplace_back(typeface);
       }
     } else {
       typefaces.emplace_back(
-          reinterpret_cast<ITypefaceHelper*>(fd.platform_font_)
-              ->shared_from_this());
+          RetainTypefaceRef(reinterpret_cast<Typeface*>(fd.platform_font)));
     }
   } else {
     auto found_typefaces = fFontCollection_.findTypefaces(fd);
@@ -685,8 +718,8 @@ void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
   }
 
   for (const auto& typeface : typefaces) {
-    const bool preselect = typefaces.size() == 1 && fd.platform_font_ == 0 &&
-                           fd.font_family_list_.empty() &&
+    const bool preselect = typefaces.size() == 1 && fd.platform_font == 0 &&
+                           (fd.family_count == 0) &&
                            fFontCollection_.fontFallbackEnabled();
     if (visitor(typeface,
                 preselect ? FontVisit::kPreselect : FontVisit::kRequested) ==
@@ -713,7 +746,7 @@ void OneLineShaper::matchResolvedFonts(const ShapeStyle& textStyle,
         alreadyTried.emplace(unicode);
       }
       while (true) {
-        std::shared_ptr<ITypefaceHelper> typeface;
+        std::shared_ptr<Typeface> typeface;
 
         // First try to find in in a cache
         FontKey fontKey(unicode, font_style, "");
@@ -797,16 +830,28 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
   fUnresolvedBlocks.emplace_back(RunBlock(fRange));
 
   const auto preselection_codepoint = FindPreselectionCodepoint(content, len);
-  matchResolvedFonts(style, [&](std::shared_ptr<ITypefaceHelper> typeface,
+  matchResolvedFonts(style, [&](std::shared_ptr<Typeface> typeface,
                                 FontVisit visit) {
     // A primary font that covers the first Han character stays on the normal
     // path; coverage preselection would otherwise duplicate its cmap work.
     const bool preselect =
         visit == FontVisit::kPreselect && preselection_codepoint != 0 &&
-        typeface->UnicharToGlyph(preselection_codepoint) == 0;
+        ([&] {
+          auto* callback_face = typeface.get();
+          uint16_t value = 0;
+          if (callback_face->callbacks.unichar_to_glyph)
+            callback_face->callbacks.unichar_to_glyph(
+                callback_face->userdata, callback_face->native_font,
+                preselection_codepoint, 0, &value);
+          return value;
+        }()) == 0;
     // Create one more font to try
-    Font font(typeface, style.GetFontSize());
-    font.SetSubpixel(true);
+    auto options = MakeFontKey(typeface.get(), style.GetFontSize());
+    options.subpixel = TEXTRA_TRUE;
+    auto font = FontRef(
+        GetManagedFont(fFontCollection_.GetDefaultFontManager(), &options),
+        textra_font_unref);
+    if (!font) return Resolved{};
 
     // Walk through all the currently unresolved blocks
     // (ignoring those that appear later)
@@ -839,14 +884,14 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
       fCurrentText = unresolvedRange;
       if (preselect) {
         auto fallback = [&](Unichar ch) {
-          FontKey key(ch, style.GetFontDescriptor().font_style_, "");
+          FontKey key(ch, textra_font_style_t(style.GetFontDescriptor().font_style), "");
           {
             std::lock_guard<std::mutex> lock(fFallbackFontsMutex);
             auto found = fFallbackFonts.find(key);
             if (found != fFallbackFonts.end()) return found->second;
           }
           auto found = fFontCollection_.defaultFallback(
-              ch, style.GetFontDescriptor().font_style_, "");
+              ch, textra_font_style_t(style.GetFontDescriptor().font_style), "");
           if (found) {
             std::lock_guard<std::mutex> lock(fFallbackFontsMutex);
             fFallbackFonts.emplace(key, found);
@@ -855,7 +900,8 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
         };
         CoverageFontIterator covered(font,
                                      content_ + unresolvedRange.GetStart(),
-                                     unresolvedRange.GetLength(), fallback);
+                                     unresolvedRange.GetLength(), fallback,
+                                     fFontCollection_.GetDefaultFontManager());
         shaper_->shape(content_ + unresolvedRange.GetStart(),
                        unresolvedRange.GetLength(), &covered, &scriptIter, !rtl,
                        limitlessWidth, this);
@@ -893,7 +939,7 @@ ClusterIndex OneLineShaper::clusterIndex(GlyphIndex glyph) {
 
 bool OneLineShaper::FontKey::operator==(
     const OneLineShaper::FontKey& other) const {
-  return fUnicode == other.fUnicode && fFontStyle == other.fFontStyle &&
+  return fUnicode == other.fUnicode && textra_font_style_equal(fFontStyle, other.fFontStyle) &&
          fLocale == other.fLocale;
 }
 
@@ -901,7 +947,7 @@ size_t OneLineShaper::FontKey::operator()(
     const OneLineShaper::FontKey& key) const {
   return Hasher()
       .update(key.fUnicode)
-      .update(static_cast<uint32_t>(key.fFontStyle.Value()))
+      .update(static_cast<uint32_t>(textra_font_style_value(key.fFontStyle)))
       .updateString(key.fLocale)
       .hash();
 }

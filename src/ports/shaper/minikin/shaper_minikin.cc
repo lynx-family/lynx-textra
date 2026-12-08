@@ -2,22 +2,22 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "shaper_minikin.h"
+#include "src/ports/shaper/minikin/shaper_minikin.h"
 
-#include "font/font_helper.h"
-#include "icu_substitute/bidi/bidi_wrapper.h"
-#include "lib/LayoutCache.h"
-#include "lib/U16StringPiece.h"
-#include "run/base_run.h"
-#include "style/style_manager.h"
-#include "utils/u_8_string.h"
+#include "src/ports/shaper/minikin/font/font_helper.h"
+#include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
+#include "src/ports/shaper/minikin/lib/LayoutCache.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
+#include "src/textlayout/run/base_run.h"
+#include "src/textlayout/style/style_manager.h"
+#include "src/textlayout/utils/u_8_string.h"
 
 using namespace ttoffice::textlayout;
 std::unique_ptr<TTShaper> TTShaper::CreateInstance() {
   return std::make_unique<Shaper_Minikin>();
 }
 
-Shaper_Minikin::Shaper_Minikin() : font_manager_(IFontManager::RefDefault()) {
+Shaper_Minikin::Shaper_Minikin() : font_manager_(FontManager::RefDefault()) {
   minikin::FontStyle style(minikin::FontStyle::Weight::NORMAL,
                            minikin::FontStyle::Slant::UPRIGHT);
   std::vector<std::shared_ptr<minikin::FontFamily>> font_families;
@@ -30,7 +30,7 @@ Shaper_Minikin::Shaper_Minikin() : font_manager_(IFontManager::RefDefault()) {
   paint_ = std::make_unique<minikin::MinikinPaint>(font_collections_);
 }
 Shaper_Minikin::~Shaper_Minikin() {}
-const ITypefaceHelper* Shaper_Minikin::GetFontById(uint32_t glyph_id) const {
+const Typeface* Shaper_Minikin::GetFontById(uint32_t glyph_id) const {
   const auto minikin_font =
       font_collections_->GetFontById(glyph_font_idx_[glyph_id]);
   auto* font_helper =

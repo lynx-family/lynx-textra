@@ -2,7 +2,7 @@
 // Licensed under the Apache License Version 2.0.
 // Standalone host test: link a CoreText-enabled Skity and Textra with both
 // CoreText shaping enabled.
-#include <textra/capi/platform/textra_capi_skity_coretext.h>
+#include <textra/platform/textra_capi_skity_coretext.h>
 
 #include "rendering_backend_skity_cases.hpp"
 

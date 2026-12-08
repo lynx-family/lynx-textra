@@ -6,9 +6,10 @@
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_TTTEXT_RUN_DELEGATE_H_
 
 #include <jni.h>
-#include <textra/macro.h>
-#include <textra/run_delegate.h>
-class L_EXPORT TTTextRunDelegate : public tttext::RunDelegate {
+
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/macro.h"
+class TTTextRunDelegate : public tttext::RunDelegate {
  public:
   TTTextRunDelegate(int id, float ascent, float descent, float advance);
 
@@ -18,7 +19,7 @@ class L_EXPORT TTTextRunDelegate : public tttext::RunDelegate {
   float GetDescent() const override { return descent_; }
 
   int GetID() const { return id_; }
-  void Draw(tttext::ICanvasHelper* canvas, float x, float y) override;
+  void Draw(tttext::Canvas* canvas, float x, float y) override;
 
   bool Equals(RunDelegate* other) override {
     auto* java_other = (TTTextRunDelegate*)other;

@@ -6,7 +6,8 @@
 
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
-#include <textra/gradient.h>
+#include <textra/textra_gradient.h>
+#include <textra/textra_color.h>
 
 #include <algorithm>
 #include <cmath>
@@ -46,7 +47,7 @@ inline void ClipGradientGlyphs(CGContextRef context, CTFontRef font,
 
 // Compatibility for systems predating the native conic-gradient API.
 inline void DrawCoreGraphicsConicGradientFallback(CGContextRef context,
-                                                  const ResolvedGradient& fill,
+                                                  const textra_resolved_gradient_t& fill,
                                                   CGColorSpaceRef color_space) {
   // Glyph overhang and ellipsis can extend beyond the reference bounds.
   // Sample the clipped drawing area without changing the gradient geometry.
@@ -69,14 +70,14 @@ inline void DrawCoreGraphicsConicGradientFallback(CGContextRef context,
                     fill.start_angle;
       angle = std::fmod(std::fmod(angle, 360.f) + 360.f, 360.f);
       const float position = angle / 360;
-      auto next = std::upper_bound(fill.positions.begin(), fill.positions.end(),
-                                   position);
-      const size_t hi = static_cast<size_t>(next - fill.positions.begin());
+      auto next = std::upper_bound(
+          fill.positions, (fill.positions + fill.stop_count), position);
+      const size_t hi = static_cast<size_t>(next - fill.positions);
       uint32_t color;
       if (hi == 0) {
-        color = fill.colors.front();
-      } else if (hi == fill.colors.size()) {
-        color = fill.colors.back();
+        color = fill.colors[0];
+      } else if (hi == fill.stop_count) {
+        color = fill.colors[fill.stop_count - 1];
       } else {
         const float t = (position - fill.positions[hi - 1]) /
                         (fill.positions[hi] - fill.positions[hi - 1]);
@@ -111,25 +112,26 @@ inline void DrawCoreGraphicsConicGradientFallback(CGContextRef context,
 }
 
 // The caller establishes the glyph clipping path in region-local coordinates.
-inline void DrawCoreGraphicsGradient(CGContextRef context,
-                                     const ResolvedGradient& fill) {
+inline void DrawCoreGraphicsGradient(CGContextRef context, const textra_resolved_gradient_t& fill) {
   auto color_space = CGColorSpaceCreateDeviceRGB();
   std::vector<CGFloat> colors;
-  std::vector<CGFloat> locations(fill.positions.begin(), fill.positions.end());
-  for (auto value : fill.colors) {
-    TTColor color(value);
-    colors.insert(colors.end(), {color.GetRedRatio(), color.GetGreenRatio(),
-                                 color.GetBlueRatio(), color.GetAlphaRatio()});
+  std::vector<CGFloat> locations(fill.positions,
+                                 (fill.positions + fill.stop_count));
+  for (uint32_t i = 0; i < fill.stop_count; ++i) {
+    auto value = fill.colors[i];
+    textra_color_t color(value);
+    colors.insert(colors.end(), {textra_color_get_red_ratio(color), textra_color_get_green_ratio(color),
+                                 textra_color_get_blue_ratio(color), textra_color_get_alpha_ratio(color)});
   }
   auto gradient = CGGradientCreateWithColorComponents(
       color_space, colors.data(), locations.data(), locations.size());
   const auto options =
       kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation;
-  if (fill.type == GradientType::kLinear) {
+  if (fill.type == TEXTRA_GRADIENT_TYPE_LINEAR) {
     CGContextDrawLinearGradient(context, gradient,
                                 CGPointMake(fill.start.x, fill.start.y),
                                 CGPointMake(fill.end.x, fill.end.y), options);
-  } else if (fill.type == GradientType::kConic) {
+  } else if (fill.type == TEXTRA_GRADIENT_TYPE_CONIC) {
     if (__builtin_available(macOS 14.0, iOS 17.0, *)) {
       CGContextDrawConicGradient(
           context, gradient, CGPointMake(fill.center.x, fill.center.y),

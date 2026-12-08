@@ -2,17 +2,16 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-
-#include "sk_font_manager.h"
+#include "src/ports/shaper/minikin/font/sk_font_manager.h"
 
 #include "core/SkFontMgr.h"
 #include "core/SkFontStyle.h"
 #include "core/SkTypeface.h"
 #include "log_util.h"
-#include "sk_minikin_font.h"
+#include "src/ports/shaper/minikin/font/sk_minikin_font.h"
 namespace ttoffice {
 namespace tttext {
-std::shared_ptr<IFontManager> IFontManager::RefDefault() {
+std::shared_ptr<FontManager> FontManager::RefDefault() {
   static auto skia_font_manager = std::make_shared<SkFontManager>();
   return skia_font_manager;
 }

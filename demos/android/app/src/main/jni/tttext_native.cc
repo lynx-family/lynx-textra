@@ -3,17 +3,18 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <jni.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/icu_wrapper.h>
-#include <textra/layout_drawer.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
 
 #include <limits>
 
 #include "examples/json_parser/json_parser.h"
 #include "java_drawer_callback.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/icu_wrapper.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
 
 using namespace ttoffice::tttext;
 
@@ -61,14 +62,18 @@ Java_com_lynx_textra_demo_PageView_drawJsonTestCase(JNIEnv* env, jobject thiz,
     old_region = std::move(new_region);
   }
 
-  auto manager = PlatformHelper::CreateFontManager();
-  tttext::FontmgrCollection font_collection(manager);
+  auto manager = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+  tttext::FontmgrCollection font_collection(std::move(manager));
   auto region = LayoutJsonDocument(jsonDoc.get(), &font_collection,
                                    tttext::RenderingBackend::kAndroid);
-  auto canvas = PlatformHelper::CreateCanvasHelper(native_canvas, manager);
+  auto canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), native_canvas,
+                           manager.get()),
+      DestroyPlatformCanvas);
   if (!canvas) return;
-  canvas->StartPaint();
+  ttoffice::tttext::CanvasStartPaint(canvas.get());
   tttext::LayoutDrawer drawer(canvas.get());
   drawer.DrawLayoutPage(region.get());
-  canvas->EndPaint();
+  ttoffice::tttext::CanvasEndPaint(canvas.get());
 }

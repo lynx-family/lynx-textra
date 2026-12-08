@@ -4,10 +4,11 @@
 
 #ifndef SRC_TEXTLAYOUT_RUN_BASE_RUN_H_
 #define SRC_TEXTLAYOUT_RUN_BASE_RUN_H_
-
-#include <textra/font_info.h>
-#include <textra/macro.h>
-#include <textra/run_delegate.h>
+#include "src/textlayout/font_descriptor_internal.h"
+#include "src/textlayout/macro.h"
+#include <textra/textra_paint.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/style/style.h"
 
 #include <algorithm>
 #include <memory>
@@ -15,10 +16,10 @@
 #include <utility>
 #include <vector>
 
+#include "src/capi/textra_style_internal.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/run/layout_metrics.h"
 #include "src/textlayout/shape_cache.h"
-#include "src/textlayout/style/style_impl.h"
 #include "src/textlayout/utils/tt_range.h"
 #include "src/textlayout/utils/tt_rectf.h"
 #include "src/textlayout/utils/tt_string.h"
@@ -26,9 +27,9 @@
 
 namespace ttoffice {
 namespace tttext {
-class ICanvasHelper;
-class Painter;
-class FontInfo;
+using Canvas = textra_canvas_t;
+
+
 class ParagraphImpl;
 class TextAttachment;
 class TTStringPiece;
@@ -56,7 +57,7 @@ class BaseRun {
 
  public:
   BaseRun() = default;
-  explicit BaseRun(ParagraphImpl* paragraph, const StyleImpl& style,
+  explicit BaseRun(ParagraphImpl* paragraph, const Style& style,
                    uint32_t start_char_pos, uint32_t end_char_pos,
                    RunType type) {
     this->Init(paragraph, style, start_char_pos, end_char_pos, type);
@@ -64,7 +65,7 @@ class BaseRun {
   virtual ~BaseRun() = default;
 
  public:
-  void Init(ParagraphImpl* paragraph, const StyleImpl& style,
+  void Init(ParagraphImpl* paragraph, const Style& style,
             uint32_t start_char_pos, uint32_t end_char_pos, RunType type) {
     paragraph_ = paragraph;
     start_char_pos_ = start_char_pos;
@@ -140,14 +141,8 @@ class BaseRun {
     }
     return *this;
   }
-  void SetRunDelegate(std::shared_ptr<RunDelegate> delegate) {
-    TTASSERT(GetType() == RunType::kInlineObject ||
-             GetType() == RunType::kFloatObject);
-    if (delegate == nullptr) return;
-    delegate_ = std::move(delegate);
-    delegate_->Layout();
-  }
-  RunDelegate* GetRunDelegate() const { return delegate_.get(); }
+  void SetRunDelegate(RunDelegateRef delegate);
+  textra_run_delegate_t* GetRunDelegate() const { return delegate_.get(); }
   bool IsRtl() const {
     return IsTextRun() ? paragraph_->IsRtlCharacter(GetStartCharPos()) : false;
   }
@@ -164,7 +159,7 @@ class BaseRun {
    * exceed max_width.
    */
   float MeasureRunByWidth(uint32_t& break_pos_in_run, float max_width) const;
-  const StyleImpl& GetLayoutStyle() const { return layout_style_; }
+  const Style& GetLayoutStyle() const { return layout_style_; }
   const ShapeStyle& GetShapeStyle() const {
     return layout_style_.GetShapeStyle();
   }
@@ -198,9 +193,9 @@ class BaseRun {
   ShapeResultPiece shape_result_{};
   LayoutMetrics metrics_{};
   LayoutMetrics scaled_metrics_{};
-  StyleImpl layout_style_;
+  Style layout_style_;
   TTString ghost_content_;
-  std::shared_ptr<RunDelegate> delegate_{nullptr};
+  RunDelegateRef delegate_{nullptr};
   BoundaryType boundary_type_ = BoundaryType::kNone;
   float punctuation_compression_{};
   float punctuation_draw_offset_{};

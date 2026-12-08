@@ -3,55 +3,23 @@
 // LICENSE file in the root directory of this source tree.
 #ifndef SRC_PORTS_RENDERING_BACKEND_INTERNAL_H_
 #define SRC_PORTS_RENDERING_BACKEND_INTERNAL_H_
-#include <textra/rendering_backend.h>
+#include <textra/textra_types.h>
 
 namespace ttoffice {
 namespace tttext {
-namespace internal {
-// Compiled backend availability. Drawing adapters are host supplied.
-inline bool IsBackendCompiled(RenderingBackend backend) {
-  switch (backend) {
-#if defined(TEXTRA_ENABLE_ANDROID_BACKEND)
-    case RenderingBackend::kAndroid:
-#endif
-#if defined(TEXTRA_ENABLE_IOS_BACKEND) && defined(ENABLE_CTSHAPER)
-    case RenderingBackend::kIOS:
-    case RenderingBackend::kIOSSelfRendering:
-#endif
-#if defined(TEXTRA_ENABLE_MACOS_BACKEND) && defined(ENABLE_CTSHAPER)
-    case RenderingBackend::kMacOS:
-    case RenderingBackend::kMacOSSelfRendering:
-#endif
-#if defined(TEXTRA_ENABLE_OHOS_BACKEND)
-    case RenderingBackend::kOHOS:
-#endif
-#if defined(TEXTRA_ENABLE_LVGL_BACKEND)
-    case RenderingBackend::kLVGL:
-#endif
-#if defined(ENABLE_SKSHAPER)
-    case RenderingBackend::kSkia:
-    case RenderingBackend::kSkity:
-#endif
-#if defined(ENABLE_CTSHAPER)
-    case RenderingBackend::kSkityCoreText:
-#endif
-      return true;
-    default:
-      return false;
-  }
-}
-inline RenderingBackend GetSelfRenderingBackend(RenderingBackend preferred) {
-  if (preferred != RenderingBackend::kSkia &&
-      preferred != RenderingBackend::kSkity) {
-    return RenderingBackend::kInvalid;
-  }
-  if (IsBackendCompiled(preferred)) return preferred;
-  if (IsBackendCompiled(RenderingBackend::kSkityCoreText)) {
-    return RenderingBackend::kSkityCoreText;
-  }
-  return RenderingBackend::kInvalid;
-}
-}  // namespace internal
+enum class RenderingBackend : uint32_t {
+  kInvalid = TEXTRA_RENDERING_BACKEND_INVALID,
+  kSkity = TEXTRA_RENDERING_BACKEND_SKITY,
+  kSkia = TEXTRA_RENDERING_BACKEND_SKIA,
+  kAndroid = TEXTRA_RENDERING_BACKEND_ANDROID,
+  kIOS = TEXTRA_RENDERING_BACKEND_IOS,
+  kMacOS = TEXTRA_RENDERING_BACKEND_MACOS,
+  kOHOS = TEXTRA_RENDERING_BACKEND_OHOS,
+  kLVGL = TEXTRA_RENDERING_BACKEND_LVGL,
+  kIOSSelfRendering = TEXTRA_RENDERING_BACKEND_IOS_SELF_RENDERING,
+  kMacOSSelfRendering = TEXTRA_RENDERING_BACKEND_MACOS_SELF_RENDERING,
+  kSkityCoreText = TEXTRA_RENDERING_BACKEND_SKITY_CORETEXT,
+};
 }  // namespace tttext
 }  // namespace ttoffice
 #endif  // SRC_PORTS_RENDERING_BACKEND_INTERNAL_H_

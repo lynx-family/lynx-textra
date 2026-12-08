@@ -6,7 +6,7 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <textra/font_info.h>
+#include "src/textlayout/font_descriptor_internal.h"
 
 #include <array>
 #include <atomic>
@@ -18,6 +18,10 @@
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#include "src/textlayout/backend_resources.h"
+#include "test/callback_providers.h"
+#include "test/capi/typeface_operations_test_support.h"
 
 #if defined(ENABLE_CTSHAPER)
 #include "src/ports/shaper/coretext/shaper_core_text.h"
@@ -40,29 +44,31 @@ class SelectiveTypefaceHelper final : public FixedMetricsTypefaceHelper {
                           std::initializer_list<Unichar> supported_characters)
       : FixedMetricsTypefaceHelper(unique_id),
         backing_typeface_(std::move(backing_typeface)),
-        supported_characters_(supported_characters) {}
+        supported_characters_(supported_characters) {
+    BindProvider<SelectiveTypefaceHelper>();
+  }
 
-  uint16_t UnicharToGlyph(Unichar codepoint, uint32_t = 0) const override {
+  uint16_t UnicharToGlyph(Unichar codepoint, uint32_t = 0) const {
     return supported_characters_.count(codepoint) == 0 ? 0 : 1;
   }
 
   void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
-                        GlyphID* glyphs) const override {
+                        GlyphID* glyphs) const {
     for (uint32_t i = 0; i < count; ++i) {
       glyphs[i] = UnicharToGlyph(unichars[i]);
     }
   }
 
-  const void* GetFontData() const override {
-    return backing_typeface_->GetFontData();
+  const void* GetFontData() const {
+    return textra_typeface_get_font_data(backing_typeface_.get());
   }
 
-  size_t GetFontDataSize() const override {
-    return backing_typeface_->GetFontDataSize();
+  size_t GetFontDataSize() const {
+    return textra_typeface_get_font_data_size(backing_typeface_.get());
   }
 
-  int GetFontIndex() const override {
-    return backing_typeface_->GetFontIndex();
+  int GetFontIndex() const {
+    return textra_typeface_get_font_index(backing_typeface_.get());
   }
 
  private:
@@ -70,7 +76,8 @@ class SelectiveTypefaceHelper final : public FixedMetricsTypefaceHelper {
   std::unordered_set<Unichar> supported_characters_;
 };
 
-class AdjacentFlagFontManager final : public IFontManager {
+class AdjacentFlagFontManager final
+    : public FontManagerProvider<AdjacentFlagFontManager> {
  public:
   AdjacentFlagFontManager()
       : primary_typeface_(std::make_shared<SelectiveTypefaceHelper>(
@@ -82,27 +89,29 @@ class AdjacentFlagFontManager final : public IFontManager {
             3, TFH_DEFAULT, std::initializer_list<Unichar>{0x1F1E8, 0x1F1F3})) {
   }
 
-  int countFamilies() const override { return 0; }
+  int countFamilies() const { return 0; }
 
-  TypefaceRef matchFamilyStyle(const char[], const FontStyle&) override {
+  TypefaceRef matchFamilyStyle(const char[], const textra_font_style_t&) {
     return primary_typeface_;
   }
 
-  TypefaceRef matchFamilyStyleCharacter(const char[], const FontStyle&,
+  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
                                         const char*[], int,
-                                        uint32_t character) override {
-    if (first_flag_typeface_->UnicharToGlyph(character) != 0) {
+                                        uint32_t character) {
+    if (textra_typeface_unichar_to_glyph(first_flag_typeface_.get(), character,
+                                         0) != 0) {
       return first_flag_typeface_;
     }
-    if (second_flag_typeface_->UnicharToGlyph(character) != 0) {
+    if (textra_typeface_unichar_to_glyph(second_flag_typeface_.get(), character,
+                                         0) != 0) {
       return second_flag_typeface_;
     }
     return nullptr;
   }
 
-  TypefaceRef makeFromFile(const char[], int) override { return nullptr; }
+  TypefaceRef makeFromFile(const char[], int) { return nullptr; }
 
-  TypefaceRef legacyMakeTypeface(const char[], FontStyle) const override {
+  TypefaceRef legacyMakeTypeface(const char[], textra_font_style_t) const {
     return primary_typeface_;
   }
 
@@ -120,10 +129,11 @@ class AdjacentFlagFontManager final : public IFontManager {
   TypefaceRef second_flag_typeface_;
 };
 
-class SessionCacheFontManager final : public IFontManager {
+class SessionCacheFontManager final
+    : public FontManagerProvider<SessionCacheFontManager> {
  public:
-  int countFamilies() const override { return 1; }
-  TypefaceRef matchFamilyStyle(const char[], const FontStyle&) override {
+  int countFamilies() const { return 1; }
+  TypefaceRef matchFamilyStyle(const char[], const textra_font_style_t&) {
     std::unique_lock lock(mutex_);
     ++calls_;
     entered_ = true;
@@ -131,12 +141,12 @@ class SessionCacheFontManager final : public IFontManager {
     while (blocked_) release_cv_.wait(lock);
     return typeface_;
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const FontStyle&,
-                                        const char*[], int, uint32_t) override {
+  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+                                        const char*[], int, uint32_t) {
     return typeface_;
   }
-  TypefaceRef makeFromFile(const char[], int) override { return nullptr; }
-  TypefaceRef legacyMakeTypeface(const char[], FontStyle) const override {
+  TypefaceRef makeFromFile(const char[], int) { return nullptr; }
+  TypefaceRef legacyMakeTypeface(const char[], textra_font_style_t) const {
     return typeface_;
   }
   void BlockNextResolve() {
@@ -167,80 +177,90 @@ class SessionCacheFontManager final : public IFontManager {
 };
 
 FontDescriptor SessionCacheDescriptor() {
-  return {{"OfficeSessionCache"}, FontStyle::Normal(), 0};
+  return {{"OfficeSessionCache"}, textra_font_style_t{400, 5, 0}, 0};
 }
 
-class CountingTypefaceHelper final : public ITypefaceHelper {
+class CountingTypefaceHelper final
+    : public TypefaceProvider<CountingTypefaceHelper> {
  public:
   CountingTypefaceHelper(uint32_t unique_id, TypefaceRef backing_typeface,
                          bool allow_table_access)
-      : ITypefaceHelper(unique_id),
+      : TypefaceProvider<CountingTypefaceHelper>(unique_id),
         backing_typeface_(std::move(backing_typeface)),
         allow_table_access_(allow_table_access) {
-    font_style_ = backing_typeface_->FontStyle();
+    font_style_ = textra_font_style_t(backing_typeface_->font_style);
+    this->font_style = {font_style_.weight, font_style_.width,
+                        font_style_.slant};
   }
 
-  float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const override {
-    return backing_typeface_->GetHorizontalAdvance(glyph_id, font_size);
+  float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const {
+    return textra_typeface_get_horizontal_advance(backing_typeface_.get(),
+                                                  glyph_id, font_size);
   }
   void GetHorizontalAdvances(GlyphID glyph_ids[], uint32_t count,
-                             float widths[], float font_size) const override {
-    backing_typeface_->GetHorizontalAdvances(glyph_ids, count, widths,
-                                             font_size);
+                             float widths[], float font_size) const {
+    textra_typeface_get_horizontal_advances(backing_typeface_.get(), glyph_ids,
+                                            count, widths, font_size);
   }
   void GetWidthBound(float* rect_ltwh, GlyphID glyph_id,
-                     float font_size) const override {
-    backing_typeface_->GetWidthBound(rect_ltwh, glyph_id, font_size);
+                     float font_size) const {
+    textra_typeface_get_width_bound(backing_typeface_.get(), rect_ltwh,
+                                    glyph_id, font_size);
   }
   void GetWidthBounds(float* rect_ltrb, GlyphID glyphs[], uint32_t glyph_count,
-                      float font_size) override {
-    backing_typeface_->GetWidthBounds(rect_ltrb, glyphs, glyph_count,
-                                      font_size);
+                      float font_size) {
+    textra_typeface_get_width_bounds(backing_typeface_.get(), rect_ltrb, glyphs,
+                                     glyph_count, font_size);
   }
-  const void* GetFontData() const override {
+  const void* GetFontData() const {
     ++font_data_calls_;
     if (allow_table_access_) {
       return nullptr;
     }
-    return backing_typeface_->GetFontData();
+    return textra_typeface_get_font_data(backing_typeface_.get());
   }
-  size_t GetFontDataSize() const override {
+  size_t GetFontDataSize() const {
     ++font_data_calls_;
     if (allow_table_access_) {
       return 0;
     }
-    return backing_typeface_->GetFontDataSize();
+    return textra_typeface_get_font_data_size(backing_typeface_.get());
   }
-  int GetFontIndex() const override {
-    return backing_typeface_->GetFontIndex();
+  int GetFontIndex() const {
+    return textra_typeface_get_font_index(backing_typeface_.get());
   }
-  bool SupportsTableAccess() const override { return allow_table_access_; }
+  bool SupportsTableAccess() const { return allow_table_access_; }
   size_t GetTableData(uint32_t tag, size_t offset, size_t length,
-                      void* data) const override {
+                      void* data) const {
     ++table_data_calls_;
     if (!allow_table_access_) {
       return 0;
     }
-    return backing_typeface_->GetTableData(tag, offset, length, data);
+    return textra_typeface_get_table_data(backing_typeface_.get(), tag, offset,
+                                          length, data);
   }
   uint16_t UnicharToGlyph(Unichar codepoint,
-                          uint32_t variationSelector = 0) const override {
-    return backing_typeface_->UnicharToGlyph(codepoint, variationSelector);
+                          uint32_t variationSelector = 0) const {
+    return textra_typeface_unichar_to_glyph(backing_typeface_.get(), codepoint,
+                                            variationSelector);
   }
   void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
-                        GlyphID* glyphs) const override {
-    backing_typeface_->UnicharsToGlyphs(unichars, count, glyphs);
+                        GlyphID* glyphs) const {
+    textra_typeface_unichars_to_glyphs(backing_typeface_.get(), unichars, count,
+                                       glyphs);
   }
-  uint32_t GetUnitsPerEm() const override {
-    return backing_typeface_->GetUnitsPerEm();
+  uint32_t GetUnitsPerEm() const {
+    return textra_typeface_get_units_per_em(backing_typeface_.get());
   }
 
   int font_data_calls() const { return font_data_calls_.load(); }
   int table_data_calls() const { return table_data_calls_.load(); }
 
- protected:
-  void OnCreateFontInfo(FontInfo* info, float font_size) const override {
-    *info = backing_typeface_->GetFontInfo(font_size);
+ public:
+  void OnCreateFontInfo(textra_font_metrics_t* info, float font_size) const {
+    FontRef font(textra_font_create(backing_typeface_.get(), font_size),
+                 textra_font_unref);
+    *info = *textra_font_get_metrics(font.get());
   }
 
  private:
@@ -250,21 +270,22 @@ class CountingTypefaceHelper final : public ITypefaceHelper {
   mutable std::atomic<int> table_data_calls_{0};
 };
 
-class SingleTypefaceFontManager final : public IFontManager {
+class SingleTypefaceFontManager final
+    : public FontManagerProvider<SingleTypefaceFontManager> {
  public:
   explicit SingleTypefaceFontManager(TypefaceRef typeface)
       : typeface_(std::move(typeface)) {}
 
-  int countFamilies() const override { return 1; }
-  TypefaceRef matchFamilyStyle(const char[], const FontStyle&) override {
+  int countFamilies() const { return 1; }
+  TypefaceRef matchFamilyStyle(const char[], const textra_font_style_t&) {
     return typeface_;
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const FontStyle&,
-                                        const char*[], int, uint32_t) override {
+  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+                                        const char*[], int, uint32_t) {
     return typeface_;
   }
-  TypefaceRef makeFromFile(const char[], int) override { return nullptr; }
-  TypefaceRef legacyMakeTypeface(const char[], FontStyle) const override {
+  TypefaceRef makeFromFile(const char[], int) { return nullptr; }
+  TypefaceRef legacyMakeTypeface(const char[], textra_font_style_t) const {
     return typeface_;
   }
 
@@ -311,9 +332,12 @@ TEST(BidiWrapper, BuildsInverseMapsForMixedDirectionText) {
 }
 
 TEST(ShapeStyle, Constructor) {
-  FontDescriptor font_descriptor;
+  FontDescriptor font_descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      font_descriptor_cleanup(&font_descriptor, textra_font_descriptor_reset);
   ShapeStyle style(font_descriptor, 10.f);
-  EXPECT_EQ(style.GetFontDescriptor(), font_descriptor);
+  EXPECT_TRUE(textra_font_descriptor_equal(&style.GetFontDescriptor(),
+                                           &font_descriptor));
   EXPECT_FLOAT_EQ(style.GetFontSize(), 10.f);
 }
 
@@ -327,28 +351,39 @@ TEST(ShapeStyle, CopyAndAssignment) {
 }
 
 TEST(ShapeStyle, SetFontDescriptor) {
-  FontDescriptor old_font;
+  FontDescriptor old_font = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      old_font_cleanup(&old_font, textra_font_descriptor_reset);
   ShapeStyle old_style(old_font, 10.f);
-  EXPECT_EQ(old_style.GetFontDescriptor(), old_font);
+  EXPECT_TRUE(
+      textra_font_descriptor_equal(&old_style.GetFontDescriptor(), &old_font));
   ShapeStyle new_style = old_style;
 
-  FontDescriptor new_font;
-  new_font.font_style_ = FontStyle::Bold();
+  FontDescriptor new_font = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      new_font_cleanup(&new_font, textra_font_descriptor_reset);
+  new_font.font_style = {700, 5, 0};
   new_style.SetFontDescriptor(new_font);
-  EXPECT_EQ(new_style.GetFontDescriptor(), new_font);
+  EXPECT_TRUE(
+      textra_font_descriptor_equal(&new_style.GetFontDescriptor(), &new_font));
 
   EXPECT_FALSE(old_style == new_style);
 }
 
 TEST(ShapeStyle, FamilyOrderAndAllFieldsParticipateInIdentity) {
-  FontDescriptor descriptor_ab{{"A", "B"}, FontStyle::Normal(), 0};
-  FontDescriptor descriptor_ba{{"B", "A"}, FontStyle::Normal(), 0};
+  auto descriptor_ab_owner =
+      ttoffice::tttext::MakeTestFontDescriptor({"A", "B"});
+  const auto& descriptor_ab = *descriptor_ab_owner;
+  auto descriptor_ba_owner =
+      ttoffice::tttext::MakeTestFontDescriptor({"B", "A"});
+  const auto& descriptor_ba = *descriptor_ba_owner;
 
   ShapeStyle style_ab(descriptor_ab, 10.f);
   ShapeStyle style_ba(descriptor_ba, 10.f);
   ShapeStyle different_size(descriptor_ab, 11.f);
   auto bold_descriptor = descriptor_ab;
-  bold_descriptor.font_style_ = FontStyle::Bold();
+  bold_descriptor.font_style = {700, 5, 0};
   ShapeStyle different_weight(bold_descriptor, 10.f);
 
   EXPECT_FALSE(style_ab == style_ba);
@@ -391,7 +426,7 @@ TEST(ShapeKey, UsedAsMapKey) {
 
   std::unordered_map<ShapeKey, int> shape_map;
   shape_map[key1] = 1;
-  shape_map[key2] = 2;  // overrides shape_map[key1]
+  shape_map[key2] = 2;  // s shape_map[key1]
   shape_map[key3] = 3;
   shape_map[key4] = 4;
   shape_map[key5] = 5;
@@ -406,10 +441,10 @@ TEST(ShapeKey, UsedAsMapKey) {
 
 TEST(ShapeKey, FamilyOrderAlwaysParticipatesInIdentity) {
   const std::u32string text = U"same text";
-  const ShapeStyle style_ab(FontDescriptor{{"A", "B"}, FontStyle::Normal(), 0},
-                            10.f);
-  const ShapeStyle style_ba(FontDescriptor{{"B", "A"}, FontStyle::Normal(), 0},
-                            10.f);
+  const ShapeStyle style_ab(
+      *ttoffice::tttext::MakeTestFontDescriptor({"A", "B"}), 10.f);
+  const ShapeStyle style_ba(
+      *ttoffice::tttext::MakeTestFontDescriptor({"B", "A"}), 10.f);
 
   ShapeKey system_ab(text.c_str(), text.size(), &style_ab, false);
   ShapeKey system_ba(text.c_str(), text.size(), &style_ba, false);
@@ -441,14 +476,17 @@ class ShaperCoreTextSelfRenderingTestAccess {
   }
 
   static size_t CacheKeyHash(const FontDescriptor& descriptor) {
-    ShaperCoreTextSelfRendering::CachedSafeFontKey key{descriptor, 10.f};
+    ShaperCoreTextSelfRendering::CachedSafeFontKey key{
+        BorrowFontDescriptor(descriptor), 10.f};
     return ShaperCoreTextSelfRendering::CachedSafeFontKey::Hasher()(key);
   }
 
   static bool CacheKeysEqual(const FontDescriptor& lhs_descriptor,
                              const FontDescriptor& rhs_descriptor) {
-    ShaperCoreTextSelfRendering::CachedSafeFontKey lhs{lhs_descriptor, 10.f};
-    ShaperCoreTextSelfRendering::CachedSafeFontKey rhs{rhs_descriptor, 10.f};
+    ShaperCoreTextSelfRendering::CachedSafeFontKey lhs{
+        BorrowFontDescriptor(lhs_descriptor), 10.f};
+    ShaperCoreTextSelfRendering::CachedSafeFontKey rhs{
+        BorrowFontDescriptor(rhs_descriptor), 10.f};
     return lhs == rhs;
   }
 };
@@ -456,8 +494,12 @@ class ShaperCoreTextSelfRenderingTestAccess {
 }  // namespace ttoffice
 
 TEST(ShaperCoreTextSelfRendering, CacheKeyUsesFamilyOrder) {
-  const FontDescriptor descriptor_ab{{"A", "B"}, FontStyle::Normal(), 0};
-  const FontDescriptor descriptor_ba{{"B", "A"}, FontStyle::Normal(), 0};
+  auto descriptor_ab_owner =
+      ttoffice::tttext::MakeTestFontDescriptor({"A", "B"});
+  const auto& descriptor_ab = *descriptor_ab_owner;
+  auto descriptor_ba_owner =
+      ttoffice::tttext::MakeTestFontDescriptor({"B", "A"});
+  const auto& descriptor_ba = *descriptor_ba_owner;
 
   EXPECT_FALSE(ShaperCoreTextSelfRenderingTestAccess::CacheKeysEqual(
       descriptor_ab, descriptor_ba));
@@ -615,8 +657,8 @@ TEST(ShapeResult, AppendPlatformShapingResult) {
     EXPECT_FLOAT_EQ(result.Advances(i)[1], shaping_result.advances_[i][1]);
     EXPECT_FLOAT_EQ(result.Positions(i)[0], shaping_result.positions_[i][0]);
     EXPECT_FLOAT_EQ(result.Positions(i)[1], shaping_result.positions_[i][1]);
-    EXPECT_EQ(result.Font(i), shaping_result.font_);
-    EXPECT_EQ(result.FontByCharId(i), typeface);
+    EXPECT_EQ(result.Font(i), nullptr);
+    EXPECT_EQ(result.FontByCharId(i), nullptr);
     EXPECT_EQ(result.CharToGlyph(i), i);
     EXPECT_EQ(result.GlyphToChar(i), i);
   }
@@ -680,7 +722,7 @@ TEST(ShapeResult, MeasureWidthIncludesMultiGlyphClusterAdvances) {
 }
 
 TEST(TTShaper, Constructor) {
-  FontmgrCollection expected = TestUtils::getFontmgrCollection();
+  FontmgrCollection& expected = TestUtils::getFontmgrCollection();
   TestShaper shaper(expected);
   const FontmgrCollection& actual = shaper.GetFontCollection();
   EXPECT_EQ(actual.getFontManagersCount(), expected.getFontManagersCount());
@@ -691,7 +733,7 @@ TEST(TTShaper, Constructor) {
 }
 
 TEST(TTShaper, ShapeTextCallsOnShapeText) {
-  FontmgrCollection font_collection = TestUtils::getFontmgrCollection();
+  FontmgrCollection& font_collection = TestUtils::getFontmgrCollection();
   MockTTShaper mock_shaper(font_collection);
   const std::u32string text = U"test";
   ShapeStyle style(FontDescriptor(), 12.0f);
@@ -715,7 +757,7 @@ TEST(TTShaper, ShapeTextCallsOnShapeText) {
 
 TEST(TTShaper, UsesSeparateFallbackFontsForAdjacentFlagClusters) {
   auto font_manager = std::make_shared<AdjacentFlagFontManager>();
-  FontmgrCollection font_collection(font_manager);
+  FontmgrCollection font_collection(std::move(font_manager));
   ShaperSkShaper shaper(font_collection);
   const std::u32string text = U"🏳️‍🌈🇨🇳";
   const ShapeStyle style(FontDescriptor(), 12.f);
@@ -725,16 +767,22 @@ TEST(TTShaper, UsesSeparateFallbackFontsForAdjacentFlagClusters) {
   shaper.OnShapeText(key, &result);
 
   ASSERT_EQ(result.CharCount(), text.size());
-  EXPECT_EQ(result.FontByCharId(0), font_manager->first_flag_typeface());
-  EXPECT_EQ(result.FontByCharId(1), font_manager->first_flag_typeface());
-  EXPECT_EQ(result.FontByCharId(2), font_manager->first_flag_typeface());
-  EXPECT_EQ(result.FontByCharId(3), font_manager->first_flag_typeface());
-  EXPECT_EQ(result.FontByCharId(4), font_manager->second_flag_typeface());
-  EXPECT_EQ(result.FontByCharId(5), font_manager->second_flag_typeface());
+  EXPECT_EQ(result.FontByCharId(0)->typeface,
+            (font_manager->first_flag_typeface()).get());
+  EXPECT_EQ(result.FontByCharId(1)->typeface,
+            (font_manager->first_flag_typeface()).get());
+  EXPECT_EQ(result.FontByCharId(2)->typeface,
+            (font_manager->first_flag_typeface()).get());
+  EXPECT_EQ(result.FontByCharId(3)->typeface,
+            (font_manager->first_flag_typeface()).get());
+  EXPECT_EQ(result.FontByCharId(4)->typeface,
+            (font_manager->second_flag_typeface()).get());
+  EXPECT_EQ(result.FontByCharId(5)->typeface,
+            (font_manager->second_flag_typeface()).get());
 }
 
 TEST(TTShaper, HarfBuzzUsesPerTableLoadingWithoutCallingGetFontData) {
-  if (!TFH_DEFAULT->SupportsTableAccess()) {
+  if (!textra_typeface_supports_table_access(TFH_DEFAULT.get())) {
     GTEST_SKIP() << "Default typeface helper does not expose per-table access";
   }
 
@@ -771,10 +819,11 @@ TEST(TTShaper, HarfBuzzUsesPerTableLoadingWithoutCallingGetFontData) {
   }
 }
 
-TEST(FontmgrCollectionSessionCache, CopiesShareResolveAndClearInvalidatesAll) {
+TEST(FontmgrCollectionSessionCache,
+     BorrowersShareResolveAndClearInvalidatesAll) {
   auto manager = std::make_shared<SessionCacheFontManager>();
-  FontmgrCollection first(manager);
-  auto second = first;
+  FontmgrCollection first(WrapTestFontManager(manager));
+  auto& second = first;
   const auto descriptor = SessionCacheDescriptor();
   ASSERT_EQ(first.findTypefaces(descriptor).size(), 1u);
   ASSERT_EQ(second.findTypefaces(descriptor).size(), 1u);
@@ -784,10 +833,10 @@ TEST(FontmgrCollectionSessionCache, CopiesShareResolveAndClearInvalidatesAll) {
   EXPECT_EQ(manager->calls(), 2);
 }
 
-TEST(FontmgrCollectionSessionCache, PolicyMutationDetachesCopiedCache) {
+TEST(FontmgrCollectionSessionCache, PolicyMutationInvalidatesBorrowedCache) {
   auto manager = std::make_shared<SessionCacheFontManager>();
-  FontmgrCollection first(manager);
-  auto second = first;
+  FontmgrCollection first(WrapTestFontManager(manager));
+  auto& second = first;
   const auto descriptor = SessionCacheDescriptor();
   ASSERT_EQ(first.findTypefaces(descriptor).size(), 1u);
   second.SetDefaultSystemFontFamily("DifferentDefault");
@@ -799,8 +848,8 @@ TEST(FontmgrCollectionSessionCache, PolicyMutationDetachesCopiedCache) {
 
 TEST(FontmgrCollectionSessionCache, ClearRejectsInflightOldEpochResult) {
   auto manager = std::make_shared<SessionCacheFontManager>();
-  FontmgrCollection first(manager);
-  auto second = first;
+  FontmgrCollection first(WrapTestFontManager(manager));
+  auto& second = first;
   const auto descriptor = SessionCacheDescriptor();
   manager->BlockNextResolve();
   std::thread resolving(

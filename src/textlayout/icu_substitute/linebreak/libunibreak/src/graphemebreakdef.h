@@ -48,7 +48,7 @@
 #ifndef GRAPHEMEBREAKDEF_H
 #define GRAPHEMEBREAKDEF_H
 
-#include "unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
 
 /**
  * Word break classes.  This is a direct mapping of Table 2 of Unicode

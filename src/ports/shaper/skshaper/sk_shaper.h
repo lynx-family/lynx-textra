@@ -8,12 +8,11 @@
 #ifndef SRC_PORTS_SHAPER_SKSHAPER_SK_SHAPER_H_
 #define SRC_PORTS_SHAPER_SKSHAPER_SK_SHAPER_H_
 
-#include <textra/font_info.h>
-#include <textra/macro.h>
-
 #include <memory>
 
-#include "src/ports/shaper/skshaper/font.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
+#include "src/textlayout/macro.h"
 #include "src/textlayout/utils/tt_point.h"
 
 #if !defined(SKSHAPER_IMPLEMENTATION)
@@ -74,7 +73,7 @@ class SKSHAPER_API SkShaper {
   };
   class FontRunIterator : public RunIterator {
    public:
-    virtual const Font& currentFont() const = 0;
+    virtual const FontRef& currentFont() const = 0;
   };
   //  class BiDiRunIterator : public RunIterator {
   //   public:
@@ -127,12 +126,12 @@ class SKSHAPER_API SkShaper {
   //      SkFontStyle requestStyle, const SkShaper::LanguageRunIterator*);
   class TrivialFontRunIterator : public TrivialRunIterator<FontRunIterator> {
    public:
-    TrivialFontRunIterator(const Font font, size_t utf8Bytes)
+    TrivialFontRunIterator(const FontRef font, size_t utf8Bytes)
         : TrivialRunIterator(utf8Bytes), fFont(font) {}
-    const Font& currentFont() const override { return fFont; }
+    const FontRef& currentFont() const override { return fFont; }
 
    private:
-    const Font fFont;
+    const FontRef fFont;
   };
 
   //  static std::unique_ptr<BiDiRunIterator> MakeBiDiRunIterator(
@@ -205,7 +204,7 @@ class SKSHAPER_API SkShaper {
     };
 
     struct RunInfo {
-      const Font& fFont;
+      const FontRef& fFont;
       uint8_t fBidiLevel;
       PointF fAdvance;
       size_t glyphCount;

@@ -8,6 +8,7 @@
 #include <utility>
 #include <vector>
 
+#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/text_line_impl.h"
 
 namespace ttoffice {
@@ -43,15 +44,20 @@ std::pair<float, float> DominateBaselineHelper::CalcRunEmHeight(
   bool has_font = false;
   float font_size = run->GetLayoutStyle().GetTextSize();
   auto glyph_count = run->shape_result_.GlyphCount();
+  const Typeface* previous = nullptr;
+  auto* manager =
+      run->GetParagraph() ? run->GetParagraph()->GetFontManager() : nullptr;
   for (uint32_t idx = 0; idx < glyph_count; ++idx) {
-    auto font = run->shape_result_.Font(idx);
-    if (!font) {
+    const auto& source_font = run->shape_result_.Font(idx);
+    if (!source_font || source_font->typeface == previous) {
       continue;
     }
+    previous = source_font->typeface;
     has_font = true;
-    auto em = font->GetFontEmHeight(font_size);
-    min_em_ascent = std::min(min_em_ascent, -em.GetAscent());
-    max_em_descent = std::max(max_em_descent, em.GetDescent());
+    const auto font = GetFontAtSize(source_font, font_size, manager);
+    const auto* em = textra_font_get_em_height(font.get());
+    min_em_ascent = std::min(min_em_ascent, -em->ascent);
+    max_em_descent = std::max(max_em_descent, em->descent);
   }
   if (has_font) {
     run_em_ascent = min_em_ascent;
@@ -62,7 +68,7 @@ std::pair<float, float> DominateBaselineHelper::CalcRunEmHeight(
 
 void DominateBaselineHelper::ApplyDominateBaseline(TextLineImpl* line) {
   auto dominate_baseline =
-      line->paragraph_->GetParagraphStyleImpl().GetDominantBaseline();
+      line->paragraph_->GetParagraphStyle().GetDominantBaseline();
   if (dominate_baseline == DominantBaseline::kAlphabetic) {
     return;
   }
@@ -102,9 +108,8 @@ void DominateBaselineHelper::ApplyDominateBaseline(TextLineImpl* line) {
     if (auto type = run->GetType();
         type == RunType::kInlineObject && run->GetRunDelegate() != nullptr) {
       auto delegate = run->GetRunDelegate();
-      delegate->SetOffset(
-          delegate->GetXOffset(),
-          line_top + piece_offset_in_line + metrics.GetMaxAscent());
+      delegate->y_offset =
+          line_top + piece_offset_in_line + metrics.GetMaxAscent();
     }
   }
   float line_height = line->GetLineHeight();

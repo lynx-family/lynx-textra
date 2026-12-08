@@ -62,29 +62,16 @@ UIKit 的向下 Y 轴；比较图片可以直接显示，无需额外翻转。
 
 ## Skity
 
-现有 macOS GLFW demo 支持：
+Textra 仅提供 C API 接入。Skity 的 C 回调位于
+`public/textra/platform/`，示例使用 `RenderSkity(skity_canvas, sample)`。
+应用自身可以继续使用 Skity C++ SDK 管理窗口、GPU 和画布，但不得依赖
+已删除的 Textra C++ 平台工厂。旧 C++ 布局示例及其 C++/C 对照模式已不再作为
+受支持的 SDK 接入示例；本次不迁移这些旧接口或示例实现。
 
-```sh
-gl_app_demo --capi                       # C API 离屏绘制后在原 C++ 窗口展示
-gl_app_demo --capi-compare /tmp/textra-demo-parity/skity  # 软件画布逐像素比较
-```
-
-同一比较入口也提供独立的 `skity_compare.cc`，无需 GLFW 窗口。链接启用
-HarfBuzz 的核心库和宿主的 Skity 库，例如：
-
-```sh
-clang++ -std=c++17 -mmacosx-version-min=15.0 -I. -Ipublic \
-  -Fthird_party/skity_release/apple/skity.xcframework/macos-arm64_x86_64 \
-  test/capi/skity_compare.cc \
-  -Lout/rendering-backend-skity -Lout/mac \
-  -llynxtextra -framework skity -framework CoreGraphics -framework CoreText \
-  -framework Foundation -framework AppKit -framework Metal -framework OpenGL \
-  -framework ImageIO -framework CoreServices \
-  -Wl,-rpath,"$PWD/out/mac" -o /tmp/textra-skity-demo-compare
-(cd out/rendering-backend-skity && /tmp/textra-skity-demo-compare /tmp/textra-demo-parity/skity)
-```
-
-Skity 输出原始 RGBA PAM；下面的检查脚本同时将其转换成 PNG。
+旧 GLFW `--capi-compare` 和 `skity_compare.cc` 依赖已移除的 C++ 基线，
+不再作为当前 SDK 的验证入口。纯 C 头文件验证入口为
+`test/capi/skity_header_only_test.c` 和 `skity_header_peer.c`；
+C API 软件绘制回归位于 `test/capi/skity_host_canvas_test.cc`。
 
 ## 汇总结果
 
@@ -213,7 +200,7 @@ LVGL now uses its built-in C++ adapters through the same native factories. Runti
 macOS is separate from iOS/OHOS SDK compilation checks.
 
 Native platform implementation headers are private under `src/ports/native`.
-Both C++ and C demo paths obtain their native I* instances through PlatformHelper;
+Both C++ and C demo paths obtain their native callback resources through the private C platform factories;
 Android C++ drawing uses StartPaint/EndPaint to replay the original Java command
 buffer inside the engine. No demo includes private platform implementation headers.
 The Android shaping benchmark is version 6: it compares the default C++ manager
@@ -224,6 +211,6 @@ use older construction paths and are not directly comparable.
 
 LVGL native integration is covered by `test/rendering_backend_lvgl_test.cc`:
 it uses only public Textra headers and host LVGL SDK headers. The dedicated
-`demos/lvgl` sample also obtains its manager/canvas from PlatformHelper. Native
+`demos/lvgl` sample also obtains its manager/canvas from the private C platform factories. Native
 LVGL configuration and borrowed-resource lifetimes are documented in the public
 C API README; no host LVGL callback implementation is required.

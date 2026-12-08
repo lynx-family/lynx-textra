@@ -166,52 +166,30 @@ source_set("bidi") {
 }
 
 textlayout_public_headers = [
-  "$prj_root/public/textra/capi/textra.h",
-  "$prj_root/public/textra/capi/textra_backend.h",
-  "$prj_root/public/textra/capi/textra_canvas.h",
-  "$prj_root/public/textra/capi/textra_canvas_operations.h",
-  "$prj_root/public/textra/capi/textra_font_manager.h",
-  "$prj_root/public/textra/capi/textra_typeface.h",
-  "$prj_root/public/textra/capi/textra_common.h",
-  "$prj_root/public/textra/capi/textra_font.h",
-  "$prj_root/public/textra/capi/textra_gradient.h",
-  "$prj_root/public/textra/capi/textra_layout_drawer.h",
-  "$prj_root/public/textra/capi/textra_layout_page_listener.h",
-  "$prj_root/public/textra/capi/textra_layout_region.h",
-  "$prj_root/public/textra/capi/textra_paragraph.h",
-  "$prj_root/public/textra/capi/textra_paragraph_style.h",
-  "$prj_root/public/textra/capi/textra_platform.h",
-  "$prj_root/public/textra/capi/textra_run_delegate.h",
-  "$prj_root/public/textra/capi/textra_style.h",
-  "$prj_root/public/textra/capi/textra_text_context.h",
-  "$prj_root/public/textra/capi/textra_text_layout.h",
-  "$prj_root/public/textra/capi/textra_text_line.h",
-  "$prj_root/public/textra/capi/textra_types.h",
-  "$prj_root/public/textra/gradient.h",
-  "$prj_root/public/textra/macro.h",
-  "$prj_root/public/textra/font_info.h",
-  "$prj_root/public/textra/icu_wrapper.h",
-  "$prj_root/public/textra/i_canvas_helper.h",
-  "$prj_root/public/textra/i_font_manager.h",
-  "$prj_root/public/textra/i_typeface_helper.h",
-  "$prj_root/public/textra/layout_definition.h",
-  "$prj_root/public/textra/layout_drawer.h",
-  "$prj_root/public/textra/layout_drawer_listener.h",
-  "$prj_root/public/textra/layout_page_listener.h",
-  "$prj_root/public/textra/layout_region.h",
-  "$prj_root/public/textra/painter.h",
-  "$prj_root/public/textra/paragraph.h",
-  "$prj_root/public/textra/paragraph_style.h",
-  "$prj_root/public/textra/run_delegate.h",
-  "$prj_root/public/textra/style.h",
-  "$prj_root/public/textra/text_layout.h",
-  "$prj_root/public/textra/text_line.h",
-  "$prj_root/public/textra/tt_color.h",
-  "$prj_root/public/textra/tttext_context.h",
-  "$prj_root/public/textra/fontmgr_collection.h",
-  "$prj_root/public/textra/platform_helper.h",
-  "$prj_root/public/textra/rendering_backend.h",
-  "$prj_root/public/textra/tt_path.h",
+  "$prj_root/public/textra/textra_color.h",
+  "$prj_root/public/textra/textra.h",
+  "$prj_root/public/textra/textra_backend.h",
+  "$prj_root/public/textra/textra_canvas.h",
+  "$prj_root/public/textra/textra_path.h",
+  "$prj_root/public/textra/textra_paint.h",
+  "$prj_root/public/textra/textra_font_manager.h",
+  "$prj_root/public/textra/textra_typeface.h",
+  "$prj_root/public/textra/textra_common.h",
+  "$prj_root/public/textra/textra_font.h",
+  "$prj_root/public/textra/textra_font_descriptor.h",
+  "$prj_root/public/textra/textra_gradient.h",
+  "$prj_root/public/textra/textra_layout_drawer.h",
+  "$prj_root/public/textra/textra_layout_page_listener.h",
+  "$prj_root/public/textra/textra_layout_region.h",
+  "$prj_root/public/textra/textra_paragraph.h",
+  "$prj_root/public/textra/textra_paragraph_style.h",
+  "$prj_root/public/textra/textra_platform.h",
+  "$prj_root/public/textra/textra_run_delegate.h",
+  "$prj_root/public/textra/textra_style.h",
+  "$prj_root/public/textra/textra_text_context.h",
+  "$prj_root/public/textra/textra_text_layout.h",
+  "$prj_root/public/textra/textra_text_line.h",
+  "$prj_root/public/textra/textra_types.h",
 ]
 
 source_set("textlayout") {
@@ -237,25 +215,40 @@ source_set("textlayout") {
     deps += [ ":bidi" ]
   }
 
+  sources += [
+    "$prj_root/src/textlayout/font_descriptor_internal.h",
+    "$prj_root/src/textlayout/icu_wrapper.h",
+    "$prj_root/src/textlayout/layout_drawer.h",
+    "$prj_root/src/textlayout/layout_region.h",
+    "$prj_root/src/textlayout/paragraph.h",
+    "$prj_root/src/textlayout/text_layout.h",
+    "$prj_root/src/textlayout/text_line.h",
+  ]
   sources += textlayout_public_headers
   sources += [
-    "$prj_root/src/ports/platform_helper.cc",
+    "$prj_root/src/ports/platform_helper.c",
+    "$prj_root/src/ports/platform_helper.h",
     "$prj_root/src/ports/rendering_backend_internal.h",
+    "$prj_root/src/textlayout/backend_resources.h",
     "$prj_root/src/textlayout/dominate_baseline.cc",
     "$prj_root/src/textlayout/dominate_baseline.h",
-    "$prj_root/src/textlayout/font_info.cc",
     "$prj_root/src/textlayout/fontmgr_collection.cc",
+    "$prj_root/src/textlayout/fontmgr_collection.h",
     "$prj_root/src/textlayout/internal/boundary_analyst.cc",
     "$prj_root/src/textlayout/internal/boundary_analyst.h",
     "$prj_root/src/textlayout/internal/justify_analyst.cc",
     "$prj_root/src/textlayout/internal/justify_analyst.h",
     "$prj_root/src/textlayout/internal/line_range.h",
     "$prj_root/src/textlayout/internal/run_range.h",
+    "$prj_root/src/textlayout/layout_definition.h",
     "$prj_root/src/textlayout/layout_drawer.cc",
+    "$prj_root/src/textlayout/layout_drawer_listener.h",
     "$prj_root/src/textlayout/layout_measurer.cc",
     "$prj_root/src/textlayout/layout_measurer.h",
+    "$prj_root/src/textlayout/layout_page_listener.h",
     "$prj_root/src/textlayout/layout_position.h",
     "$prj_root/src/textlayout/layout_region.cc",
+    "$prj_root/src/textlayout/macro.h",
     "$prj_root/src/textlayout/paragraph_impl.cc",
     "$prj_root/src/textlayout/paragraph_impl.h",
     "$prj_root/src/textlayout/run/base_run.cc",
@@ -264,16 +257,14 @@ source_set("textlayout") {
     "$prj_root/src/textlayout/run/layout_metrics.h",
     "$prj_root/src/textlayout/run/object_run.h",
     "$prj_root/src/textlayout/shape_cache.h",
+    "$prj_root/src/textlayout/shape_style.h",
     "$prj_root/src/textlayout/single_line_paragraph_impl.h",
-    "$prj_root/src/textlayout/style/gradient.cc",
-    "$prj_root/src/textlayout/style/host_paint.h",
-    "$prj_root/src/textlayout/style/paragraph_style_impl.cc",
-    "$prj_root/src/textlayout/style/paragraph_style_impl.h",
-    "$prj_root/src/textlayout/style/style_impl.cc",
-    "$prj_root/src/textlayout/style/style_impl.h",
+    "$prj_root/src/textlayout/style/paragraph_style.cc",
+    "$prj_root/src/textlayout/style/paragraph_style.h",
+    "$prj_root/src/textlayout/style/style.cc",
+    "$prj_root/src/textlayout/style/style.h",
     "$prj_root/src/textlayout/style/style_manager.cc",
     "$prj_root/src/textlayout/style/style_manager.h",
-    "$prj_root/src/textlayout/style/tt_color.cc",
     "$prj_root/src/textlayout/style_attributes.h",
     "$prj_root/src/textlayout/text_layout.cc",
     "$prj_root/src/textlayout/text_layout_impl.cc",
@@ -282,8 +273,6 @@ source_set("textlayout") {
     "$prj_root/src/textlayout/text_line_impl.h",
     "$prj_root/src/textlayout/tt_shaper.cc",
     "$prj_root/src/textlayout/tt_shaper.h",
-    "$prj_root/src/textlayout/tttext_context_impl.cc",
-    "$prj_root/src/textlayout/tttext_context_impl.h",
     "$prj_root/src/textlayout/utils/float_comparison.h",
     "$prj_root/src/textlayout/utils/grapheme_utils.h",
     "$prj_root/src/textlayout/utils/log_util.h",
@@ -457,7 +446,6 @@ source_set("skshaper") {
   }
 
   sources += [
-    "$prj_root/src/ports/shaper/skshaper/font.h",
     "$prj_root/src/ports/shaper/skshaper/one_line_shaper.cc",
     "$prj_root/src/ports/shaper/skshaper/one_line_shaper.h",
     "$prj_root/src/ports/shaper/skshaper/run.cc",
@@ -526,13 +514,17 @@ source_set("native_platform") {
     "-fobjc-arc",
     "-Wno-error=deprecated-declarations",
   ]
-  sources = [ "ports/native/native_helpers.h" ]
+  sources = [
+    "ports/native/android_runtime.cc",
+    "ports/native/native_helpers.h",
+  ]
   deps = []
   if (enable_javashaper) {
     deps += [ ":javashaper" ]
     sources += [
       "ports/native/android.cc",
       "ports/native/java/buffer_output_stream.h",
+      "ports/native/java/canvas_op.h",
       "ports/native/java/java_canvas_helper.h",
     ]
   }
@@ -596,13 +588,51 @@ source_set("native_platform") {
 source_set("backend") {
   defines = [ "TEXTRA_CAPI_BUILD" ]
   configs += [ ":textlayout_internal" ]
+
+  # The C platform selector uses the same backend configuration as SDK ports.
+  if (enable_javashaper) {
+    configs += [ ":javashaper_public" ]
+  }
+  if (enable_ctshaper) {
+    configs += [ ":ctshaper_public" ]
+  }
+  if (enable_harmony) {
+    configs += [ ":harmony_public" ]
+  }
+  if (enable_lvglshaper) {
+    configs += [ ":lvgl_public" ]
+  }
   cflags_cc = [ "-fno-exceptions" ]
   sources = [
-    "capi/textra_backend_adapters.h",
-    "capi/textra_callback_utils.h",
-    "capi/textra_canvas.cc",
-    "capi/textra_font_manager.cc",
-    "capi/textra_typeface.cc",
+    "capi/font_manager_cache.cc",
+    "capi/font_manager_cache.h",
+    "capi/font_manager_cache_internal.h",
+    "capi/textra_canvas.c",
+    "capi/textra_canvas_internal.h",
+    "capi/textra_color.c",
+    "capi/textra_font.c",
+    "capi/textra_font_descriptor.c",
+    "capi/textra_font_descriptor_internal.h",
+    "capi/textra_font_internal.h",
+    "capi/textra_font_manager.c",
+    "capi/textra_font_manager_internal.h",
+    "capi/textra_font_resources.c",
+    "capi/textra_gradient.c",
+    "capi/textra_gradient_internal.h",
+    "capi/textra_host_paint.c",
+    "capi/textra_paint.c",
+    "capi/textra_paint_internal.h",
+    "capi/textra_paragraph_style.c",
+    "capi/textra_paragraph_style_internal.h",
+    "capi/textra_shape_style.c",
+    "capi/textra_shape_style_internal.h",
+    "capi/textra_struct_utils.h",
+    "capi/textra_style.c",
+    "capi/textra_style_internal.h",
+    "capi/textra_text_context.c",
+    "capi/textra_text_context_internal.h",
+    "capi/textra_typeface.c",
+    "capi/textra_typeface_internal.h",
   ]
 }
 
@@ -628,22 +658,16 @@ source_set("capi") {
     "-fobjc-arc",
   ]
   sources = [
-    "capi/textra_android_runtime.cc",
     "capi/textra_callback_adapters.cc",
-    "capi/textra_callbacks.cc",
-    "capi/textra_canvas_operations.cc",
+    "capi/textra_callbacks.c",
     "capi/textra_canvas_proxy.h",
     "capi/textra_common.cc",
     "capi/textra_drawer.cc",
     "capi/textra_enum_checks.h",
-    "capi/textra_font.cc",
-    "capi/textra_gradient.cc",
     "capi/textra_internal.h",
     "capi/textra_layout.cc",
     "capi/textra_paragraph.cc",
-    "capi/textra_paragraph_style.cc",
     "capi/textra_platform_internal.h",
-    "capi/textra_style.cc",
     "capi/textra_support.cc",
   ]
 }

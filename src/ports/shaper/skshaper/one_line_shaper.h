@@ -33,8 +33,6 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #ifndef SRC_PORTS_SHAPER_SKSHAPER_ONE_LINE_SHAPER_H_
 #define SRC_PORTS_SHAPER_SKSHAPER_ONE_LINE_SHAPER_H_
 
-#include <textra/fontmgr_collection.h>
-
 #include <deque>
 #include <functional>
 #include <memory>
@@ -45,8 +43,9 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 #include <utility>
 #include <vector>
 
-#include "src/ports/shaper/skshaper/font.h"
 #include "src/ports/shaper/skshaper/sk_shaper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/utils/tt_range.h"
 
@@ -97,7 +96,7 @@ class OneLineShaper : public SkShaper::RunHandler {
  private:
   enum class FontVisit { kRequested, kPreselect, kEmojiFallback };
   using TypefaceVisitor = std::function<Resolved(
-      std::shared_ptr<ITypefaceHelper> typeface, FontVisit visit)>;
+      std::shared_ptr<Typeface> typeface, FontVisit visit)>;
   void matchResolvedFonts(const ShapeStyle& textStyle,
                           const TypefaceVisitor& visitor);
   void finish(TextRange text);
@@ -141,17 +140,17 @@ class OneLineShaper : public SkShaper::RunHandler {
   struct FontKey {
     FontKey() {}
 
-    FontKey(Unichar unicode, FontStyle fontStyle, std::string locale)
+    FontKey(Unichar unicode, textra_font_style_t fontStyle, std::string locale)
         : fUnicode(unicode), fFontStyle(fontStyle), fLocale(locale) {}
     Unichar fUnicode;
-    FontStyle fFontStyle;
+    textra_font_style_t fFontStyle;
     std::string fLocale;
 
     bool operator==(const FontKey& other) const;
 
     size_t operator()(const FontKey& key) const;
   };
-  std::unordered_map<FontKey, std::shared_ptr<ITypefaceHelper>, FontKey>
+  std::unordered_map<FontKey, std::shared_ptr<Typeface>, FontKey>
       fFallbackFonts;
   std::mutex fFallbackFontsMutex;
 };

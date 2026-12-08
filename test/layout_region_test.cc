@@ -4,9 +4,9 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <textra/layout_definition.h>
-#include <textra/layout_region.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/layout_region.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include <memory>
 
@@ -42,7 +42,7 @@ TEST(LayoutRegionTest, GetLineCount) {
   auto line = std::make_unique<TextLineImpl>(&paragraph, region.get(),
                                              LayoutPosition{0, 0});
   line->SetLayouted();
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   region->AddLine(std::move(line), context);
   EXPECT_EQ(region->GetLineCount(), 1u);
 }
@@ -58,6 +58,6 @@ TEST(LayoutRegionTest, AddLineNotifiesListener) {
   line->SetLayouted();
 
   EXPECT_CALL(listener, OnLineLayouted(region.get(), 0, _, _, _)).Times(1);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   region->AddLine(std::move(line), context);
 }

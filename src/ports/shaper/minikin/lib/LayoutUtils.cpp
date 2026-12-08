@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "LayoutUtils.h"
+#include "src/ports/shaper/minikin/lib/LayoutUtils.h"
 
 namespace minikin {
 

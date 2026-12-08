@@ -13,6 +13,10 @@
 #include <cstring>
 #include <vector>
 
+#include "src/textlayout/backend_resources.h"
+#include "test/capi/backend_operations_test_support.h"
+#include "test/capi/typeface_operations_test_support.h"
+
 // Exercise the prebuilt C++ ABI through Textra's font and painter wrappers.
 int main(int argc, char** argv) {
   if (argc != 3) return 1;
@@ -20,23 +24,26 @@ int main(int argc, char** argv) {
   if (!manager) return 2;
   auto native = manager->makeFromFile(argv[1]);
   if (!native) return 3;
-  tttext::SkiaTypefaceHelper face(native);
+  auto face = tttext::CreateSkiaTypeface(native);
   native.reset();
-  auto glyph = face.UnicharToGlyph('A');
-  if (!glyph || face.GetHorizontalAdvance(glyph, 24) <= 0) return 4;
+  auto glyph = textra_typeface_unichar_to_glyph(face.get(), 'A', 0);
+  if (!glyph ||
+      textra_typeface_get_horizontal_advance(face.get(), glyph, 24) <= 0)
+    return 4;
   SkBitmap bitmap;
   if (!bitmap.tryAllocPixels(SkImageInfo::MakeN32Premul(128, 64))) return 5;
   SkCanvas canvas(bitmap);
-  SkiaCanvasHelper helper(&canvas);
-  auto paint = helper.CreatePainter();
+  auto helper = ttoffice::tttext::CreateSkiaCanvas(&canvas);
+  auto paint = std::make_unique<textra_paint_t>();
   paint->SetTextSize(24);
-  paint->SetFillColor(tttext::TTColor::BLACK);
+  paint->SetFillColor(TEXTRA_COLOR_BLACK);
   const auto bytes = bitmap.computeByteSize();
   std::vector<unsigned char> first(bytes);
   for (int pass = 0; pass < 2; ++pass) {
     canvas.clear(SK_ColorWHITE);
     float x = 0, y = 0;
-    helper.DrawGlyphs(&face, 1, &glyph, "A", 1, 4, 32, &x, &y, paint.get());
+    ttoffice::tttext::TestCanvasDrawGlyphs(helper.get(), face.get(), 1, &glyph,
+                                           "A", 1, 4, 32, &x, &y, paint.get());
     if (!pass) {
       bool ink = false;
       for (int row = 0; row < bitmap.height(); ++row)

@@ -4,8 +4,7 @@
 
 #ifndef I_DOCUMENT_VIEW_H
 #define I_DOCUMENT_VIEW_H
-#include <textra/i_canvas_helper.h>
-#include <textra/layout_definition.h>
+#include <textra/textra.h>
 
 #include <cstdint>
 
@@ -16,11 +15,11 @@ class IDocumentView {
 
  public:
   virtual int32_t OnLayout(float width, float height,
-                           tttext::LayoutMode width_mode,
-                           tttext::LayoutMode height_mode) {
+                           textra_layout_mode_t width_mode,
+                           textra_layout_mode_t height_mode) {
     return 0;
   }
-  virtual int32_t OnDraw(tttext::ICanvasHelper& helper) { return 0; }
+  virtual int32_t OnDraw(textra_canvas_t& helper) { return 0; }
 
  public:
   void SetDensity(float density) { density_ = density; }

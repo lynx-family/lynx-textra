@@ -9,36 +9,10 @@
 #include "src/ports/native/native_helpers.h"
 #include "src/ports/shaper/java/java_utils.h"
 
-namespace ttoffice {
-namespace tttext {
-namespace native {
+using namespace ttoffice::tttext;
 namespace {
 // Only target binding and replay are added. Every drawing operation uses the
 // original C++ command writer and original Java decoder unchanged.
-class NativeJavaCanvas final : public JavaCanvasHelper {
- public:
-  NativeJavaCanvas(JNIEnv* env, jobject target, jobject decoder,
-                   jmethodID replay, std::shared_ptr<JavaFontManager> manager)
-      : target_(env, target),
-        decoder_(env, decoder),
-        replay_(replay),
-        manager_(std::move(manager)) {}
-  void StartPaint() override { ClearBuffer(); }
-  void EndPaint() override {
-    auto* env = TTTextJNIProxy::GetCurrentJNIEnv();
-    if (!env) return;
-    auto bytes = CopyBufferToJava(env, nullptr);
-    if (bytes && !env->ExceptionCheck())
-      env->CallVoidMethod(decoder_.get(), replay_, target_.get(), bytes);
-    if (bytes) env->DeleteLocalRef(bytes);
-    ClearException(env);
-  }
-
- private:
-  ScopedGlobalRef target_, decoder_;
-  jmethodID replay_;
-  std::shared_ptr<JavaFontManager> manager_;
-};
 
 // Resolve through the original manager's class loader, including attached
 // native threads where FindClass cannot see application classes directly.
@@ -81,40 +55,47 @@ jclass CanvasClass(JNIEnv* env, jobject manager) {
 }
 }  // namespace
 
-FontManagerRef AndroidFontManager() {
-  return TTTextJNIProxy::GetInstance().GetDefaultFontManager();
+textra_font_manager_t* NativeAndroidFontManager(void) {
+  auto resource = WrapJavaFontManager(
+      TTTextJNIProxy::GetInstance().GetDefaultFontManager());
+  return resource.release();
 }
-std::unique_ptr<ICanvasHelper> AndroidCanvas(void* target,
-                                             const FontManagerRef& fonts) {
-  auto manager = std::static_pointer_cast<JavaFontManager>(
-      fonts ? fonts : AndroidFontManager());
+textra_canvas_t NativeAndroidCanvas(void* target,
+                                    textra_font_manager_t* fonts) {
+  auto manager = GetJavaFontManagerState(fonts);
   auto* env = TTTextJNIProxy::GetCurrentJNIEnv();
-  if (!manager || !env || !target) return nullptr;
-  auto cls = CanvasClass(env, manager->GetInstance());
-  if (!cls) return nullptr;
+  if (!manager || !env || !target) return {};
+  auto cls = CanvasClass(env, JavaFontManagerGetInstance(manager.get()));
+  if (!cls) return {};
   auto init =
       env->GetMethodID(cls, "<init>", "(Lcom/lynx/textra/JavaFontManager;)V");
   auto replay =
       env->GetMethodID(cls, "drawBuffer", "(Landroid/graphics/Canvas;[B)V");
-  auto decoder = init && replay && !env->ExceptionCheck()
-                     ? env->NewObject(cls, init, manager->GetInstance())
-                     : nullptr;
+  auto decoder =
+      init && replay && !env->ExceptionCheck()
+          ? env->NewObject(cls, init, JavaFontManagerGetInstance(manager.get()))
+          : nullptr;
   env->DeleteLocalRef(cls);
   if (ClearException(env) || !decoder) {
     if (decoder) env->DeleteLocalRef(decoder);
-    return nullptr;
+    return {};
   }
-  auto result = std::make_unique<NativeJavaCanvas>(
-      env, static_cast<jobject>(target), decoder, replay, manager);
+  auto result = java_canvas::MakeCanvas(env, static_cast<jobject>(target),
+                                        decoder, replay, manager);
   env->DeleteLocalRef(decoder);
-  if (ClearException(env)) return nullptr;
+  if (ClearException(env)) {
+    if (auto destroy = TEXTRA_CANVAS_CALLBACK(&result, destroy))
+      destroy(result.native_canvas);
+    return {};
+  }
   return result;
 }
-TypefaceRef AndroidTypeface(const void* font, const FontManagerRef& fonts) {
-  auto manager = std::static_pointer_cast<JavaFontManager>(fonts);
+textra_typeface_t* NativeAndroidTypeface(const void* font,
+                                         textra_font_manager_t* fonts) {
+  auto manager = GetJavaFontManagerState(fonts);
   auto* env = TTTextJNIProxy::GetCurrentJNIEnv();
   if (!env || !manager || !font) return nullptr;
-  auto cls = env->GetObjectClass(manager->GetInstance());
+  auto cls = env->GetObjectClass(JavaFontManagerGetInstance(manager.get()));
   auto register_font =
       env->GetMethodID(cls, "CreateOrRegisterTypeface",
                        "(Landroid/graphics/Typeface;Ljava/lang/String;IZ)Lcom/"
@@ -123,12 +104,13 @@ TypefaceRef AndroidTypeface(const void* font, const FontManagerRef& fonts) {
   auto family =
       std::string("__textra_native_") + std::to_string(next_font.fetch_add(1));
   auto name = env->NewStringUTF(family.c_str());
-  auto instance = register_font && name && !env->ExceptionCheck()
-                      ? env->CallObjectMethod(
-                            manager->GetInstance(), register_font,
-                            static_cast<jobject>(const_cast<void*>(font)), name,
-                            FontStyle::Normal().GetWeight(), JNI_FALSE)
-                      : nullptr;
+  auto instance =
+      register_font && name && !env->ExceptionCheck()
+          ? env->CallObjectMethod(
+                JavaFontManagerGetInstance(manager.get()), register_font,
+                static_cast<jobject>(const_cast<void*>(font)), name,
+                textra_font_style_t{400, 5, 0}.weight, JNI_FALSE)
+          : nullptr;
   if (name) env->DeleteLocalRef(name);
   env->DeleteLocalRef(cls);
   if (ClearException(env) || !instance) {
@@ -141,10 +123,10 @@ TypefaceRef AndroidTypeface(const void* font, const FontManagerRef& fonts) {
   env->DeleteLocalRef(face_class);
   env->DeleteLocalRef(instance);
   if (ClearException(env) || !value) return nullptr;
-  FontDescriptor descriptor;
-  descriptor.platform_font_ = static_cast<uint64_t>(value);
-  return manager->matchTypeface(descriptor);
+  FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  descriptor.platform_font = static_cast<uint64_t>(value);
+  auto resource =
+      WrapJavaTypeface(JavaFontManagermatchTypeface(manager.get(), descriptor));
+  textra_typeface_ref(resource.get());
+  return resource.get();
 }
-}  // namespace native
-}  // namespace tttext
-}  // namespace ttoffice

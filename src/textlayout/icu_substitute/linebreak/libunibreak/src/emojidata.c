@@ -2,7 +2,7 @@
 # emoji-data-14.0.0.txt
 # Date: 2021-08-26, 17:22:22 GMT
 */
-#include "emojidef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/emojidef.h"
 
 static const struct ExtendedPictograpic ep_prop[] = {
 	{0x00A9, 0x00A9},

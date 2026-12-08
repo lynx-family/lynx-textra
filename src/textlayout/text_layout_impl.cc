@@ -4,7 +4,7 @@
 
 #include "src/textlayout/text_layout_impl.h"
 
-#include <textra/tttext_context.h>
+#include "src/capi/textra_text_context_internal.h"
 
 #include <algorithm>
 #include <array>
@@ -13,29 +13,48 @@
 #include <utility>
 #include <vector>
 
+#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/layout_measurer.h"
 #include "src/textlayout/style/style_manager.h"
 #include "src/textlayout/text_line_impl.h"
 #include "src/textlayout/tt_shaper.h"
-#include "src/textlayout/tttext_context_impl.h"
+#include "src/capi/textra_text_context_internal.h"
 
 namespace ttoffice {
 namespace tttext {
 namespace {
-std::array<float, 4> GetCachedCharBounds(const TypefaceRef& font, GlyphID glyph,
-                                         float font_size) {
+std::array<float, 4> GetCachedCharBounds(const FontRef& source_font,
+                                         GlyphID glyph, float font_size,
+                                         FontManager* manager) {
   using Key = std::tuple<TypefaceRef, GlyphID, float>;
   static thread_local std::map<Key, std::array<float, 4>> cache;
-  auto [iter, inserted] = cache.try_emplace(Key{font, glyph, font_size});
+  auto [iter, inserted] = cache.try_emplace(Key{
+      TypefaceRef(source_font, source_font ? source_font->typeface : nullptr),
+      glyph, font_size});
   if (inserted) {
-    font->GetWidthBounds(iter->second.data(), &glyph, 1, font_size);
+    {
+      auto font = GetFontAtSize(source_font, font_size, manager);
+      auto* callback_font = font.get();
+      textra_rect_t bounds{};
+      if (callback_font && callback_font->callbacks.width_bounds)
+        callback_font->callbacks.width_bounds(
+            callback_font->userdata, callback_font, &glyph, 1, &bounds);
+      if (!std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+          !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom))
+        bounds = {};
+      auto* callback_output = iter->second.data();
+      callback_output[0] = bounds.left;
+      callback_output[1] = bounds.top;
+      callback_output[2] = bounds.right;
+      callback_output[3] = bounds.bottom;
+    }
     iter->second[2] -= iter->second[0];
     iter->second[3] -= iter->second[1];
   }
   return iter->second;
 }
 
-bool UsesExactTextLineBox(const ParagraphStyleImpl& para_style) {
+bool UsesExactTextLineBox(const ParagraphStyle& para_style) {
   return para_style.GetLineHeightRule() == RulerType::kExact &&
          para_style.GetInlineVerticalAlignmentMode() ==
              InlineVerticalAlignmentMode::kLineBox;
@@ -43,15 +62,15 @@ bool UsesExactTextLineBox(const ParagraphStyleImpl& para_style) {
 }  // namespace
 
 LayoutResult TextLayoutImpl::LayoutEx(Paragraph* i_para, LayoutRegion* page,
-                                      TTTextContext& context,
+                                      textra_text_context_t& context,
                                       TTShaper* shaper) {
   LayoutResult result = LayoutResult::kNormal;
   auto* para = TTDYNAMIC_CAST<ParagraphImpl*>(i_para);
   para->SetShaper(shaper);
   para->TransformLayoutStyleOnlyOnce();
   para->FormatRunList();
-  auto& pos = context.GetPositionRef();
-  if (para->GetParagraphStyleImpl().IsPunctuationCompressionEnabled()) {
+  auto pos = LayoutPosition(context.run_index, context.character_index);
+  if (para->GetParagraphStyle().IsPunctuationCompressionEnabled()) {
     for (auto run_index = pos.GetRunIdx(); run_index < para->GetRunCount();
          ++run_index) {
       auto* run = para->GetRun(run_index);
@@ -65,6 +84,8 @@ LayoutResult TextLayoutImpl::LayoutEx(Paragraph* i_para, LayoutRegion* page,
   while (pos.GetRunIdx() < para->GetRunCount() &&
          result == LayoutResult::kNormal && !page->IsFullFilled()) {
     if (current_line == nullptr) {
+      context.run_index = pos.GetRunIdx();
+      context.character_index = pos.GetCharIdx();
       current_line = ProcessNewLine(para, page, context);
     }
     pos = ProcessBreakableRunList(*para, pos, page, current_line.get(), context,
@@ -78,45 +99,50 @@ LayoutResult TextLayoutImpl::LayoutEx(Paragraph* i_para, LayoutRegion* page,
                result == LayoutResult::kBreakPage ||
                result == LayoutResult::kBreakColumn) {
       if (current_line != nullptr && !current_line->IsEmpty()) {
+        context.run_index = pos.GetRunIdx();
+        context.character_index = pos.GetCharIdx();
         FinishLineLayout(page, std::move(current_line), context, &result);
+        pos = LayoutPosition(context.run_index, context.character_index);
       }
     } else if (result == LayoutResult::kRelayoutPage) {
     }
   }
+  context.run_index = pos.GetRunIdx();
+  context.character_index = pos.GetCharIdx();
   return result;
 }
 
 std::unique_ptr<TextLineImpl> TextLayoutImpl::ProcessNewLine(
-    ParagraphImpl* para, LayoutRegion* page, TTTextContext& context) {
+    ParagraphImpl* para, LayoutRegion* page, textra_text_context_t& context) {
   auto new_line =
-      std::make_unique<TextLineImpl>(para, page, context.GetPositionRef());
+      std::make_unique<TextLineImpl>(para, page, LayoutPosition(context.run_index, context.character_index));
   auto line_top =
-      context.GetLayoutBottom() + ProcessLineGap(page, new_line.get(), context);
+      context.layout_bottom + ProcessLineGap(page, new_line.get(), context);
   new_line->Initialize(line_top);
   return new_line;
 }
 float TextLayoutImpl::ProcessLineGap(LayoutRegion* page, TextLine* line,
-                                     TTTextContext& context) {
-  if (page->IsEmpty() && context.IsSkipSpacingBeforeFirstLine()) return 0;
+                                     textra_text_context_t& context) {
+  if (page->IsEmpty() && context.features.values[1]) return 0;
   float last_line_spacing = 0;
   if (!page->IsEmpty()) {
     auto* last_paragraph = TTDYNAMIC_CAST<ParagraphImpl*>(
         page->GetLine(page->GetLineCount() - 1)->GetParagraph());
     last_line_spacing =
-        last_paragraph->GetParagraphStyleImpl().GetLineSpaceAfterPx();
+        last_paragraph->GetParagraphStyle().GetLineSpaceAfterPx();
   }
   auto* paragraph = TTDYNAMIC_CAST<ParagraphImpl*>(line->GetParagraph());
-  return paragraph->GetParagraphStyleImpl().GetLineSpaceBeforePx() +
+  return paragraph->GetParagraphStyle().GetLineSpaceBeforePx() +
          last_line_spacing;
 }
 void TextLayoutImpl::FinishLineLayout(LayoutRegion* page,
                                       std::unique_ptr<TextLineImpl> line,
-                                      TTTextContext& context,
+                                      textra_text_context_t& context,
                                       LayoutResult* result) {
   line->SetLayouted();
-  auto& pos = context.GetPositionRef();
+  auto pos = LayoutPosition(context.run_index, context.character_index);
   line->CreateDrawerPiece();
-  if (context.GetImpl().IsTrimLineTailSpace()) {
+  if (context.features.values[2]) {
     line->TrimTailSpace();
   }
   line->ApplyAlignment();
@@ -128,13 +154,13 @@ void TextLayoutImpl::FinishLineLayout(LayoutRegion* page,
   bool break_page = true;
   bool keep_line = true;
   if (page->GetLineCount() + 1 >=
-      line->GetParagraph()->GetParagraphStyleImpl().GetMaxLines()) {
+      line->GetParagraph()->GetParagraphStyle().GetMaxLines()) {
     page->SetExceededMaxLines(line->GetEndLayoutPosition().GetRunIdx() <
                               line->GetParagraph()->GetRunCount());
   } else if (FloatsLargerOrEqual(page->GetPageHeight(), layouted_height)) {
     break_page = false;
   } else if (FloatsLarger(page->GetPageHeight(), line->GetLineTop()) &&
-             context.IsLastLineCanOverflow()) {
+             context.features.values[0]) {
   } else {
     keep_line = false;
   }
@@ -142,10 +168,12 @@ void TextLayoutImpl::FinishLineLayout(LayoutRegion* page,
   TTASSERT(keep_line || break_page);
   auto* current_line = line.get();
   if (keep_line) {
-    context.SetLayoutBottom(line->GetLineBottom());
+    context.layout_bottom = line->GetLineBottom();
     *result = page->AddLine(std::move(line), context);
   } else {
     pos.Update(line->GetStartLayoutPosition());
+    context.run_index = pos.GetRunIdx();
+    context.character_index = pos.GetCharIdx();
   }
   if (break_page) {
     page->SetFullFilled(true);
@@ -167,7 +195,7 @@ LayoutPosition TextLayoutImpl::ProcessSpecialRun(const ParagraphImpl& paragraph,
                                                  const LayoutPosition& position,
                                                  LayoutRegion* page,
                                                  TextLine* line,
-                                                 TTTextContext& context,
+                                                 textra_text_context_t& context,
                                                  LayoutResult* result) {
   auto pos = position;
   auto* run = paragraph.GetRun(pos.GetRunIdx());
@@ -176,7 +204,7 @@ LayoutPosition TextLayoutImpl::ProcessSpecialRun(const ParagraphImpl& paragraph,
 }
 LayoutPosition TextLayoutImpl::ProcessBreakableRunList(
     const ParagraphImpl& paragraph, const LayoutPosition& position,
-    LayoutRegion* page, TextLineImpl* line, TTTextContext& context,
+    LayoutRegion* page, TextLineImpl* line, textra_text_context_t& context,
     LayoutResult* result) {
   TTASSERT(!line->IsLayouted());
   auto pos =
@@ -184,7 +212,7 @@ LayoutPosition TextLayoutImpl::ProcessBreakableRunList(
   const bool line_completed =
       *result == LayoutResult::kNormal || *result == LayoutResult::kBreakLine;
   if (line_completed &&
-      paragraph.GetParagraphStyleImpl().IsPunctuationCompressionEnabled()) {
+      paragraph.GetParagraphStyle().IsPunctuationCompressionEnabled()) {
     if (UpdatePunctuationCompression(line) ||
         UpdateLineEndPunctuation(line, pos)) {
       *result = LayoutResult::kRelayoutLine;
@@ -199,16 +227,19 @@ float TextLayoutImpl::CalculatePunctuationCompression(
   if (config.type == PunctuationType::kNone) {
     return 0;
   }
-  const auto& style = paragraph.GetParagraphStyleImpl();
+  const auto& style = paragraph.GetParagraphStyle();
   const auto type = config.type;
   const auto& shape_result = run.shape_result_;
   const auto glyph_index = shape_result.CharToGlyph(0);
-  const auto& font = shape_result.Font(glyph_index);
+  const auto& source_font = shape_result.Font(glyph_index);
   const auto font_size = run.GetLayoutStyle().GetScaledTextSize();
   const auto bounds =
-      GetCachedCharBounds(font, shape_result.Glyphs(glyph_index), font_size);
-  const auto skew_extra = run.GetSkewExtraWidth() * bounds[1] /
-                          font->GetFontInfo(font_size).GetAscent();
+      GetCachedCharBounds(source_font, shape_result.Glyphs(glyph_index),
+                          font_size, paragraph.GetFontManager());
+  const auto font =
+      GetFontAtSize(source_font, font_size, paragraph.GetFontManager());
+  const auto* metrics = textra_font_get_metrics(font.get());
+  const auto skew_extra = run.GetSkewExtraWidth() * bounds[1] / metrics->ascent;
   const auto left = bounds[0] - std::max(0.f, skew_extra);
   const auto right = bounds[0] + bounds[2] + std::max(0.f, -skew_extra);
   const auto max_left_compression = std::max(0.f, left);
@@ -272,7 +303,7 @@ bool TextLayoutImpl::UpdatePunctuationCompression(TextLineImpl* line) {
       TTASSERT(run == range_run);
       const bool line_start = index == 0;
       const auto* config =
-          paragraph->GetParagraphStyleImpl().FindPunctuationCompressConfig(
+          paragraph->GetParagraphStyle().FindPunctuationCompressConfig(
               paragraph->GetContent().GetUnicode(run->GetStartCharPos()));
       TTASSERT(config != nullptr);
       // Apply ordinary compression here; defer line-end compression.
@@ -291,7 +322,7 @@ void TextLayoutImpl::SetPunctuationCompression(BaseRun* run,
                                                float compression) {
   const auto* paragraph = run->GetParagraph();
   const auto* config =
-      paragraph->GetParagraphStyleImpl().FindPunctuationCompressConfig(
+      paragraph->GetParagraphStyle().FindPunctuationCompressConfig(
           paragraph->GetContent().GetUnicode(run->GetStartCharPos()));
   TTASSERT(config != nullptr);
   float draw_offset = 0;
@@ -306,7 +337,7 @@ void TextLayoutImpl::SetPunctuationCompression(BaseRun* run,
 bool TextLayoutImpl::UpdateLineEndPunctuation(TextLineImpl* line,
                                               const LayoutPosition& pos) {
   auto* paragraph = line->paragraph_;
-  const auto& style = paragraph->GetParagraphStyleImpl();
+  const auto& style = paragraph->GetParagraphStyle();
   auto calculate = [&](BaseRun* run, bool start, bool end) {
     const auto* config = style.FindPunctuationCompressConfig(
         paragraph->GetContent().GetUnicode(run->GetStartCharPos()));
@@ -378,7 +409,7 @@ bool TextLayoutImpl::CheckLineNeedRelayout(LayoutRegion* region,
 }
 LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
     const ParagraphImpl& paragraph, const LayoutPosition& position,
-    TextLineImpl* line, LayoutRegion* region, TTTextContext& context,
+    TextLineImpl* line, LayoutRegion* region, textra_text_context_t& context,
     LayoutResult* result) {
   auto pos = position;
   *result = LayoutResult::kNormal;
@@ -411,8 +442,8 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
     // break at default breakable position if not the last line, otherwise
     // break at any position.
     bool is_last_line = region->GetLineCount() + 1 >=
-                        paragraph.GetParagraphStyleImpl().GetMaxLines();
-    auto& style = paragraph.GetParagraphStyleImpl();
+                        paragraph.GetParagraphStyle().GetMaxLines();
+    auto& style = paragraph.GetParagraphStyle();
     bool has_ellipsis =
         !style.GetEllipsis().empty() || style.GetEllipsisDelegate() != nullptr;
     auto line_break_pos =
@@ -482,7 +513,7 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
     // Force Layout
     break_pos =
         ForceBreakWord(paragraph, pos, greedy_break_pos,
-                       paragraph.GetParagraphStyleImpl().GetOverflowWrap());
+                       paragraph.GetParagraphStyle().GetOverflowWrap());
     TTASSERT(break_pos > pos);
   }
 
@@ -511,7 +542,7 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
 float TextLayoutImpl::TryAddRun(LayoutMetrics line_metrics,
                                 const BaseRun* run) {
   auto paragraph = run->GetParagraph();
-  auto& para_style = paragraph->GetParagraphStyleImpl();
+  auto& para_style = paragraph->GetParagraphStyle();
   if (para_style.GetLineHeightRule() == RulerType::kExact) {
     return para_style.GetLineHeightInPx();
   }
@@ -538,7 +569,7 @@ float TextLayoutImpl::AddWordListToRunRange(LineRange* range,
                                             const LayoutPosition& end_pos,
                                             LayoutMetrics* metrics) {
   const bool use_exact_text_line_box =
-      UsesExactTextLineBox(paragraph.GetParagraphStyleImpl());
+      UsesExactTextLineBox(paragraph.GetParagraphStyle());
   float max_desired_height = LAYOUT_MIN_UNITS;
   for (auto pos = start_pos; pos < end_pos; pos.NextRun()) {
     auto* run = paragraph.GetRun(pos.GetRunIdx());

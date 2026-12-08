@@ -2,9 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/paragraph_style.h>
+#include "src/textlayout/style/paragraph_style.h"
 #include <textra/platform/skity/skity_canvas_helper.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/text_layout.h"
 
 #include <cmath>
 #include <memory>
@@ -12,6 +12,8 @@
 
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
 #include "gtest/gtest.h"
+#include "src/textlayout/backend_resources.h"
+#include "test/capi/backend_operations_test_support.h"
 #include "test/test_utils.h"
 
 // Image-based test that runs a subset of the tests in paragraph_test.h that are
@@ -35,9 +37,9 @@ class ParagraphImageTest : public ::testing::Test {
                          skity::ColorType::kRGBA);
     auto canvas = skity::Canvas::MakeSoftwareCanvas(&bitmap);
     canvas->DrawColor(skity::Color_WHITE);
-    SkityCanvasHelper canvas_helper(canvas.get());
+    auto canvas_helper = CreateSkityCanvas(canvas.get());
 
-    (&test->*func_ptr)(&canvas_helper, test.test_width);
+    (&test->*func_ptr)(canvas_helper.get(), test.test_width);
     ASSERT_TRUE(textra_demo::WriteSkityPng(bitmap, out_file_name));
   }
 
@@ -101,18 +103,37 @@ class ParagraphImageTest : public ::testing::Test {
   }
   void TestFontCollection() {
     auto manager = TestUtils::getFontmgrCollection().GetDefaultFontManager();
-    const auto default_face =
-        manager->matchFamilyStyle("NotoSansCJK", FontStyle::Normal());
-    const auto asset_face =
-        manager->matchFamilyStyle("Inter", FontStyle::Normal());
+    const auto default_face = ([&] {
+      auto* source = manager.get();
+      const auto font_style = textra_font_style_t{400, 5, 0};
+      const textra_font_style_t style{
+          font_style.weight, font_style.width, font_style.slant};
+      void* face = nullptr;
+      auto status = source->callbacks.match_family_style(
+          source->userdata, source->native_manager, "NotoSansCJK", &style,
+          &face);
+      return ttoffice::tttext::AdoptTypefaceRef(
+          textra_font_manager_adopt_typeface(source, face, status));
+    }());
+    const auto asset_face = ([&] {
+      auto* source = manager.get();
+      const auto font_style = textra_font_style_t{400, 5, 0};
+      const textra_font_style_t style{
+          font_style.weight, font_style.width, font_style.slant};
+      void* face = nullptr;
+      auto status = source->callbacks.match_family_style(
+          source->userdata, source->native_manager, "Inter", &style, &face);
+      return ttoffice::tttext::AdoptTypefaceRef(
+          textra_font_manager_adopt_typeface(source, face, status));
+    }());
     ASSERT_NE(default_face, nullptr);
     ASSERT_NE(asset_face, nullptr);
-    ASSERT_NE(default_face->GetUniqueId(), asset_face->GetUniqueId());
+    ASSERT_NE(default_face->unique_id, asset_face->unique_id);
     // Both managers must provide a real, different face. The old misspelled
     // "Helvetcia" lookup returned null and did not exercise asset replacement.
     FontmgrCollection fonts(
         std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{default_face}));
-    const FontDescriptor descriptor;
+    const FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
     const auto default_faces = fonts.findTypefaces(descriptor);
     ASSERT_FALSE(default_faces.empty());
     EXPECT_EQ(default_faces.front(), default_face);
@@ -190,7 +211,7 @@ class ParagraphImageTest : public ::testing::Test {
     auto layout_text = [&](uint32_t object_color) {
       auto paragraph = std::make_unique<ParagraphImpl>();
       ParagraphStyle paragraph_style;
-      Style text_style;
+      ttoffice::tttext::Style text_style;
       text_style.SetTextSize(kFontSize);
       paragraph_style.SetDefaultStyle(text_style);
       paragraph_style.SetLineHeightInPx(kLineHeight, RulerType::kExact);
@@ -205,11 +226,11 @@ class ParagraphImageTest : public ::testing::Test {
         float GetAscent() const override { return -kObjectSize; }
         float GetDescent() const override { return 0.f; }
         float GetAdvance() const override { return kObjectSize; }
-        void Draw(ICanvasHelper* canvas, float x, float y) override {
-          auto painter = canvas->CreatePainter();
+        void Draw(Canvas* canvas, float x, float y) override {
+          auto painter = std::make_unique<textra_paint_t>();
           painter->SetFillColor(color_);
-          canvas->DrawRect(x, y, x + kObjectSize, y + kObjectSize,
-                           painter.get());
+          TestCanvasDrawRect(canvas, x, y, x + kObjectSize, y + kObjectSize,
+                             painter.get());
         }
 
        private:
@@ -229,12 +250,12 @@ class ParagraphImageTest : public ::testing::Test {
       };
       for (const float baseline_offset :
            {-length_alignment, length_alignment}) {
-        Style length_style = text_style;
+        ttoffice::tttext::Style length_style = text_style;
         length_style.SetBaselineOffset(baseline_offset);
         paragraph->AddShapeRun(
             &length_style, std::make_shared<CaseShape>(object_color), false);
         for (const auto alignment : alignments) {
-          Style object_style = text_style;
+          ttoffice::tttext::Style object_style = text_style;
           object_style.SetVerticalAlignment(alignment);
           paragraph->AddShapeRun(
               &object_style, std::make_shared<CaseShape>(object_color), false);
@@ -242,7 +263,7 @@ class ParagraphImageTest : public ::testing::Test {
       }
       paragraph->AddTextRun(&text_style, "e", 1);
 
-      TTTextContext context;
+      textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
       TextLayout layout(TestUtils::getRealShaper());
       auto region = std::make_unique<LayoutRegion>(kWidth, 300.f);
       layout.Layout(paragraph.get(), region.get(), context);
@@ -259,10 +280,11 @@ class ParagraphImageTest : public ::testing::Test {
         skity::AlphaType::kPremul_AlphaType, skity::ColorType::kRGBA);
     auto canvas = skity::Canvas::MakeSoftwareCanvas(&bitmap);
     canvas->DrawColor(skity::Color_WHITE);
-    SkityCanvasHelper canvas_helper(canvas.get());
-    TestUtils::DrawLayoutRegionOnCanvas(canvas_helper, *image_region);
-    canvas_helper.Translate(0.f, image_height);
-    TestUtils::DrawLayoutRegionOnCanvas(canvas_helper, *view_region);
+    auto canvas_helper = CreateSkityCanvas(canvas.get());
+    TestUtils::DrawLayoutRegionOnCanvas(*canvas_helper, *image_region);
+    ttoffice::tttext::TestCanvasTranslate(canvas_helper.get(), 0.f,
+                                          image_height);
+    TestUtils::DrawLayoutRegionOnCanvas(*canvas_helper, *view_region);
 
     ASSERT_TRUE(textra_demo::WriteSkityPng(bitmap, out_file_name));
   }

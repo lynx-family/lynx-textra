@@ -2,9 +2,9 @@
 // Licensed under the Apache License Version 2.0.
 // Standalone host test: link Skia and a Textra core with HarfBuzz enabled.
 #include <include/core/SkFontMgr.h>
-#include <textra/capi/platform/textra_capi_skia.h>
-#include <textra/capi/textra.h>
 #include <textra/platform/skia/skia_canvas_helper.h>
+#include <textra/platform/textra_capi_skia.h>
+#include <textra/textra.h>
 
 #include <cstdio>
 #include <cstdlib>
@@ -12,6 +12,11 @@
 
 #include "include/core/SkSurface.h"
 #include "include/ports/SkFontMgr_directory.h"
+#include "src/capi/textra_paint_internal.h"
+#include "src/textlayout/backend_resources.h"
+#include "test/capi/backend_operations_test_support.h"
+#include "test/capi/canvas_operations_test_support.h"
+#include "test/capi/typeface_operations_test_support.h"
 #include "test/capi_canvas_test_calls.h"
 #define CHECK(x)                                      \
   do {                                                \
@@ -34,13 +39,12 @@ int main(int argc, char** argv) {
   int userdata = 0;
   textra_canvas_options_t canvas_probe{};
   canvas_probe.struct_size = sizeof(canvas_probe);
+  canvas_probe.delegate_userdata = &userdata;
   canvas_probe.native_canvas = new_surface->getCanvas();
-  canvas_probe.userdata = &userdata;
   OK(textra_skia_canvas_callbacks_initialize(&canvas_probe));
+  CHECK(canvas_probe.delegate_userdata == &userdata);
   CHECK(canvas_probe.native_canvas == new_surface->getCanvas());
-  CHECK(canvas_probe.userdata == &userdata);
-  canvas_probe.callbacks->destroy(canvas_probe.userdata,
-                                  canvas_probe.native_canvas);
+  canvas_probe.callbacks->destroy(canvas_probe.native_canvas);
   new_surface->getCanvas()->clear(0);
   CHECK(manager->unique());
   textra_font_manager_options_t manager_probe{};
@@ -60,6 +64,7 @@ int main(int argc, char** argv) {
   OK(textra_skia_canvas_callbacks_initialize(&co));
   textra_layout_drawer_options_t draw_options{sizeof(draw_options), &co};
   textra_layout_drawer_t* drawer = nullptr;
+  OK(InitializeTestCanvas(draw_options.canvas));
   OK(textra_layout_drawer_create(&draw_options, &drawer));
   auto canvas = drawer->canvas.get();
   textra_typeface_options_t fo{sizeof(fo), TEXTRA_RENDERING_BACKEND_SKIA, 0,
@@ -68,7 +73,7 @@ int main(int argc, char** argv) {
   textra_font_descriptor_t* descriptor = nullptr;
   OK(textra_font_descriptor_create(&descriptor));
   OK(textra_font_descriptor_set_typeface(descriptor, &fo));
-  auto face = descriptor->typeface.get();
+  auto face = descriptor->typeface;
   textra_font_manager_options_t mo{sizeof(mo), manager.get()};
   OK(textra_skia_font_manager_callbacks_initialize(&mo));
   textra_text_layout_options_t lo{};
@@ -78,27 +83,30 @@ int main(int argc, char** argv) {
   textra_text_layout_t* engine = nullptr;
   OK(textra_text_layout_create(&lo, &engine));
   auto engine_manager = engine->fonts.GetDefaultFontManager();
-  TypefaceRef engine_face = face->impl;
-  const void* pointer =
-      engine_manager->getPlatformFontFromTypeface(engine_face);
-  auto imported = engine_manager->createTypefaceFromPlatformFont(pointer);
-  CHECK(imported == face->impl);
+  TypefaceRef engine_face = RetainTypefaceRef(face);
+  const void* pointer = const_cast<void*>(textra_font_manager_get_native_font(
+      engine_manager.get(), (engine_face).get()));
+  auto imported = ttoffice::tttext::AdoptTypefaceRef(
+      textra_font_manager_get_typeface_from_native(engine_manager.get(),
+                                                   pointer));
+  CHECK(imported.get() == face);
   const uint32_t chars[]{'o', 'f', 'f', 'i', 'c', 'e'};
   uint16_t glyphs[6]{};
-  engine_face->UnicharsToGlyphs(chars, 6, glyphs);
+  textra_typeface_unichars_to_glyphs(engine_face.get(), chars, 6, glyphs);
   float advances[6]{};
-  engine_face->GetHorizontalAdvances(glyphs, 6, advances, 20);
+  textra_typeface_get_horizontal_advances(engine_face.get(), glyphs, 6,
+                                          advances, 20);
   float x[6]{}, y[6]{};
   for (int i = 1; i < 6; ++i) x[i] = x[i - 1] + advances[i - 1];
-  textra_backend_paint_t paint{};
-  paint.struct_size = sizeof(paint);
+  textra_paint_t paint{};
+
   paint.fill_color = 0xff202020;
   paint.text_size = 20;
   paint.stroke_miter = 4;
-  SkiaCanvasHelper old_canvas(old_surface->getCanvas());
-  auto old_face =
-      std::make_shared<ttoffice::tttext::SkiaTypefaceHelper>(native);
-  auto old_paint = old_canvas.CreatePainter();
+  auto old_canvas =
+      ttoffice::tttext::CreateSkiaCanvas(old_surface->getCanvas());
+  auto old_face = ttoffice::tttext::CreateSkiaTypeface(native);
+  auto old_paint = std::make_unique<textra_paint_t>();
   old_paint->SetFillColor(paint.fill_color);
   old_paint->SetTextSize(20);
   old_paint->SetStrokeMiter(4);
@@ -109,8 +117,9 @@ int main(int argc, char** argv) {
     old_paint->SetItalic(variant != 0);
     old_surface->getCanvas()->clear(0);
     new_surface->getCanvas()->clear(0);
-    old_canvas.DrawGlyphs(old_face.get(), 6, glyphs, "office", 6, 10, 40, x, y,
-                          old_paint.get());
+    ttoffice::tttext::TestCanvasDrawGlyphs(old_canvas.get(), old_face.get(), 6,
+                                           glyphs, "office", 6, 10, 40, x, y,
+                                           old_paint.get());
     textra_test_canvas_call_t call{};
     call.struct_size = sizeof(call);
     call.operation = TEXTRA_TEST_CANVAS_DRAW_GLYPHS;

@@ -3,7 +3,7 @@
 # Date: 2021-07-06, 09:58:55 GMT [KW, LI]
 */
 
-#include "linebreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreakdef.h"
 
 /** Default line breaking properties as from the Unicode Web site. */
 const struct LineBreakProperties lb_prop_default[] = {

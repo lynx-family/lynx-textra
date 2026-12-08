@@ -7,7 +7,6 @@
 
 #include <arkui/native_node.h>
 #include <arkui/native_type.h>
-#include <textra/macro.h>
 
 #include <cassert>
 #include <cstdint>
@@ -67,14 +66,14 @@ class ArkUINode : public ArkUIBaseNode {
   void OnAddChild(const std::shared_ptr<ArkUIBaseNode>& child) override {
     auto result = nativeModule_->addChild(handle_, child->GetHandle());
     if (result != napi_ok) {
-      TTASSERT(false);
+      assert(false);
     }
   }
 
   void OnRemoveChild(const std::shared_ptr<ArkUIBaseNode>& child) override {
     auto result = nativeModule_->removeChild(handle_, child->GetHandle());
     if (result != napi_ok) {
-      TTASSERT(false);
+      assert(false);
     }
   }
 
@@ -83,7 +82,7 @@ class ArkUINode : public ArkUIBaseNode {
     auto result =
         nativeModule_->insertChildAt(handle_, child->GetHandle(), index);
     if (result != napi_ok) {
-      TTASSERT(false);
+      assert(false);
     }
   }
 };

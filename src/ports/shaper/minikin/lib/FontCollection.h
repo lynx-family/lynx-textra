@@ -21,9 +21,9 @@
 #include <unordered_set>
 #include <vector>
 
-#include "lib/FontFamily.h"
-#include "lib/MinikinFont.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/FontFamily.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
 namespace minikin {
 

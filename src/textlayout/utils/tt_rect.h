@@ -5,7 +5,7 @@
 #ifndef SRC_TEXTLAYOUT_UTILS_TT_RECT_H_
 #define SRC_TEXTLAYOUT_UTILS_TT_RECT_H_
 
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 
 #include <cstdint>
 

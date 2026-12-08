@@ -7,7 +7,6 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreText/CoreText.h>
-#include <textra/text_layout.h>
 
 #include <cstddef>
 #include <list>
@@ -15,6 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "src/textlayout/text_layout.h"
 #include "src/textlayout/tt_shaper.h"
 
 namespace ttoffice {
@@ -38,12 +38,12 @@ class ShaperCoreText : public TTShaper {
 
  private:
   struct CachedSafeFontKey {
-    FontDescriptor font_descriptor_;
+    FontDescriptorRef font_descriptor_;
     float text_size_ = 0.0f;
 
     struct Hasher {
       size_t operator()(const CachedSafeFontKey& key) const {
-        size_t seed = FontDescriptor::Hasher()(key.font_descriptor_);
+        size_t seed = FontDescriptorHasher()(key.font_descriptor_);
         seed ^= std::hash<float>()(key.text_size_) + 0x9e3779b9 + (seed << 6) +
                 (seed >> 2);
         return seed;
@@ -51,7 +51,7 @@ class ShaperCoreText : public TTShaper {
     };
 
     bool operator==(const CachedSafeFontKey& rhs) const {
-      return font_descriptor_ == rhs.font_descriptor_ &&
+      return FontDescriptorEqual()(font_descriptor_, rhs.font_descriptor_) &&
              text_size_ == rhs.text_size_;
     }
   };

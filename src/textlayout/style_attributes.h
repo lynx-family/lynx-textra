@@ -10,7 +10,7 @@
 #ifndef SRC_TEXTLAYOUT_STYLE_ATTRIBUTES_H_
 #define SRC_TEXTLAYOUT_STYLE_ATTRIBUTES_H_
 
-#include <textra/layout_definition.h>
+#include "src/textlayout/layout_definition.h"
 
 namespace ttoffice {
 namespace tttext {

@@ -20,10 +20,10 @@
 #include <memory>
 #include <string>
 
-#include "lib/FamilyVariant.h"
-#include "lib/FontCollection.h"
-#include "lib/FontFamily.h"
-#include "lib/Hasher.h"
+#include "src/ports/shaper/minikin/lib/FamilyVariant.h"
+#include "src/ports/shaper/minikin/lib/FontCollection.h"
+#include "src/ports/shaper/minikin/lib/FontFamily.h"
+#include "src/ports/shaper/minikin/lib/Hasher.h"
 
 namespace minikin {
 

@@ -7,14 +7,14 @@
 #include <jni.h>
 #include <sys/prctl.h>
 #include <sys/system_properties.h>
-#include <textra/icu_wrapper.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/icu_wrapper.h"
+#include "src/textlayout/text_layout.h"
 
 #include <climits>
 
 #include "src/ports/native/java/java_typeface.h"
 #include "src/ports/shaper/java/java_utils.h"
-#include "utils/u_8_string.h"
+#include "src/textlayout/utils/u_8_string.h"
 
 namespace ttoffice {
 namespace tttext {
@@ -94,10 +94,8 @@ JNIEnv* AttachCurrentThread() {
 
 TTTextJNIProxy::TTTextJNIProxy() = default;
 TTTextJNIProxy::~TTTextJNIProxy() = default;
-void TTTextJNIProxy::Initial() {
-  font_manager_ = std::make_shared<JavaFontManager>();
-}
-std::shared_ptr<JavaFontManager> TTTextJNIProxy::GetDefaultFontManager() {
+void TTTextJNIProxy::Initial() { font_manager_ = MakeJavaFontManager(); }
+std::shared_ptr<JavaFontManagerState> TTTextJNIProxy::GetDefaultFontManager() {
   return font_manager_;
 }
 TTTextJNIProxy& TTTextJNIProxy::GetInstance() {
@@ -240,17 +238,20 @@ void WarmICU() {
 
 extern "C" JNIEXPORT void JNICALL JavaTypefaceBindNativeInstance(
     JNIEnv* env, jobject thiz, jlong native_handler, jobject java_instance,
-    jint index, jfloat font_ascent_ratio, jfloat font_descent_ratio) {
-  auto typeface = reinterpret_cast<tttext::JavaTypeface*>(native_handler);
-  typeface->BindJavaHandler(env, java_instance, index, font_ascent_ratio,
-                            font_descent_ratio);
+    jint index, jfloat font_ascent_ratio, jfloat font_descent_ratio,
+    jint weight, jboolean italic) {
+  auto typeface = reinterpret_cast<tttext::JavaTypefaceState*>(native_handler);
+  typeface->font_style_ = {
+      weight, 5, italic ? TEXTRA_FONT_SLANT_ITALIC : TEXTRA_FONT_SLANT_UPRIGHT};
+  JavaTypefaceBindJavaHandler(typeface, env, java_instance, index,
+                              font_ascent_ratio, font_descent_ratio);
 }
 
 extern "C" JNIEXPORT void JNICALL JavaFontManagerBindNativeInstance(
     JNIEnv* env, jobject thiz, jlong native_handler, jobject java_instance) {
   auto font_manager =
-      reinterpret_cast<tttext::JavaFontManager*>(native_handler);
-  font_manager->BindJavaHandler();
+      reinterpret_cast<tttext::JavaFontManagerState*>(native_handler);
+  JavaFontManagerBindJavaHandler(font_manager);
 }
 
 extern "C" JNIEXPORT void JNICALL JavaFontManagerBindDefaultFallbackMetrics(
@@ -258,22 +259,22 @@ extern "C" JNIEXPORT void JNICALL JavaFontManagerBindDefaultFallbackMetrics(
     jfloat descent_ratio, jfloat supplementary_ascent_ratio,
     jfloat supplementary_descent_ratio) {
   auto font_manager =
-      reinterpret_cast<tttext::JavaFontManager*>(native_handler);
-  font_manager->BindDefaultFallbackMetrics(ascent_ratio, descent_ratio,
-                                           supplementary_ascent_ratio,
-                                           supplementary_descent_ratio);
+      reinterpret_cast<tttext::JavaFontManagerState*>(native_handler);
+  JavaFontManagerBindDefaultFallbackMetrics(
+      font_manager, ascent_ratio, descent_ratio, supplementary_ascent_ratio,
+      supplementary_descent_ratio);
 }
 
 extern "C" JNIEXPORT jlong JNICALL JavaFontManagerCreateNativeTypeface(
     JNIEnv* env, jobject thiz, jlong native_handler) {
   auto font_manager =
-      reinterpret_cast<tttext::JavaFontManager*>(native_handler);
-  return (jlong)font_manager->CreateNativeTypeface().get();
+      reinterpret_cast<tttext::JavaFontManagerState*>(native_handler);
+  return (jlong)JavaFontManagerCreateNativeTypeface(font_manager).get();
 }
 
 // define the methods to be registered
 static JNINativeMethod java_typeface_methods[] = {
-    {"BindNativeHandler", "(JLcom/lynx/textra/JavaTypeface;IFF)V",
+    {"BindNativeHandler", "(JLcom/lynx/textra/JavaTypeface;IFFIZ)V",
      reinterpret_cast<void*>(JavaTypefaceBindNativeInstance)},
 };
 
@@ -290,7 +291,7 @@ extern "C" JNIEXPORT jobject JNICALL
 TTTextNativeGetDefaultFontManager(JNIEnv* env, jclass clazz) {
   auto font_manager =
       tttext::TTTextJNIProxy::GetInstance().GetDefaultFontManager();
-  return font_manager->GetInstance();
+  return JavaFontManagerGetInstance(font_manager.get());
 }
 
 extern "C" JNIEXPORT jboolean JNICALL

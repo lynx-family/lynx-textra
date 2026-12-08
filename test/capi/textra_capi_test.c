@@ -5,7 +5,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
+
+#include "test/capi/canvas_operations_test_support.h"
 #if defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
@@ -263,7 +265,7 @@ static void test_self_rendering_backend(void) {
     }
   }
   CHECK(textra_get_abi_version_major() == 1u);
-  CHECK(textra_get_abi_version_minor() >= 1u);
+  CHECK(textra_get_abi_version_minor() == 0u);
 }
 
 static void test_values(void) {
@@ -418,7 +420,7 @@ static textra_status_t reject_range(void* data, float* top, float height,
 static void test_callbacks(void) {
   textra_run_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.measure = reject_measure;
   callbacks.destroy = destroy_callback;
   textra_run_delegate_t* delegate = (textra_run_delegate_t*)1;
@@ -442,7 +444,7 @@ static void test_callbacks(void) {
   struct {
     uint32_t size;
     uint32_t version;
-  } short_table = {sizeof(short_table), 1};
+  } short_table = {sizeof(short_table), TEXTRA_ABI_VERSION};
   delegate = (textra_run_delegate_t*)1;
   CHECK(textra_run_delegate_create((const textra_run_callbacks_t*)&short_table,
                                    NULL, &delegate) ==
@@ -540,7 +542,7 @@ static void test_layout_and_draw(void) {
   textra_style_destroy(style);
   textra_run_callbacks_t delegate_callbacks = {0};
   delegate_callbacks.struct_size = sizeof(delegate_callbacks);
-  delegate_callbacks.version = 1;
+  delegate_callbacks.version = TEXTRA_ABI_VERSION;
   delegate_callbacks.measure = measure;
   delegate_callbacks.draw = draw_delegate;
   delegate_callbacks.destroy = destroy_callback;
@@ -579,12 +581,53 @@ static void test_layout_and_draw(void) {
       region, (textra_layout_region_metrics_t*)&prefix));
   CHECK(prefix.size == 8 && prefix.width > 0 && prefix.canary == 0xabcdef01);
   textra_text_line_metrics_t line = {0};
-  line.struct_size = sizeof(line);
+
   OK(textra_text_line_get_metrics(region, 0, &line));
-  CHECK(line.end_char > line.start_char && line.bottom >= line.top);
+  textra_text_range_t line_range;
+  OK(textra_text_line_get_char_range(region, 0, &line_range));
+  CHECK(line_range.end > line_range.start &&
+        line.bounds.bottom >= line.bounds.top);
   uint32_t hit = 0;
   OK(textra_text_line_hit_test(region, 0, -100, &hit));
-  CHECK(hit >= line.start_char && hit <= line.end_char);
+  CHECK(hit >= line_range.start && hit <= line_range.end);
+  for (uint32_t i = 0; i < metrics.line_count; ++i) {
+    textra_text_line_metrics_t layout_metrics, content_metrics;
+    OK(textra_text_line_get_metrics(region, i, &layout_metrics));
+    OK(textra_text_line_get_content_metrics(region, i, &content_metrics));
+    CHECK(content_metrics.bounds.left == layout_metrics.bounds.left);
+    CHECK(content_metrics.bounds.right == layout_metrics.bounds.right);
+    CHECK(content_metrics.baseline == layout_metrics.baseline);
+    CHECK(content_metrics.bounds.top <= content_metrics.baseline);
+    CHECK(content_metrics.bounds.bottom >= content_metrics.baseline);
+  }
+  const textra_text_line_metrics_t unchanged = line;
+  CHECK(textra_text_line_get_metrics(region, metrics.line_count, &line) ==
+        TEXTRA_STATUS_OUT_OF_RANGE);
+  CHECK(!memcmp(&line, &unchanged, sizeof(line)));
+  CHECK(textra_text_line_get_content_metrics(NULL, 0, &line) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(!memcmp(&line, &unchanged, sizeof(line)));
+  CHECK(textra_text_line_get_content_metrics(region, 0, NULL) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  textra_text_range_t unchanged_range = line_range;
+  CHECK(textra_text_line_get_char_range(region, metrics.line_count,
+                                        &line_range) ==
+        TEXTRA_STATUS_OUT_OF_RANGE);
+  CHECK(!memcmp(&line_range, &unchanged_range, sizeof(line_range)));
+  float start_indent = 99, end_indent = 98;
+  CHECK(textra_text_line_get_indents(region, metrics.line_count, &start_indent,
+                                     &end_indent) ==
+        TEXTRA_STATUS_OUT_OF_RANGE);
+  CHECK(start_indent == 99 && end_indent == 98);
+  CHECK(textra_text_line_get_indents(region, 0, &start_indent, NULL) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(start_indent == 99);
+  textra_bool_t unchanged_last = 9;
+  CHECK(textra_text_line_is_last_line_in_paragraph(region, metrics.line_count,
+                                                   &unchanged_last) ==
+        TEXTRA_STATUS_OUT_OF_RANGE);
+  CHECK(unchanged_last == 9);
+
   textra_rect_t bounds;
   OK(textra_text_line_get_bounds(region, 0, NULL, TEXTRA_FALSE, &bounds));
   CHECK(bounds.right >= bounds.left);
@@ -610,6 +653,7 @@ static void test_layout_and_draw(void) {
   drawer_options.struct_size = sizeof(drawer_options);
   drawer_options.canvas = &canvas_options;
   textra_layout_drawer_t* drawer = NULL;
+  OK(InitializeTestCanvas(drawer_options.canvas));
   OK(textra_layout_drawer_create(&drawer_options, &drawer));
   // The caller owns paragraph/engine throughout all region drawing.
   OK(textra_layout_drawer_draw_region(drawer, region));
@@ -673,7 +717,7 @@ static void test_layout_callback_errors(void) {
   OK(textra_text_context_create(&context));
   textra_layout_page_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.on_line = reject_line;
   textra_layout_region_options_t region_options = {0};
   region_options.struct_size = sizeof(region_options);
@@ -872,6 +916,7 @@ static void draw_position_region(const textra_layout_region_t* region,
   drawer_options.struct_size = sizeof(drawer_options);
   drawer_options.canvas = &canvas_options;
   textra_layout_drawer_t* drawer = NULL;
+  OK(InitializeTestCanvas(drawer_options.canvas));
   OK(textra_layout_drawer_create(&drawer_options, &drawer));
   OK(textra_layout_drawer_draw_region(drawer, region));
   textra_layout_drawer_destroy(drawer);
@@ -893,7 +938,7 @@ static void test_layout_position_snapshots(void) {
   OK(textra_paragraph_add_text_run(paragraph, style, "first\n", 6));
   textra_run_callbacks_t delegate_callbacks = {0};
   delegate_callbacks.struct_size = sizeof(delegate_callbacks);
-  delegate_callbacks.version = 1;
+  delegate_callbacks.version = TEXTRA_ABI_VERSION;
   delegate_callbacks.measure = measure;
   delegate_callbacks.draw = draw_delegate;
   delegate_callbacks.destroy = destroy_callback;
@@ -912,7 +957,7 @@ static void test_layout_position_snapshots(void) {
   position_callback_state_t state = {source, NULL, 0};
   textra_layout_page_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = 1;
+  callbacks.version = TEXTRA_ABI_VERSION;
   callbacks.on_line = stop_after_line;
   textra_layout_region_options_t region_options = {0};
   region_options.struct_size = sizeof(region_options);
@@ -940,8 +985,13 @@ static void test_layout_position_snapshots(void) {
   OK(textra_text_layout_layout(engine, paragraph, baseline, source, &flow));
   CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
   textra_text_line_metrics_t expected = {0};
-  expected.struct_size = sizeof(expected);
+
   OK(textra_text_line_get_metrics(baseline, 0, &expected));
+  textra_text_range_t expected_range;
+  textra_text_line_metrics_t expected_content;
+  OK(textra_text_line_get_char_range(baseline, 0, &expected_range));
+  OK(textra_text_line_get_content_metrics(baseline, 0, &expected_content));
+
   // A clear keeps the region handle, but starts ordinary continuation at top 0.
   textra_layout_region_t* cleared = NULL;
   OK(textra_layout_region_create(&region_options, &cleared));
@@ -951,15 +1001,21 @@ static void test_layout_position_snapshots(void) {
   OK(textra_text_layout_layout(engine, paragraph, cleared, source, &flow));
   CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
   textra_text_line_metrics_t continued = {0};
-  continued.struct_size = sizeof(continued);
+
   OK(textra_text_line_get_metrics(cleared, 0, &continued));
-  CHECK(continued.top == 0);
+  CHECK(continued.bounds.top == 0);
   OK(textra_layout_region_clear(cleared));
   OK(textra_text_context_set_layout_bottom(source, 37));
   OK(textra_text_layout_layout(engine, paragraph, cleared, source, &flow));
   CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
   OK(textra_text_line_get_metrics(cleared, 0, &continued));
-  CHECK(continued.top == 37);
+  CHECK(continued.bounds.top == 37);
+  textra_text_line_metrics_t continued_content;
+  OK(textra_text_line_get_content_metrics(cleared, 0, &continued_content));
+  CHECK(continued_content.baseline == continued.baseline);
+  CHECK(continued_content.bounds.bottom >= continued.baseline);
+  CHECK(continued_content.bounds.top <= continued.baseline);
+
   textra_layout_region_destroy(cleared);
   textra_text_context_destroy(source);
 
@@ -999,9 +1055,16 @@ static void test_layout_position_snapshots(void) {
     OK(textra_text_layout_layout(engine, paragraph, second, replay, &flow));
     CHECK(flow == TEXTRA_LAYOUT_FLOW_BREAK_REGION);
     textra_text_line_metrics_t actual = {0};
-    actual.struct_size = sizeof(actual);
+
     OK(textra_text_line_get_metrics(second, 0, &actual));
-    CHECK(actual.start_char == 6);
+    textra_text_range_t actual_range;
+    OK(textra_text_line_get_char_range(second, 0, &actual_range));
+    CHECK(actual_range.start == 6 &&
+          actual_range.start == expected_range.start &&
+          actual_range.end == expected_range.end);
+    textra_text_line_metrics_t actual_content;
+    OK(textra_text_line_get_content_metrics(second, 0, &actual_content));
+    CHECK(!memcmp(&actual_content, &expected_content, sizeof(actual_content)));
     CHECK(!memcmp(&expected, &actual, sizeof(actual)));
     previous_drawn = drawn;
     draw_position_region(second, after);
@@ -1142,6 +1205,11 @@ static void test_enum_options(void) {
   CHECK(!gradient);
   go.radius_x = 50;
   go.type = 0;
+  CHECK(textra_resolved_gradient_create(&go, &gradient) == TEXTRA_STATUS_OK);
+  CHECK(gradient && gradient->type == TEXTRA_GRADIENT_TYPE_LINEAR);
+  textra_resolved_gradient_destroy(gradient);
+  gradient = NULL;
+  go.type = 255;
   CHECK(textra_resolved_gradient_create(&go, &gradient) ==
         TEXTRA_STATUS_UNSUPPORTED);
   CHECK(!gradient);

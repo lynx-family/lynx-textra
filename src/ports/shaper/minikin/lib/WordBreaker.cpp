@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "WordBreaker.h"
+#include "src/ports/shaper/minikin/lib/WordBreaker.h"
 
 #include <list>
 #include <map>
@@ -23,11 +23,11 @@
 #include <unicode/uchar.h>
 #include <unicode/utf16.h>
 
-#include "lib/Emoji.h"
-#include "lib/Hyphenator.h"
+#include "src/ports/shaper/minikin/lib/Emoji.h"
+#include "src/ports/shaper/minikin/lib/Hyphenator.h"
 
-#include "Locale.h"
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 namespace minikin {
 

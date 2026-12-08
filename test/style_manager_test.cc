@@ -7,21 +7,45 @@
 #include "src/textlayout/style/style_manager.h"
 
 #include <gtest/gtest.h>
-#include <textra/style.h>
+#include "src/textlayout/style/style.h"
 
 #include <tuple>
+
+#include "src/capi/textra_paint_internal.h"
 
 namespace ttoffice {
 namespace tttext {
 
 TEST(StyleRange, BasicTest) {
   Range range(5, 10);
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextScale(2.f);
   StyleRange style_range(range, style.GetImpl());
 
   EXPECT_EQ(style_range.GetRange(), range);
   EXPECT_EQ(style_range.GetStyle().GetTextScale(), 2.f);
+}
+
+TEST(StyleRange, CopiesOwnStorageIndependently) {
+  Style style;
+  const textra_text_shadow_t shadow{0xff112233, 1, 2, 3};
+  ASSERT_EQ(textra_style_set_text_shadows(&style.GetImpl(), &shadow, 1),
+            TEXTRA_STATUS_OK);
+  StyleRange assigned;
+  {
+    StyleRange source(Range{0, 2}, style.GetImpl());
+    StyleRange copy(source);
+    EXPECT_NE(copy.GetStyle().GetImpl().shadows,
+              source.GetStyle().GetImpl().shadows);
+    assigned = copy;
+    EXPECT_NE(assigned.GetStyle().GetImpl().shadows,
+              copy.GetStyle().GetImpl().shadows);
+  }
+  auto& same = assigned;
+  assigned = same;
+  EXPECT_EQ(assigned.GetRange(), (Range{0, 2}));
+  ASSERT_EQ(assigned.GetStyle().GetImpl().shadow_count, 1u);
+  EXPECT_EQ(assigned.GetStyle().GetImpl().shadows[0].argb, shadow.argb);
 }
 
 TEST(AttributesRangeList, Constructor) {
@@ -213,33 +237,34 @@ TEST(AttributesRangeListTest, SetRangeValue) {
 
 TEST(StyleManager, SetParagraphStyle) {
   StyleManager manager;
-  TTColor fg_color(TTColor::RED);
-  Style style;
+  textra_color_t fg_color(TEXTRA_COLOR_RED);
+  ttoffice::tttext::Style style;
   style.SetForegroundColor(fg_color);
   manager.SetParagraphStyle(style.GetImpl());
   EXPECT_EQ(manager.GetForegroundColor(0), fg_color);
 }
 
 TEST(StyleManager, AttributeGettersAndSetters) {
-  Style default_style = Style::DefaultStyle();
+  ttoffice::tttext::Style default_style =
+      ttoffice::tttext::Style::DefaultStyle();
   StyleManager manager;
   manager.SetParagraphStyle(default_style.GetImpl());
   // Test ForegroundColor
-  const TTColor fg_color(TTColor::RED);
+  const textra_color_t fg_color(TEXTRA_COLOR_RED);
   manager.SetForegroundColor(fg_color, 1, 5);
   EXPECT_EQ(manager.GetForegroundColor(0), default_style.GetForegroundColor());
   EXPECT_EQ(manager.GetForegroundColor(1), fg_color);
   EXPECT_EQ(manager.GetForegroundColor(5), fg_color);
   EXPECT_EQ(manager.GetForegroundColor(6), default_style.GetForegroundColor());
   // Test BackgroundColor
-  const TTColor bg_color(TTColor::GREEN);
+  const textra_color_t bg_color(TEXTRA_COLOR_GREEN);
   manager.SetBackgroundColor(bg_color, 1, 5);
   EXPECT_EQ(manager.GetBackgroundColor(0), default_style.GetBackgroundColor());
   EXPECT_EQ(manager.GetBackgroundColor(1), bg_color);
   EXPECT_EQ(manager.GetBackgroundColor(5), bg_color);
   EXPECT_EQ(manager.GetBackgroundColor(6), default_style.GetBackgroundColor());
   // Test DecorationColor
-  const TTColor dec_color(TTColor::BLUE);
+  const textra_color_t dec_color(TEXTRA_COLOR_BLUE);
   manager.SetDecorationColor(dec_color, 1, 5);
   EXPECT_EQ(manager.GetDecorationColor(0), default_style.GetDecorationColor());
   EXPECT_EQ(manager.GetDecorationColor(1), dec_color);
@@ -289,7 +314,7 @@ TEST(StyleManager, AttributeGettersAndSetters) {
   EXPECT_EQ(manager.GetDecorationSideMargin(6),
             default_style.GetDecorationSideMargin());
   // Test ForegroundPainter
-  Painter fg_painter;
+  textra_paint_t fg_painter;
   manager.SetForegroundPainter(&fg_painter, 1, 5);
   EXPECT_EQ(manager.GetForegroundPainter(0),
             default_style.GetForegroundPainter());
@@ -298,7 +323,7 @@ TEST(StyleManager, AttributeGettersAndSetters) {
   EXPECT_EQ(manager.GetForegroundPainter(6),
             default_style.GetForegroundPainter());
   // Test BackgroundPainter
-  Painter bg_painter;
+  textra_paint_t bg_painter;
   manager.SetBackgroundPainter(&bg_painter, 1, 5);
   EXPECT_EQ(manager.GetBackgroundPainter(0),
             default_style.GetBackgroundPainter());
@@ -328,22 +353,22 @@ TEST(StyleManager, AttributeGettersAndSetters) {
   EXPECT_EQ(manager.GetTextSkew(5), text_skew);
   EXPECT_EQ(manager.GetTextSkew(6), default_style.GetTextSkew());
   // Test TextShadowList
-  TextShadow shadow;
+  textra_text_shadow_t shadow{};
   StyleManager::TextShadowList expected_shadow_list{shadow};
   manager.SetTextShadowList(expected_shadow_list, 1, 5);
   EXPECT_EQ(manager.GetTextShadowList(0).size(), 0u);
   const auto& shadow_list = manager.GetTextShadowList(1);
   ASSERT_EQ(shadow_list.size(), 1u);
-  EXPECT_EQ(shadow_list[0].color_, shadow.color_);
-  EXPECT_EQ(shadow_list[0].offset_[0], shadow.offset_[0]);
-  EXPECT_EQ(shadow_list[0].offset_[1], shadow.offset_[1]);
-  EXPECT_EQ(shadow_list[0].blur_radius_, shadow.blur_radius_);
+  EXPECT_EQ(shadow_list[0].argb, shadow.argb);
+  EXPECT_EQ(shadow_list[0].offset_x, shadow.offset_x);
+  EXPECT_EQ(shadow_list[0].offset_y, shadow.offset_y);
+  EXPECT_EQ(shadow_list[0].blur_radius, shadow.blur_radius);
 }
 
 TEST(StyleManager, GetStyle) {
   StyleManager manager;
-  TTColor fg_color(TTColor::RED);
-  TTColor bg_color(TTColor::GREEN);
+  textra_color_t fg_color(TEXTRA_COLOR_RED);
+  textra_color_t bg_color(TEXTRA_COLOR_GREEN);
   LineType line_type = LineType::kDashed;
   const float element_length = 4.f;
   const float gap_length = 2.f;
@@ -355,7 +380,7 @@ TEST(StyleManager, GetStyle) {
   manager.SetDecorationGapLength(gap_length, 1, 5);
   manager.SetDecorationSideMargin(side_margin, 1, 5);
 
-  Style style(manager.GetStyle(3));
+  ttoffice::tttext::Style style(manager.GetStyle(3));
   EXPECT_EQ(style.GetForegroundColor(), fg_color);
   EXPECT_EQ(style.GetBackgroundColor(), bg_color);
   EXPECT_EQ(style.GetDecorationStyle(), line_type);
@@ -365,17 +390,19 @@ TEST(StyleManager, GetStyle) {
 }
 
 TEST(StyleManager, ApplyStyleInRange) {
-  const TTColor color(TTColor::RED);
-  Style style;
+  const textra_color_t color(TEXTRA_COLOR_RED);
+  ttoffice::tttext::Style style;
   style.SetForegroundColor(color);
   {
     // Test normal valid range
     StyleManager manager;
     manager.ApplyStyleInRange(style.GetImpl(), 5, 5);
-    EXPECT_EQ(manager.GetForegroundColor(4), Style().GetForegroundColor());
+    EXPECT_EQ(manager.GetForegroundColor(4),
+              ttoffice::tttext::Style().GetForegroundColor());
     EXPECT_EQ(manager.GetForegroundColor(5), color);
     EXPECT_EQ(manager.GetForegroundColor(9), color);
-    EXPECT_EQ(manager.GetForegroundColor(10), Style().GetForegroundColor());
+    EXPECT_EQ(manager.GetForegroundColor(10),
+              ttoffice::tttext::Style().GetForegroundColor());
   }
   {
     // Test boundary conditions
@@ -383,7 +410,8 @@ TEST(StyleManager, ApplyStyleInRange) {
     manager.ApplyStyleInRange(style.GetImpl(), 0, 3);
     EXPECT_EQ(manager.GetForegroundColor(0), color);
     EXPECT_EQ(manager.GetForegroundColor(2), color);
-    EXPECT_EQ(manager.GetForegroundColor(3), Style().GetForegroundColor());
+    EXPECT_EQ(manager.GetForegroundColor(3),
+              ttoffice::tttext::Style().GetForegroundColor());
   }
   {
     // Apply at a very large index (should handle gracefully)
@@ -393,14 +421,15 @@ TEST(StyleManager, ApplyStyleInRange) {
     EXPECT_EQ(manager.GetForegroundColor(large_index), color);
     EXPECT_EQ(manager.GetForegroundColor(Range::MaxIndex() - 1), color);
     EXPECT_EQ(manager.GetForegroundColor(Range::MaxIndex()),
-              Style().GetForegroundColor());
-    EXPECT_EQ(manager.GetForegroundColor(0), Style().GetForegroundColor());
+              ttoffice::tttext::Style().GetForegroundColor());
+    EXPECT_EQ(manager.GetForegroundColor(0),
+              ttoffice::tttext::Style().GetForegroundColor());
   }
   {
     // Test overlapping ranges
     StyleManager manager;
-    const TTColor color2(TTColor::GREEN);
-    Style style2;
+    const textra_color_t color2(TEXTRA_COLOR_GREEN);
+    ttoffice::tttext::Style style2;
     style2.SetForegroundColor(color2);
     manager.ApplyStyleInRange(style.GetImpl(), 5, 7);
     manager.ApplyStyleInRange(style2.GetImpl(), 7, 5);
@@ -410,7 +439,8 @@ TEST(StyleManager, ApplyStyleInRange) {
     EXPECT_EQ(manager.GetForegroundColor(6), color);
     EXPECT_EQ(manager.GetForegroundColor(7), color2);
     EXPECT_EQ(manager.GetForegroundColor(11), color2);
-    EXPECT_EQ(manager.GetForegroundColor(12), Style().GetForegroundColor());
+    EXPECT_EQ(manager.GetForegroundColor(12),
+              ttoffice::tttext::Style().GetForegroundColor());
   }
   {
     // Test multiple attributes
@@ -419,28 +449,28 @@ TEST(StyleManager, ApplyStyleInRange) {
     // Thickness  |   |   |<---2.0--->)   |
     // Decoration |<------Underline------>)
     StyleManager manager;
-    const TTColor bg_color(TTColor::RED);
+    const textra_color_t bg_color(TEXTRA_COLOR_RED);
     const float thickness = 2.0f;
     const DecorationType dec_type = DecorationType::kUnderLine;
-    Style style1;
+    ttoffice::tttext::Style style1;
     style1.SetBackgroundColor(bg_color);
     manager.ApplyStyleInRange(style1.GetImpl(), 1, 3);
-    Style style2;
+    ttoffice::tttext::Style style2;
     style2.SetDecorationThicknessMultiplier(thickness);
     manager.ApplyStyleInRange(style2.GetImpl(), 2, 3);
-    Style style3;
+    ttoffice::tttext::Style style3;
     style3.SetDecorationType(dec_type);
     manager.ApplyStyleInRange(style3.GetImpl(), 0, 6);
 
-    const std::vector<std::tuple<TTColor, float, DecorationType>>
+    const std::vector<std::tuple<textra_color_t, float, DecorationType>>
         expected_attributes = {
-            {TTColor(), 1.f, DecorationType::kUnderLine},
+            {textra_color_t(), 1.f, DecorationType::kUnderLine},
             {bg_color, 1.f, DecorationType::kUnderLine},
             {bg_color, thickness, DecorationType::kUnderLine},
             {bg_color, thickness, DecorationType::kUnderLine},
-            {TTColor(), thickness, DecorationType::kUnderLine},
-            {TTColor(), 1.f, DecorationType::kUnderLine},
-            {TTColor(), 1.f, DecorationType::kNone},
+            {textra_color_t(), thickness, DecorationType::kUnderLine},
+            {textra_color_t(), 1.f, DecorationType::kUnderLine},
+            {textra_color_t(), 1.f, DecorationType::kNone},
         };
     for (size_t i = 0; i < expected_attributes.size(); i++) {
       auto [color, thickness, dec_type] = expected_attributes[i];
@@ -453,9 +483,9 @@ TEST(StyleManager, ApplyStyleInRange) {
 
 TEST(StyleManager, SaveAndRestoreStyle) {
   StyleManager manager;
-  const TTColor red(TTColor::RED);
-  const TTColor green(TTColor::GREEN);
-  const TTColor blue(TTColor::BLUE);
+  const textra_color_t red(TEXTRA_COLOR_RED);
+  const textra_color_t green(TEXTRA_COLOR_GREEN);
+  const textra_color_t blue(TEXTRA_COLOR_BLUE);
 
   manager.SetForegroundColor(red, 0, 4);
   manager.SetExtraFloatAttributesInRange(AttributeType::kExtraBaselineOffset,
@@ -475,7 +505,7 @@ TEST(StyleManager, SaveAndRestoreStyle) {
   manager.SaveStyle();
   manager.ClearStyleInRange(AttributeType::kForegroundColor, Range{0, 4});
   EXPECT_EQ(manager.GetForegroundColor(1),
-            Style::DefaultStyle().GetForegroundColor());
+            ttoffice::tttext::Style::DefaultStyle().GetForegroundColor());
 
   manager.RestoreStyle();
   EXPECT_EQ(manager.GetForegroundColor(1), green);
@@ -484,7 +514,7 @@ TEST(StyleManager, SaveAndRestoreStyle) {
   manager.RestoreStyle();
   EXPECT_EQ(manager.GetForegroundColor(1), red);
   EXPECT_EQ(manager.GetBackgroundColor(1),
-            Style::DefaultStyle().GetBackgroundColor());
+            ttoffice::tttext::Style::DefaultStyle().GetBackgroundColor());
   EXPECT_FLOAT_EQ(
       manager.GetExtraFloatAttributes(AttributeType::kExtraBaselineOffset, 1),
       2.f);
@@ -496,9 +526,10 @@ TEST(StyleManager, SaveAndRestoreStyle) {
 TEST(StyleManager, ClearStyleInRange) {
   StyleManager manager;
   const AttributeType fg_attr = AttributeType::kForegroundColor;
-  const TTColor fg_color(TTColor::RED);
+  const textra_color_t fg_color(TEXTRA_COLOR_RED);
   const Range range{2, 5};
-  const TTColor default_color = Style::DefaultStyle().GetForegroundColor();
+  const textra_color_t default_color =
+      ttoffice::tttext::Style::DefaultStyle().GetForegroundColor();
   // Clear when StyleManager is empty
   Range clear_range{};
   clear_range = range;
@@ -538,7 +569,7 @@ TEST(StyleManager, GetStyleRange) {
 
   // Test single attribute range
   const Range range1{1, 4};
-  const TTColor fg_color(TTColor::RED);
+  const textra_color_t fg_color(TEXTRA_COLOR_RED);
   manager.SetForegroundColor(fg_color, range1.GetStart(), range1.GetLength());
   StyleRange style_range;
   manager.GetStyleRange(&style_range, range1.GetStart());
@@ -565,6 +596,35 @@ TEST(StyleManager, GetStyleRange) {
   EXPECT_EQ(style_range.GetStyle().GetDecorationType(), underline);
   EXPECT_NE(style_range.GetStyle().GetDecorationThicknessMultiplier(),
             thickness);
+}
+
+TEST(StyleManager, EmptyRangesRestoreDefaultDrawingProperties) {
+  StyleManager manager;
+  Style style;
+  style.SetBold(true);
+  style.SetItalic(true);
+  const textra_text_shadow_t shadow{0x80000000u, 2, 3, 4};
+  ASSERT_EQ(textra_style_set_text_shadows(&style.GetImpl(), &shadow, 1),
+            TEXTRA_STATUS_OK);
+  manager.ApplyStyleInRange(style.GetImpl(), 0, 2);
+
+  const auto flags = Style::BoldFlag | Style::ItalicFlag |
+                     Style::TextShadowListFlag | Style::HostForegroundPaintFlag;
+  StyleRange range;
+  manager.GetStyleRange(&range, 0, flags);
+  EXPECT_TRUE(range.GetStyle().GetBold());
+  EXPECT_TRUE(range.GetStyle().GetItalic());
+  EXPECT_EQ(range.GetStyle().GetImpl().shadow_count, 1u);
+
+  manager.ClearStyleInRange(kBold, Range{0, 2});
+  manager.ClearStyleInRange(kItalic, Range{0, 2});
+  manager.ClearStyleInRange(kTextShadowList, Range{0, 2});
+  manager.GetStyleRange(&range, 0, flags);
+  EXPECT_FALSE(range.GetStyle().GetBold());
+  EXPECT_FALSE(range.GetStyle().GetItalic());
+  EXPECT_EQ(range.GetStyle().GetImpl().shadow_count, 0u);
+  EXPECT_EQ(range.GetStyle().GetImpl().shadows, nullptr);
+  EXPECT_EQ(range.GetStyle().GetHostForegroundPaint(), nullptr);
 }
 
 TEST(StyleManager, ExtraFloatAttributes) {

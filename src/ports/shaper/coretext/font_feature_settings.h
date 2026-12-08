@@ -7,7 +7,7 @@
 
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
-#include <textra/font_info.h>
+#include "src/textlayout/font_descriptor_internal.h"
 
 namespace ttoffice {
 namespace tttext {
@@ -16,11 +16,13 @@ namespace tttext {
 // cached font, rather than copying that font on every shaping request.
 inline void AddFontFeatureSettings(CFMutableDictionaryRef attributes,
                                    const FontDescriptor& fd) {
-  if (fd.font_feature_settings_.empty()) {
+  if ((fd.feature_count == 0)) {
     return;
   }
   NSMutableArray* features = [NSMutableArray array];
-  for (const auto& [tag, value] : fd.font_feature_settings_) {
+  for (uint32_t feature_index = 0; feature_index < fd.feature_count;
+       ++feature_index) {
+    const auto& [tag, value] = fd.features[feature_index];
     [features addObject:@{
       (__bridge NSString*)kCTFontOpenTypeFeatureTag :
           [[NSString alloc] initWithBytes:tag

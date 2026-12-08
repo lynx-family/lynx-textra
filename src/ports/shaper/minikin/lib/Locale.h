@@ -22,7 +22,7 @@
 
 #include <hb.h>
 
-#include "StringPiece.h"
+#include "src/ports/shaper/minikin/lib/StringPiece.h"
 
 namespace minikin {
 

@@ -1,7 +1,9 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
 // This provider and consumer compile as C11, without native SDK/C++ headers.
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
+
+#include "test/capi/canvas_operations_test_support.h"
 #undef NDEBUG
 #include <assert.h>
 #include <stddef.h>
@@ -13,6 +15,7 @@ static void destroy(void* userdata, void* object) {
   assert(userdata == &token && object == &token);
   --live_objects;
 }
+static void destroy_canvas(void* object) { destroy(&token, object); }
 static textra_status_t create(void* userdata, void* unused, void** out) {
   (void)unused;
   assert(userdata == &token);
@@ -95,8 +98,9 @@ static textra_status_t legacy_make_typeface_literal(
   }
   return create(u, p, out);
 }
-static textra_status_t create_typeface_from_platform_font(
-    void* u, void* p, const void* native_font, void** out) {
+static textra_status_t create_typeface_from_native_font(void* u, void* p,
+                                                        const void* native_font,
+                                                        void** out) {
   ++font_calls[7];
   return create(u, p, out);
 }
@@ -171,7 +175,7 @@ static textra_status_t units(void* u, void* p, uint32_t* out) {
   return 0;
 }
 static textra_status_t metrics(void* u, void* p, float z,
-                               textra_backend_font_metrics_t* out) {
+                               textra_font_metrics_t* out) {
   (void)u;
   (void)p;
   if (fail_metrics) return TEXTRA_STATUS_INTERNAL_ERROR;
@@ -200,13 +204,13 @@ static textra_status_t native(void* u, void* p, const void** out) {
 static void test_borrowed_canvas(void) {
   textra_backend_canvas_api_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = TEXTRA_CANVAS_API_VERSION;
+  callbacks.version = TEXTRA_ABI_VERSION;
   textra_canvas_options_t canvas = {
-      sizeof(canvas), TEXTRA_RENDERING_BACKEND_SKIA, 0, &token, &callbacks,
-      &token};
+      sizeof(canvas), TEXTRA_RENDERING_BACKEND_SKIA, 0, &token, &callbacks};
   textra_layout_drawer_options_t options = {sizeof(options), &canvas, NULL,
                                             NULL};
   textra_layout_drawer_t* drawer = NULL;
+  OK(InitializeTestCanvas(options.canvas));
   OK(textra_layout_drawer_create(&options, &drawer));
   assert(drawer != NULL);
   textra_layout_drawer_destroy(drawer);
@@ -217,10 +221,10 @@ int main(void) {
   test_borrowed_canvas();
   textra_backend_canvas_api_t canvas_api = {0};
   canvas_api.struct_size = sizeof(canvas_api);
-  canvas_api.version = TEXTRA_CANVAS_API_VERSION;
-  canvas_api.destroy = destroy;
+  canvas_api.version = TEXTRA_ABI_VERSION;
+  canvas_api.destroy = destroy_canvas;
   textra_backend_typeface_api_t face_api = {sizeof(face_api),
-                                            TEXTRA_TYPEFACE_API_VERSION,
+                                            TEXTRA_ABI_VERSION,
                                             destroy,
                                             advance,
                                             advances,
@@ -238,7 +242,7 @@ int main(void) {
                                             native};
   textra_backend_font_manager_api_t manager_api = {
       sizeof(manager_api),
-      TEXTRA_FONT_MANAGER_API_VERSION,
+      TEXTRA_ABI_VERSION,
       destroy,
       count,
       match_family_style,
@@ -248,10 +252,11 @@ int main(void) {
       make_from_file,
       legacy_make_typeface,
       legacy_make_typeface_literal,
-      create_typeface_from_platform_font,
-      platform};
-  textra_canvas_options_t co = {
-      sizeof(co), TEXTRA_RENDERING_BACKEND_SKIA, 0, NULL, &canvas_api, &token};
+      create_typeface_from_native_font,
+      platform,
+      NULL};
+  textra_canvas_options_t co = {sizeof(co), TEXTRA_RENDERING_BACKEND_SKIA, 0,
+                                NULL, &canvas_api};
   textra_font_manager_options_t mo = {sizeof(mo), NULL, &manager_api, &face_api,
                                       &token};
   textra_typeface_options_t fo = {
@@ -284,9 +289,9 @@ int main(void) {
          TEXTRA_STATUS_UNSUPPORTED);
   assert(drawer == NULL && live_objects == 3);
   draw.callbacks = NULL;
+  OK(InitializeTestCanvas(draw.canvas));
   OK(textra_layout_drawer_create(&draw, &drawer));
-  // All owners copied their tables, including destruction callbacks.
-  memset(&canvas_api, 0, sizeof(canvas_api));
+  // Font resources copy their tables; the canvas table remains borrowed.
   memset(&manager_api, 0, sizeof(manager_api));
   memset(&face_api, 0, sizeof(face_api));
   textra_font_descriptor_t* clone = NULL;
@@ -299,6 +304,8 @@ int main(void) {
   assert(live_objects == 1);
   textra_font_descriptor_destroy(clone);
   textra_layout_drawer_destroy(drawer);
+  assert(live_objects == 1);
+  canvas_api.destroy(co.native_canvas);
   assert(live_objects == 0);
   puts(
       "Pure C owner initialization, failure ownership and copied-table "

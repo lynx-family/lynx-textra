@@ -20,14 +20,14 @@
 
 #define LOG_TAG "Minikin"
 
-#include "lib/Layout.h"
+#include "src/ports/shaper/minikin/lib/Layout.h"
 
 #include <memory>
 
 #include <unicode/ubidi.h>
 
-#include "lib/Macros.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
 namespace minikin {
 

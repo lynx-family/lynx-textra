@@ -19,7 +19,7 @@
 
 #include <cstdint>
 
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
 namespace minikin {
 

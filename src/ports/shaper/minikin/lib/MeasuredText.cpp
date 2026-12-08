@@ -15,14 +15,14 @@
  */
 
 #define LOG_TAG "Minikin"
-#include "lib/MeasuredText.h"
+#include "src/ports/shaper/minikin/lib/MeasuredText.h"
 
-#include "lib/Layout.h"
+#include "src/ports/shaper/minikin/lib/Layout.h"
 
-#include "BidiUtils.h"
-#include "LayoutSplitter.h"
-#include "LayoutUtils.h"
-#include "LineBreakerUtil.h"
+#include "src/ports/shaper/minikin/lib/BidiUtils.h"
+#include "src/ports/shaper/minikin/lib/LayoutSplitter.h"
+#include "src/ports/shaper/minikin/lib/LayoutUtils.h"
+#include "src/ports/shaper/minikin/lib/LineBreakerUtil.h"
 
 namespace minikin {
 

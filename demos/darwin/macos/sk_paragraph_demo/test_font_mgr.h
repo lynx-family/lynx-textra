@@ -5,7 +5,7 @@
 #ifndef DEMOS_DARWIN_MACOS_SK_PARAGRAPH_DEMO_TEST_FONT_MGR_H_
 #define DEMOS_DARWIN_MACOS_SK_PARAGRAPH_DEMO_TEST_FONT_MGR_H_
 
-#include <textra/i_font_manager.h>
+#include "src/textlayout/backend_resources.h"
 
 #include <memory>
 
@@ -65,14 +65,14 @@ class TestTTFontMgr : public TTFontManager {
   TestTTFontMgr();
   int countFamilies() const override;
   TypefaceRef matchFamilyStyle(const char* familyName,
-                               const FontStyle& style) override;
+                               const textra_font_style_t& style) override;
   TypefaceRef matchFamilyStyleCharacter(const char* familyName,
-                                        const FontStyle& style,
+                                        const textra_font_style_t& style,
                                         const char** bcp47, int bcp47Count,
                                         uint32_t character) override;
   TypefaceRef makeFromFile(const char* path, int ttcIndex) override;
   TypefaceRef legacyMakeTypeface(const char* familyName,
-                                 FontStyle style) const override;
+                                 textra_font_style_t style) const override;
   std::shared_ptr<TTTypeface> typeface_;
 };
 }  // namespace tttext

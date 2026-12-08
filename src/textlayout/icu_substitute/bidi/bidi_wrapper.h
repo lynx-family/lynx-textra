@@ -5,7 +5,7 @@
 #ifndef SRC_TEXTLAYOUT_ICU_SUBSTITUTE_BIDI_BIDI_WRAPPER_H_
 #define SRC_TEXTLAYOUT_ICU_SUBSTITUTE_BIDI_BIDI_WRAPPER_H_
 
-#include <textra/layout_definition.h>
+#include "src/textlayout/layout_definition.h"
 
 #include <cstdint>
 

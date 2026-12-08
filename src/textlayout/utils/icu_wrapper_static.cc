@@ -2,14 +2,14 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/icu_wrapper.h>
+#include "src/textlayout/icu_wrapper.h"
 
 #include <algorithm>
 #include <vector>
 #ifdef __ANDROID__
 #error "android should not use static icu"
 #endif
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 #ifndef USE_LIBLINEBREAK
 #include "src/textlayout/utils/u_8_string.h"
 #ifdef USE_ICU

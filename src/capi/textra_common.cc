@@ -10,33 +10,8 @@ void TEXTRA_CALL textra_paragraph_destroy(textra_paragraph_t* paragraph) {
   Release(paragraph);
 }
 
-void TEXTRA_CALL textra_run_delegate_destroy(textra_run_delegate_t* delegate) {
-  Release(delegate);
-}
-
-void TEXTRA_CALL
-textra_resolved_gradient_destroy(textra_resolved_gradient_t* gradient) {
-  Release(gradient);
-}
-
 void TEXTRA_CALL textra_layout_region_destroy(textra_layout_region_t* region) {
   delete region;
-}
-
-void TEXTRA_CALL textra_style_destroy(textra_style_t* style) { Release(style); }
-
-void TEXTRA_CALL
-textra_font_descriptor_destroy(textra_font_descriptor_t* font_descriptor) {
-  Release(font_descriptor);
-}
-
-void TEXTRA_CALL
-textra_paragraph_style_destroy(textra_paragraph_style_t* paragraph_style) {
-  Release(paragraph_style);
-}
-
-void TEXTRA_CALL textra_text_context_destroy(textra_text_context_t* context) {
-  delete context;
 }
 
 void TEXTRA_CALL
@@ -49,14 +24,7 @@ void TEXTRA_CALL textra_text_layout_destroy(textra_text_layout_t* layout) {
 }
 
 void TEXTRA_CALL textra_layout_drawer_destroy(textra_layout_drawer_t* drawer) {
-  Release(drawer);
-}
-
-textra_rendering_backend_t TEXTRA_CALL
-textra_get_self_rendering_backend(textra_rendering_backend_t preferred) {
-  return static_cast<textra_rendering_backend_t>(
-      tt::PlatformHelper::GetSelfRenderingBackend(
-          static_cast<tt::RenderingBackend>(preferred)));
+  delete drawer;
 }
 
 uint32_t TEXTRA_CALL textra_get_abi_version_major(void) {
