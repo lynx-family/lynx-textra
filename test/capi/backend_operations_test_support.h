@@ -7,6 +7,101 @@
 #include "src/capi/textra_paint_internal.h"
 #include "src/textlayout/backend_resources.h"
 
+#if __has_include(<skity/hpp/skity_bridge.hpp>)
+#include <textra/platform/textra_capi_skity.h>
+
+#include <array>
+#include <cmath>
+#include <skity/hpp/skity_bridge.hpp>
+#include <skity/render/canvas.hpp>
+#include <skity/text/typeface.hpp>
+#include <vector>
+
+inline std::shared_ptr<textra_typeface_t> CreateSkityTypeface(
+    const std::shared_ptr<skity::Typeface>& native) {
+  textra_font_manager_options_t options{};
+  options.struct_size = sizeof(options);
+  if (textra_skity_font_manager_callbacks_initialize(&options)) return {};
+  auto* manager = textra_font_manager_create_callback_resource(
+      options.manager_callbacks, options.typeface_callbacks, options.userdata,
+      options.font_manager, TEXTRA_RENDERING_BACKEND_SKITY);
+  if (!manager) {
+    options.manager_callbacks->destroy(options.userdata, options.font_manager);
+    return {};
+  }
+  auto bridge = skity_typeface_from_native(native.get());
+  auto* face = textra_font_manager_get_typeface_from_native(manager, bridge);
+  skity_typeface_destroy(bridge);
+  textra_font_manager_destroy(manager);
+  return {face, textra_typeface_unref};
+}
+inline ttoffice::tttext::CanvasOwner CreateSkityCanvas(skity::Canvas* native) {
+  auto* record = new textra_canvas_t{};
+  record->struct_size = sizeof(*record);
+  record->native_canvas = skity_canvas_from_native(native);
+  if (textra_skity_canvas_callbacks_initialize(record)) {
+    skity_canvas_destroy(static_cast<skity_canvas>(record->native_canvas));
+    delete record;
+    record = nullptr;
+  }
+  return {record, [](textra_canvas_t* p) {
+            if (!p) return;
+            skity_canvas_destroy(static_cast<skity_canvas>(p->native_canvas));
+            delete p;
+          }};
+}
+
+#endif
+#include <array>
+#include <cmath>
+#include <vector>
+
+// Small geometry fixture for adapter pixel tests; creates real C gradients.
+struct TestGradient {
+  textra_gradient_type_t type = TEXTRA_GRADIENT_TYPE_LINEAR;
+  struct {
+    float angle = 180;
+  } linear;
+  struct Value {
+    float value = 0;
+    bool percent = false;
+  };
+  struct {
+    Value center_x{.5f, true}, center_y{.5f, true};
+    Value radius_x{}, radius_y{};
+  } radial;
+  struct {
+    float start_angle = 0;
+  } conic;
+  std::vector<textra_gradient_stop_t> stops;
+  std::shared_ptr<textra_resolved_gradient_t> Resolve(
+      std::array<float, 4> r) const {
+    textra_resolved_gradient_options_t o{};
+    o.struct_size = sizeof(o);
+    o.type = type;
+    const auto value = [](Value v, float length) {
+      return v.percent ? v.value * length : v.value;
+    };
+    o.center = {r[0] + value(radial.center_x, r[2]),
+                r[1] + value(radial.center_y, r[3])};
+    const float angle = linear.angle * 3.14159265358979323846f / 180;
+    const float dx = std::sin(angle), dy = -std::cos(angle);
+    const float length = (std::abs(r[2] * dx) + std::abs(r[3] * dy)) / 2;
+    const float cx = r[0] + r[2] / 2, cy = r[1] + r[3] / 2;
+    o.start = {cx - dx * length, cy - dy * length};
+    o.end = {cx + dx * length, cy + dy * length};
+    o.radius_x = value(radial.radius_x, r[2]);
+    o.radius_y = value(radial.radius_y, r[3]);
+    o.start_angle = conic.start_angle;
+    o.stops = stops.data();
+    o.stop_count = stops.size();
+    textra_resolved_gradient_t* g = nullptr;
+    if (textra_resolved_gradient_create(&o, &g)) return {};
+    g->bounds = {r[0], r[1], r[0] + r[2], r[1] + r[3]};
+    return {g, textra_resolved_gradient_destroy};
+  }
+};
+
 namespace ttoffice {
 namespace tttext {
 inline PaintOwner TestPaintFromProperties(const textra_paint_t* view) {
@@ -57,7 +152,8 @@ void TestCanvasClipRect(Canvas* canvas, float left, float top, float right,
 void TestCanvasClear(Canvas* canvas);
 void TestCanvasDrawCircle(Canvas* canvas, float x, float y, float radius,
                           textra_paint_t* painter);
-void TestCanvasDrawPath(Canvas* canvas, const textra_path_t* path, textra_paint_t* painter);
+void TestCanvasDrawPath(Canvas* canvas, const textra_path_t* path,
+                        textra_paint_t* painter);
 void TestCanvasDrawText(Canvas* canvas, const Typeface* typeface,
                         const char* text, uint32_t text_bytes, float x, float y,
                         textra_paint_t* painter);

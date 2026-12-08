@@ -4,16 +4,12 @@
 #include <jni.h>
 
 #include "demos/capi/textra_demo_cpp.hpp"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/text_layout.h"
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_lynx_textra_demo_CapiDemoActivity_nativeRender(JNIEnv* env, jclass,
                                                         jobject native_canvas,
                                                         jint case_id,
                                                         jboolean capi) {
-  using namespace ttoffice::tttext;
   if (case_id < 0 || static_cast<size_t>(case_id) >= TEXTRA_DEMO_CASE_COUNT * 3)
     return nullptr;
   const bool rounded = case_id >= static_cast<jint>(TEXTRA_DEMO_CASE_COUNT);
@@ -22,32 +18,30 @@ Java_com_lynx_textra_demo_CapiDemoActivity_nativeRender(JNIEnv* env, jclass,
   case_id %= static_cast<jint>(TEXTRA_DEMO_CASE_COUNT);
   textra_demo_metrics_t metrics{};
   textra_status_t status = TEXTRA_STATUS_OK;
-  if (capi) {
-    status = textra_android_runtime_initialize(env);
-    textra_canvas_options_t canvas{
-        sizeof(canvas), TEXTRA_RENDERING_BACKEND_ANDROID, 0, native_canvas};
-    if (!status)
-      status = textra_demo_render_config(
-          TEXTRA_RENDERING_BACKEND_ANDROID, nullptr, nullptr, &canvas, case_id,
-          320, 200, &metrics, rounded ? TEXTRA_TRUE : TEXTRA_FALSE, font_size);
-    textra_text_layout_clear_shape_cache();
-  } else {
-    auto manager = ttoffice::tttext::AdoptFontManager(
-        CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
-    auto canvas = ttoffice::tttext::CanvasOwner(
-        CreatePlatformCanvas(GetDefaultRenderingBackend(), native_canvas,
-                             manager.get()),
-        DestroyPlatformCanvas);
-    if (!manager || !canvas) return nullptr;
-    ttoffice::tttext::FontmgrCollection fonts(std::move(manager));
-    ttoffice::tttext::CanvasStartPaint(canvas.get());
-    if (!textra_demo::RenderCpp(RenderingBackend::kAndroid, fonts, nullptr,
-                                canvas.get(), case_id, 320, 200, &metrics,
-                                rounded, font_size))
-      status = TEXTRA_STATUS_INTERNAL_ERROR;
-    ttoffice::tttext::CanvasEndPaint(canvas.get());
-    if (env->ExceptionCheck()) return nullptr;
+  status = textra_android_runtime_initialize(env);
+  textra_canvas_options_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_ANDROID;
+  canvas.native_canvas = native_canvas;
+  if (!status && capi) {
+    status = textra_demo_render_config(
+        TEXTRA_RENDERING_BACKEND_ANDROID, nullptr, nullptr, &canvas, case_id,
+        320, 200, &metrics, rounded ? TEXTRA_TRUE : TEXTRA_FALSE, font_size);
+  } else if (!status) {
+    status = textra_native_canvas_callbacks_initialize(&canvas);
+    if (!status) {
+      canvas.callbacks->start_paint(canvas.native_canvas);
+      if (!textra_demo::RenderCpp(TEXTRA_RENDERING_BACKEND_ANDROID, &canvas,
+                                  case_id, 320, 200, &metrics, rounded,
+                                  font_size))
+        status = TEXTRA_STATUS_INTERNAL_ERROR;
+      canvas.callbacks->end_paint(canvas.native_canvas);
+      canvas.callbacks->destroy(canvas.native_canvas);
+    }
   }
+  textra_text_layout_clear_shape_cache();
+  if (env->ExceptionCheck()) return nullptr;
+
   if (status) {
     auto exception = env->FindClass("java/lang/IllegalStateException");
     char message[80];

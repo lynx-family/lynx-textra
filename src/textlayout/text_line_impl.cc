@@ -4,8 +4,6 @@
 
 #include "src/textlayout/text_line_impl.h"
 
-#include "src/textlayout/layout_region.h"
-
 #include <algorithm>
 #include <cassert>
 #include <limits>
@@ -20,12 +18,13 @@
 #include "src/textlayout/internal/line_range.h"
 #include "src/textlayout/internal/run_range.h"
 #include "src/textlayout/layout_measurer.h"
+#include "src/textlayout/layout_region.h"
 #include "src/textlayout/run/ghost_run.h"
 #include "src/textlayout/run/object_run.h"
 #include "src/textlayout/style/style_manager.h"
+#include "src/textlayout/utils/float_comparison.h"
 #include "src/textlayout/utils/log_util.h"
 #include "src/textlayout/utils/u_8_string.h"
-#include "src/textlayout/utils/float_comparison.h"
 namespace ttoffice {
 namespace tttext {
 namespace {
@@ -454,8 +453,7 @@ void TextLineImpl::ApplyAlignment(ParagraphHorizontalAlignment h_align) {
       auto y_offset = GetContentBaseline();
       const bool use_line_box_vertical_alignment =
           run->IsObjectRun() && !run->IsGhostRun() &&
-          paragraph_->GetParagraphStyle()
-                  .GetInlineVerticalAlignmentMode() ==
+          paragraph_->GetParagraphStyle().GetInlineVerticalAlignmentMode() ==
               InlineVerticalAlignmentMode::kLineBox;
       if (use_line_box_vertical_alignment) {
         y_offset = drawer->GetYOffsetInLine();
@@ -564,8 +562,8 @@ void TextLineImpl::StripByEllipsis(const char32_t* ellipsis) {
     Style run_style = run->GetLayoutStyle();
     if (para_style.EllipsisUsesDefaultForeground()) {
       const auto& default_style = para_style.GetDefaultStyleImpl();
-      run_style.SetForegroundColor(
-          static_cast<textra_color_t>(default_style.GetImpl().foreground_color));
+      run_style.SetForegroundColor(static_cast<textra_color_t>(
+          default_style.GetImpl().foreground_color));
     }
     std::unique_ptr<BaseRun> ellipsis_run;
     if (ellipsis != nullptr && ellipsis_len > 0) {
@@ -900,8 +898,8 @@ void TextLineImpl::GetDrawerPieceCharRangeTightAscentAndDescent(
         auto* callback_output = content_bound;
         callback_output[0] = bounds.left;
         callback_output[1] = bounds.top;
-        callback_output[2] = bounds.right - bounds.left;
-        callback_output[3] = bounds.bottom - bounds.top;
+        callback_output[2] = bounds.right;
+        callback_output[3] = bounds.bottom;
       }
       current_ascent = std::min(current_ascent, content_bound[1]);
       current_descent = std::max(current_descent, content_bound[3]);
@@ -929,8 +927,8 @@ void TextLineImpl::GetDrawerPieceCharRangeTightAscentAndDescent(
       auto* callback_output = content_bound;
       callback_output[0] = bounds.left;
       callback_output[1] = bounds.top;
-      callback_output[2] = bounds.right - bounds.left;
-      callback_output[3] = bounds.bottom - bounds.top;
+      callback_output[2] = bounds.right;
+      callback_output[3] = bounds.bottom;
     }
     current_ascent = std::min(current_ascent, content_bound[1]);
     current_descent = std::max(current_descent, content_bound[3]);

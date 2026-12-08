@@ -1,11 +1,11 @@
 // Copyright 2019 Google LLC.
-#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/fontmgr_collection.h"
 
+#include <mutex>
 #include <shared_mutex>
 
 #include "src/capi/font_manager_cache.h"
-
+#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/tt_shaper.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #ifdef SK_SHAPER_HARFBUZZ_AVAILABLE
@@ -74,9 +74,8 @@ std::vector<TypefaceRef> FontmgrCollection::findTypefaces(
         auto match = ([&]() -> TypefaceRef {
           const auto* source = default_font_manager_.get();
           const auto& source_style = font_style;
-          const textra_font_style_t style{source_style.weight,
-                                          source_style.width,
-                                          source_style.slant};
+          const textra_font_style_t style{
+              source_style.weight, source_style.width, source_style.slant};
           void* object = nullptr;
           const auto status = source->callbacks.match_generic_family(
               source->userdata, source->native_manager, font_family.name,
@@ -140,34 +139,32 @@ TypefaceRef FontmgrCollection::matchTypeface(const std::string& familyName,
   if (literal && familyName.empty()) return nullptr;
   for (const auto& manager : this->getFontManagerOrder()) {
     auto match =
-        literal
-            ? ([&]() -> TypefaceRef {
-                const auto* source = manager;
-                const auto& source_style = fontStyle;
-                const textra_font_style_t style{source_style.weight,
-                                                source_style.width,
-                                                source_style.slant};
-                void* object = nullptr;
-                const auto status =
-                    source->callbacks.match_family_style_literal(
+        literal ? ([&]() -> TypefaceRef {
+          const auto* source = manager;
+          const auto& source_style = fontStyle;
+          const textra_font_style_t style{
+              source_style.weight, source_style.width, source_style.slant};
+          void* object = nullptr;
+          const auto status = source->callbacks.match_family_style_literal(
+              source->userdata, source->native_manager, familyName.c_str(),
+              &style, &object);
+          return ttoffice::tttext::AdoptTypefaceRef(
+              textra_font_manager_adopt_typeface(source, object, status));
+        }())
+                : ([&]() -> TypefaceRef {
+                    const auto* source = manager;
+                    const auto& source_style = fontStyle;
+                    const textra_font_style_t style{source_style.weight,
+                                                    source_style.width,
+                                                    source_style.slant};
+                    void* object = nullptr;
+                    const auto status = source->callbacks.match_family_style(
                         source->userdata, source->native_manager,
                         familyName.c_str(), &style, &object);
-                return ttoffice::tttext::AdoptTypefaceRef(
-                    textra_font_manager_adopt_typeface(source, object, status));
-              }())
-            : ([&]() -> TypefaceRef {
-                const auto* source = manager;
-                const auto& source_style = fontStyle;
-                const textra_font_style_t style{source_style.weight,
-                                                source_style.width,
-                                                source_style.slant};
-                void* object = nullptr;
-                const auto status = source->callbacks.match_family_style(
-                    source->userdata, source->native_manager,
-                    familyName.c_str(), &style, &object);
-                return ttoffice::tttext::AdoptTypefaceRef(
-                    textra_font_manager_adopt_typeface(source, object, status));
-              }());
+                    return ttoffice::tttext::AdoptTypefaceRef(
+                        textra_font_manager_adopt_typeface(source, object,
+                                                           status));
+                  }());
     if (match) {
       return match;
     }
@@ -175,34 +172,32 @@ TypefaceRef FontmgrCollection::matchTypeface(const std::string& familyName,
 
   for (const auto& manager : this->getFontManagerOrder()) {
     auto match =
-        literal
-            ? ([&]() -> TypefaceRef {
-                const auto* source = manager;
-                const auto& source_style = fontStyle;
-                const textra_font_style_t style{source_style.weight,
-                                                source_style.width,
-                                                source_style.slant};
-                void* object = nullptr;
-                const auto status =
-                    source->callbacks.legacy_make_typeface_literal(
+        literal ? ([&]() -> TypefaceRef {
+          const auto* source = manager;
+          const auto& source_style = fontStyle;
+          const textra_font_style_t style{
+              source_style.weight, source_style.width, source_style.slant};
+          void* object = nullptr;
+          const auto status = source->callbacks.legacy_make_typeface_literal(
+              source->userdata, source->native_manager, familyName.c_str(),
+              &style, &object);
+          return ttoffice::tttext::AdoptTypefaceRef(
+              textra_font_manager_adopt_typeface(source, object, status));
+        }())
+                : ([&]() -> TypefaceRef {
+                    const auto* source = manager;
+                    const auto& source_style = fontStyle;
+                    const textra_font_style_t style{source_style.weight,
+                                                    source_style.width,
+                                                    source_style.slant};
+                    void* object = nullptr;
+                    const auto status = source->callbacks.legacy_make_typeface(
                         source->userdata, source->native_manager,
                         familyName.c_str(), &style, &object);
-                return ttoffice::tttext::AdoptTypefaceRef(
-                    textra_font_manager_adopt_typeface(source, object, status));
-              }())
-            : ([&]() -> TypefaceRef {
-                const auto* source = manager;
-                const auto& source_style = fontStyle;
-                const textra_font_style_t style{source_style.weight,
-                                                source_style.width,
-                                                source_style.slant};
-                void* object = nullptr;
-                const auto status = source->callbacks.legacy_make_typeface(
-                    source->userdata, source->native_manager,
-                    familyName.c_str(), &style, &object);
-                return ttoffice::tttext::AdoptTypefaceRef(
-                    textra_font_manager_adopt_typeface(source, object, status));
-              }());
+                    return ttoffice::tttext::AdoptTypefaceRef(
+                        textra_font_manager_adopt_typeface(source, object,
+                                                           status));
+                  }());
     if (match) {
       return match;
     }
@@ -213,7 +208,8 @@ TypefaceRef FontmgrCollection::matchTypeface(const std::string& familyName,
 
 // Find ANY font in available font managers that resolves the unicode codepoint
 TypefaceRef FontmgrCollection::defaultFallback(
-    Unichar unicode, textra_font_style_t fontStyle, const std::string& locale) const {
+    Unichar unicode, textra_font_style_t fontStyle,
+    const std::string& locale) const {
   for (const auto& manager : this->getFontManagerOrder()) {
     // At most the requested locale and the emoji tag, both borrowed only for
     // this synchronous manager call. Keep each manager's original evaluation.
@@ -229,8 +225,7 @@ TypefaceRef FontmgrCollection::defaultFallback(
     TypefaceRef typeface(([&]() -> TypefaceRef {
       const auto* source = manager;
       const auto& source_style = fontStyle;
-      const textra_font_style_t style{source_style.weight,
-                                      source_style.width,
+      const textra_font_style_t style{source_style.weight, source_style.width,
                                       source_style.slant};
       void* object = nullptr;
       const auto status = source->callbacks.match_family_style_character(
@@ -254,8 +249,7 @@ TypefaceRef FontmgrCollection::defaultFallback() const {
     TypefaceRef match = ([&]() -> TypefaceRef {
       const auto* source = default_font_manager_.get();
       const auto& source_style = textra_font_style_t{400, 5, 0};
-      const textra_font_style_t style{source_style.weight,
-                                      source_style.width,
+      const textra_font_style_t style{source_style.weight, source_style.width,
                                       source_style.slant};
       void* object = nullptr;
       const auto status = source->callbacks.match_family_style(

@@ -2,17 +2,20 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/text_layout.h"
-#include "src/capi/textra_text_context_internal.h"
+#include <skity/c/skity.h>
+#include <textra/platform/textra_capi_skity.h>
 
+#include <cmath>
 #include <fstream>
 #include <iostream>
+#include <skity/graphic/bitmap.hpp>
+#include <skity/hpp/skity_bridge.hpp>
+#include <skity/render/canvas.hpp>
 #include <sstream>
 #include <string>
 
+#include "demos/darwin/macos/skity_png.h"
 #include "examples/json_parser/json_parser.h"
-#include "test/test_utils.h"
 
 using namespace ttoffice::tttext;
 
@@ -58,9 +61,14 @@ int main(int argc, char* argv[]) {
   auto& debug_settings = parsed_text->debug_settings_;
 
   // Create font collection and perform layout
-  auto& font_collection = TestUtils::getFontmgrCollection();
-  std::unique_ptr<LayoutRegion> region = LayoutJsonDocument(
-      parsed_text.get(), &font_collection, RenderingBackend::kSkity);
+  textra_font_manager_options_t manager{};
+  manager.struct_size = sizeof(manager);
+  if (textra_skity_font_manager_callbacks_initialize(&manager)) return 2;
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_SKITY;
+  options.default_font_manager = &manager;
+  auto region = LayoutJsonDocument(parsed_text.get(), options);
 
   std::string file_path_str(file_path);
   std::string base_name =
@@ -68,14 +76,20 @@ int main(int argc, char* argv[]) {
   base_name = base_name.substr(0, base_name.find_last_of('.'));
   std::string output_file = base_name + ".png";
 
-  float bitmap_width = (region->GetWidthMode() == LayoutMode::kDefinite)
-                           ? region->GetPageWidth()
-                           : region->GetLayoutedWidth();
-
-  float bitmap_height = (region->GetHeightMode() == LayoutMode::kDefinite)
-                            ? region->GetPageHeight()
-                            : region->GetLayoutedHeight();
-
+  textra_layout_region_metrics_t metrics{};
+  metrics.struct_size = sizeof(metrics);
+  if (textra_layout_region_get_metrics(region.get(), &metrics)) return 3;
+  float bitmap_width = metrics.width;
+  float bitmap_height = metrics.height;
+  if (!parsed_text->layout_regions_.empty()) {
+    const auto& config = parsed_text->layout_regions_.front();
+    if (config.width_mode == TEXTRA_LAYOUT_MODE_DEFINITE)
+      bitmap_width = config.width;
+    if (config.height_mode == TEXTRA_LAYOUT_MODE_DEFINITE)
+      bitmap_height = config.height;
+  }
+  bitmap_width = std::max(1.f, std::ceil(bitmap_width));
+  bitmap_height = std::max(1.f, std::ceil(bitmap_height));
   // Create Bitmap canvas
   skity::Bitmap bitmap(bitmap_width, bitmap_height,
                        skity::AlphaType::kPremul_AlphaType,
@@ -84,16 +98,32 @@ int main(int argc, char* argv[]) {
   std::shared_ptr<skity::Canvas> canvas =
       skity::Canvas::MakeSoftwareCanvas(&bitmap);
   canvas->DrawColor(skity::Color_WHITE);
-  auto canvas_helper = CreateSkityCanvas(canvas.get());
-
-  // Draw layout page
-  TestUtils::DrawLayoutRegionOnCanvas(*canvas_helper, *region);
-
-  // Draw line rectangle
+  textra_canvas_t canvas_helper{};
+  canvas_helper.struct_size = sizeof(canvas_helper);
+  canvas_helper.native_canvas = skity_canvas_from_native(canvas.get());
+  if (textra_skity_canvas_callbacks_initialize(&canvas_helper)) return 4;
+  textra_layout_drawer_options_t draw{};
+  draw.struct_size = sizeof(draw);
+  draw.canvas = &canvas_helper;
+  textra_layout_drawer_t* drawer = nullptr;
+  if (textra_layout_drawer_create(&draw, &drawer)) return 4;
+  auto status = textra_layout_drawer_draw_region(drawer, region.get());
+  textra_layout_drawer_destroy(drawer);
+  if (status) return 4;
   if (debug_settings.draw_line_rectangle_) {
-    TestUtils::DrawLineRectOnCanvas(*canvas_helper, *region);
+    textra_paint_t* paint = nullptr;
+    textra_paint_create(&paint);
+    textra_paint_set_stroke_color(paint, TEXTRA_COLOR_RED);
+    for (uint32_t i = 0; i < metrics.line_count; ++i) {
+      textra_text_line_metrics_t line{};
+      textra_text_line_get_metrics(region.get(), i, &line);
+      const auto& r = line.bounds;
+      canvas_helper.callbacks->draw_rect(canvas_helper.native_canvas, r.left,
+                                         r.top, r.right, r.bottom, paint);
+    }
+    textra_paint_destroy(paint);
   }
-
+  canvas_helper.callbacks->destroy(canvas_helper.native_canvas);
   // Save as PNG file
   if (!textra_demo::WriteSkityPng(bitmap, output_file.c_str())) {
     throw std::runtime_error("Failed to write PNG: " + output_file);

@@ -44,8 +44,8 @@ static inline void textra_typeface_get_width_bound(
   }
   v[0] = r.left;
   v[1] = r.top;
-  v[2] = r.right;
-  v[3] = r.bottom;
+  v[2] = r.right - r.left;
+  v[3] = r.bottom - r.top;
 }
 static inline void textra_typeface_get_width_bounds(textra_typeface_t* face,
                                                     float* v, uint16_t* g,

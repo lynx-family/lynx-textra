@@ -1,7 +1,11 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
-#pragma once
+#ifndef SRC_PORTS_NATIVE_LVGL_LVGL_TYPEFACE_H_
+#define SRC_PORTS_NATIVE_LVGL_LVGL_TYPEFACE_H_
 #include <lvgl/src/font/lv_font.h>
+
+#include <cmath>
+
 #include "src/textlayout/backend_resources.h"
 namespace ttoffice {
 namespace tttext {
@@ -171,3 +175,4 @@ const textra_backend_typeface_api_t& Callbacks();
 }  // namespace lvgl_font
 }  // namespace tttext
 }  // namespace ttoffice
+#endif  // SRC_PORTS_NATIVE_LVGL_LVGL_TYPEFACE_H_

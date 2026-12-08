@@ -2,10 +2,6 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "src/textlayout/style/paragraph_style.h"
-#include <textra/platform/skity/skity_canvas_helper.h>
-#include "src/textlayout/text_layout.h"
-
 #include <cmath>
 #include <memory>
 #include <utility>
@@ -13,6 +9,8 @@
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
 #include "gtest/gtest.h"
 #include "src/textlayout/backend_resources.h"
+#include "src/textlayout/style/paragraph_style.h"
+#include "src/textlayout/text_layout.h"
 #include "test/capi/backend_operations_test_support.h"
 #include "test/test_utils.h"
 
@@ -30,8 +28,12 @@ class ParagraphImageTest : public ::testing::Test {
    */
   template <typename ParagraphTestFuncPtr>
   void TestHelper(ParagraphTestFuncPtr func_ptr, const char* out_file_name) {
-    ParagraphTest test(RenderingBackend::kSkity,
-                       &TestUtils::getFontmgrCollection());
+    auto manager_options = CreateSkityTestFontManager();
+    textra_text_layout_options_t options{};
+    options.struct_size = sizeof(options);
+    options.backend = TEXTRA_RENDERING_BACKEND_SKITY;
+    options.default_font_manager = &manager_options;
+    ParagraphTest test(options);
     skity::Bitmap bitmap(test.test_width, test.test_height,
                          skity::AlphaType::kPremul_AlphaType,
                          skity::ColorType::kRGBA);
@@ -41,6 +43,8 @@ class ParagraphImageTest : public ::testing::Test {
 
     (&test->*func_ptr)(canvas_helper.get(), test.test_width);
     ASSERT_TRUE(textra_demo::WriteSkityPng(bitmap, out_file_name));
+    manager_options.manager_callbacks->destroy(manager_options.userdata,
+                                               manager_options.font_manager);
   }
 
   // TestXxx() methods below use friend declaration to access private member
@@ -104,10 +108,10 @@ class ParagraphImageTest : public ::testing::Test {
   void TestFontCollection() {
     auto manager = TestUtils::getFontmgrCollection().GetDefaultFontManager();
     const auto default_face = ([&] {
-      auto* source = manager.get();
+      auto* source = manager;
       const auto font_style = textra_font_style_t{400, 5, 0};
-      const textra_font_style_t style{
-          font_style.weight, font_style.width, font_style.slant};
+      const textra_font_style_t style{font_style.weight, font_style.width,
+                                      font_style.slant};
       void* face = nullptr;
       auto status = source->callbacks.match_family_style(
           source->userdata, source->native_manager, "NotoSansCJK", &style,
@@ -116,10 +120,10 @@ class ParagraphImageTest : public ::testing::Test {
           textra_font_manager_adopt_typeface(source, face, status));
     }());
     const auto asset_face = ([&] {
-      auto* source = manager.get();
+      auto* source = manager;
       const auto font_style = textra_font_style_t{400, 5, 0};
-      const textra_font_style_t style{
-          font_style.weight, font_style.width, font_style.slant};
+      const textra_font_style_t style{font_style.weight, font_style.width,
+                                      font_style.slant};
       void* face = nullptr;
       auto status = source->callbacks.match_family_style(
           source->userdata, source->native_manager, "Inter", &style, &face);
@@ -131,17 +135,19 @@ class ParagraphImageTest : public ::testing::Test {
     ASSERT_NE(default_face->unique_id, asset_face->unique_id);
     // Both managers must provide a real, different face. The old misspelled
     // "Helvetcia" lookup returned null and did not exercise asset replacement.
-    FontmgrCollection fonts(
-        std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{default_face}));
+    FontmgrCollection fonts(WrapTestFontManager(
+        std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{default_face})));
     const FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
     const auto default_faces = fonts.findTypefaces(descriptor);
     ASSERT_FALSE(default_faces.empty());
-    EXPECT_EQ(default_faces.front(), default_face);
-    fonts.SetAssetFontManager(
-        std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{asset_face}));
+    EXPECT_EQ(textra_typeface_get_native_font(default_faces.front().get()),
+              textra_typeface_get_native_font(default_face.get()));
+    fonts.SetAssetFontManager(WrapTestFontManager(
+        std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{asset_face})));
     const auto asset_faces = fonts.findTypefaces(descriptor);
     ASSERT_FALSE(asset_faces.empty());
-    EXPECT_EQ(asset_faces.front(), asset_face);
+    EXPECT_EQ(textra_typeface_get_native_font(asset_faces.front().get()),
+              textra_typeface_get_native_font(asset_face.get()));
     TestHelper(&ParagraphTest::TestFontCollection, "font_collection.png");
   }
   void TestLineHeightOverride() {
@@ -227,8 +233,8 @@ class ParagraphImageTest : public ::testing::Test {
         float GetDescent() const override { return 0.f; }
         float GetAdvance() const override { return kObjectSize; }
         void Draw(Canvas* canvas, float x, float y) override {
-          auto painter = std::make_unique<textra_paint_t>();
-          painter->SetFillColor(color_);
+          auto painter = TestCreatePaint();
+          textra_paint_set_fill_color(painter.get(), color_);
           TestCanvasDrawRect(canvas, x, y, x + kObjectSize, y + kObjectSize,
                              painter.get());
         }
@@ -253,12 +259,16 @@ class ParagraphImageTest : public ::testing::Test {
         ttoffice::tttext::Style length_style = text_style;
         length_style.SetBaselineOffset(baseline_offset);
         paragraph->AddShapeRun(
-            &length_style, std::make_shared<CaseShape>(object_color), false);
+            &length_style,
+            MakeTestRunDelegate(std::make_shared<CaseShape>(object_color)),
+            false);
         for (const auto alignment : alignments) {
           ttoffice::tttext::Style object_style = text_style;
           object_style.SetVerticalAlignment(alignment);
           paragraph->AddShapeRun(
-              &object_style, std::make_shared<CaseShape>(object_color), false);
+              &object_style,
+              MakeTestRunDelegate(std::make_shared<CaseShape>(object_color)),
+              false);
         }
       }
       paragraph->AddTextRun(&text_style, "e", 1);

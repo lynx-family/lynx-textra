@@ -2,14 +2,15 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include "src/textlayout/layout_drawer.h"
+
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/text_layout.h"
-#include "src/capi/textra_text_context_internal.h"
 
 #include "mocks.h"
+#include "src/capi/textra_text_context_internal.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/text_layout.h"
 #include "test_utils.h"
 
 using namespace ttoffice::tttext;
@@ -47,17 +48,19 @@ TEST(LayoutDrawer, DrawTextLine) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
 
   // Assert and Act
-  EXPECT_CALL(canvas_helper,
-              DrawGlyphs(_, text_length, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(
+      canvas_helper,
+      DrawGlyphs(_, text_length, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .Times(1);
   drawer.DrawTextLine(text_line, 0, text_length);
   Mock::VerifyAndClearExpectations(&canvas_helper);
 
-  EXPECT_CALL(canvas_helper, DrawGlyphs(_, 1, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(canvas_helper,
+              DrawGlyphs(_, 1, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .Times(1);
   drawer.DrawTextLine(text_line, 0, 1);
   Mock::VerifyAndClearExpectations(&canvas_helper);
@@ -82,8 +85,9 @@ TEST(LayoutDrawer, DrawLayoutPage_Text) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   // Painters are engine-owned values; draw callbacks verify their contents.
-  EXPECT_CALL(canvas_helper,
-              DrawGlyphs(_, text_length, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(
+      canvas_helper,
+      DrawGlyphs(_, text_length, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .Times(1);
   // Act
   drawer.DrawLayoutPage(page.get());
@@ -111,11 +115,11 @@ TEST(LayoutDrawer, DrawLayoutPage_TextWithUnderline) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   EXPECT_CALL(canvas_helper, CreatePainter()).WillRepeatedly(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
   EXPECT_CALL(canvas_helper, DrawLine(0, _, text_length, _, _))
       .WillOnce(Invoke([](float, float, float, float, textra_paint_t* painter) {
-        EXPECT_EQ(painter->GetCap(), TEXTRA_PAINT_CAP_ROUND);
+        EXPECT_EQ(painter->cap, TEXTRA_PAINT_CAP_ROUND);
       }));
   // Act
   drawer.DrawLayoutPage(page.get());
@@ -146,7 +150,7 @@ TEST(LayoutDrawer,
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
   EXPECT_CALL(canvas_helper, DrawLine(FloatEq(1.f), _, FloatEq(5.f), _, _))
       .Times(1);
@@ -174,7 +178,7 @@ TEST(LayoutDrawer, DrawLineBackgroundSplitsVisuallyDiscontinuousRange) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
 
   EXPECT_CALL(canvas_helper, DrawRect(FloatEq(0.f), _, FloatEq(2.f), _, _))
@@ -205,7 +209,7 @@ TEST(LayoutDrawer, DrawLineDecorationSplitsVisuallyDiscontinuousRange) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
 
   EXPECT_CALL(canvas_helper, DrawLine(FloatEq(0.f), _, FloatEq(2.f), _, _))
@@ -239,15 +243,16 @@ TEST(LayoutDrawer, DrawTextRunPassesTextSkewToPainter) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
 
-  EXPECT_CALL(canvas_helper,
-              DrawGlyphs(_, text_length, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(
+      canvas_helper,
+      DrawGlyphs(_, text_length, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .WillOnce(Invoke([&](const Typeface*, uint32_t, const uint16_t*,
                            textra_write_direction_t direction, float, float,
                            float*, float*, textra_paint_t* painter) {
-        EXPECT_FLOAT_EQ(painter->GetTextSkew(), text_skew);
+        EXPECT_FLOAT_EQ(painter->text_skew, text_skew);
       }));
 
   // Act
@@ -276,7 +281,8 @@ TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
   paragraph.AddTextRun(&style, u8"（A");
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  context.EnableFeature(kDisableShapeCache, true);
+  textra_text_context_set_feature(&context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE,
+                                  TEXTRA_TRUE);
   LayoutRegion region(20.f, 100.f);
   TextLayout layout(TestUtils::CreateFixedBidiTestShaper(
       {0, 1}, {0, 0}, std::make_shared<PunctuationTypeface>()));
@@ -285,13 +291,13 @@ TEST(LayoutDrawer, PunctuationCompressionOffsetsOpeningGlyph) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
   InSequence sequence;
-  EXPECT_CALL(canvas_helper,
-              DrawGlyphs(_, 1, _, nullptr, 0, FloatEq(-5.f), _, _, _, _));
-  EXPECT_CALL(canvas_helper,
-              DrawGlyphs(_, 1, _, nullptr, 0, FloatEq(5.f), _, _, _, _));
+  EXPECT_CALL(canvas_helper, DrawGlyphs(_, 1, _, TEXTRA_WRITE_DIRECTION_LTR,
+                                        FloatEq(-5.f), _, _, _, _));
+  EXPECT_CALL(canvas_helper, DrawGlyphs(_, 1, _, TEXTRA_WRITE_DIRECTION_LTR,
+                                        FloatEq(5.f), _, _, _, _));
 
   drawer.DrawLayoutPage(&region);
 }
@@ -321,18 +327,20 @@ TEST(LayoutDrawer, DrawTextLine_ExclusiveEndDoesNotDrawNextDecoration) {
   NiceMock<MockCanvasHelper> canvas_helper;
   LayoutDrawer drawer(&canvas_helper);
   ON_CALL(canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
 
   // The end position is exclusive, so drawing [0, 1) must not draw the
   // decoration starting at character 1.
-  EXPECT_CALL(canvas_helper, DrawGlyphs(_, 1, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(canvas_helper,
+              DrawGlyphs(_, 1, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .Times(1);
   EXPECT_CALL(canvas_helper, DrawLine(_, _, _, _, _)).Times(0);
   drawer.DrawTextLine(text_line, 0, 1);
   Mock::VerifyAndClearExpectations(&canvas_helper);
 
-  EXPECT_CALL(canvas_helper, DrawGlyphs(_, 2, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(canvas_helper,
+              DrawGlyphs(_, 2, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .Times(1);
   EXPECT_CALL(canvas_helper, DrawLine(_, _, _, _, _)).Times(1);
   drawer.DrawTextLine(text_line, 0, 2);
@@ -353,7 +361,7 @@ TEST(LayoutDrawer, DrawLayoutPage_RunDelegate) {
   ParagraphImpl para;
   ttoffice::tttext::Style style;
   style.SetTextSize(1.f);
-  para.AddGhostShapeRun(&style, run_delegate);
+  para.AddGhostShapeRun(&style, MakeTestRunDelegate(run_delegate));
   // Note: ParagraphImpl assumes that it has at least one character, otherwise
   // it crashes, thus adding "text" run to make it non-empty.
   para.AddTextRun(&style, "text");
