@@ -31,6 +31,7 @@
 #include <array>
 #include <cmath>
 #include <mutex>
+#include <optional>
 
 #include "src/textlayout/backend_resources.h"
 #include "src/textlayout/font_descriptor_internal.h"
@@ -288,10 +289,9 @@ bool HasExplicitFont(const FontDescriptor& fd) {
                       }));
 }
 
-bool UseDefaultFontPool(const FontDescriptor& fd, float size) {
-  return (fd.feature_count == 0) && !HasExplicitFont(fd) && size > 0 &&
-         std::isfinite(size) && fd.font_style.slant == 0 &&
-         fd.font_style.width == 5;
+bool SupportsDefaultFontPoolStyle(const FontDescriptor& fd, float size) {
+  return fd.feature_count == 0 && size > 0 && std::isfinite(size) &&
+         fd.font_style.slant == 0 && fd.font_style.width == 5;
 }
 
 size_t GetDefaultUIFontWeightIndex(const FontDescriptor& fd) {
@@ -301,12 +301,31 @@ size_t GetDefaultUIFontWeightIndex(const FontDescriptor& fd) {
                                                              : 3;
 }
 
+std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
+                                               float size,
+                                               CFDictionaryRef attributes) {
+  if (!SupportsDefaultFontPoolStyle(fd, size)) return std::nullopt;
+  if (!HasExplicitFont(fd)) return GetDefaultUIFontWeightIndex(fd);
+
+  // A name also matches variants such as tabular digits. Compare the resolved
+  // font with the system UIFont carrying the same cascade at the layout size.
+  auto font = static_cast<CTFontRef>(
+      CFDictionaryGetValue(attributes, kCTFontAttributeName));
+  if (!font) return std::nullopt;
+  const size_t weight = GetUIFontWeightIndex(font);
+  auto system_font =
+      SystemUIFontFallbacks::GetInstance().CopyFont({}, weight, size);
+  if (!system_font) return std::nullopt;
+  const bool matches = CFEqual(font, system_font);
+  CFRelease(system_font);
+  return matches ? std::optional<size_t>(weight) : std::nullopt;
+}
+
 CFAttributedStringRef CreateStringWithDefaultFonts(
     CFStringRef text, const EncodedShapeText& encoded,
     CFDictionaryRef attributes, const FontDescriptor& fd, float size) {
-  // Explicit fonts (including system UIFont handles) and special styles have
-  // already been resolved. Do not rewrite any of their font attributes.
-  if (!UseDefaultFontPool(fd, size)) {
+  const auto weight = GetDefaultFontPoolWeight(fd, size, attributes);
+  if (!weight) {
     return CFAttributedStringCreate(nullptr, text, attributes);
   }
   const auto length = static_cast<CFIndex>(encoded.Utf16().size());
@@ -316,10 +335,9 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
   CFAttributedStringSetAttributes(result, CFRangeMake(0, length), attributes,
                                   false);
   const auto& pool = SystemUIFontFallbacks::GetInstance();
-  const size_t weight = GetDefaultUIFontWeightIndex(fd);
   auto apply = [&](DefaultFontSelection selection, CFIndex start, CFIndex end) {
     // CopyFont already reuses the bounded per-thread size cache.
-    auto font = pool.CopyFont(selection, weight, size);
+    auto font = pool.CopyFont(selection, *weight, size);
     if (!font) return false;
     CFAttributedStringSetAttribute(result, CFRangeMake(start, end - start),
                                    kCTFontAttributeName, font);
@@ -478,7 +496,9 @@ CTFontRef ShaperCoreText::CreateSafeFontUnified(
 CTFontRef ShaperCoreText::GetOrCreateSafeFont(const FontDescriptor& fd,
                                               float text_size) const {
 #ifdef USE_UIKIT
-  if (UseDefaultFontPool(fd, text_size)) return nullptr;
+  if (!HasExplicitFont(fd) && SupportsDefaultFontPoolStyle(fd, text_size)) {
+    return nullptr;
+  }
 #endif
 
   CachedSafeFontKey cache_key{BorrowFontDescriptor(fd), text_size};
