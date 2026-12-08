@@ -3,8 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/i_typeface_helper.h>
-#include <textra/layout_definition.h>
+#include "src/textlayout/layout_definition.h"
 
 #include <memory>
 #include <unordered_map>
@@ -15,43 +14,46 @@
 #include "src/textlayout/run/base_run.h"
 #include "src/textlayout/run/ghost_run.h"
 #include "src/textlayout/tt_shaper.h"
+#include "test/callback_providers.h"
 #include "test/test_utils.h"
 
 using namespace ttoffice::tttext;
 
 namespace {
-class TestTypeface final : public ITypefaceHelper {
+class TestTypeface final : public TypefaceProvider<TestTypeface> {
  public:
-  explicit TestTypeface(float ascent, ttoffice::tttext::FontStyle font_style =
-                                          ttoffice::tttext::FontStyle())
-      : ITypefaceHelper(1), ascent_(ascent) {
+  explicit TestTypeface(float ascent, textra_font_style_t font_style =
+                                          textra_font_style_t{400, 5, 0})
+      : TypefaceProvider<TestTypeface>(1), ascent_(ascent) {
     font_style_ = font_style;
+    this->font_style = {font_style_.weight, font_style_.width,
+                        font_style_.slant};
   }
 
-  float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const override {
+  float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const {
     return 0;
   }
   void GetHorizontalAdvances(GlyphID glyph_ids[], uint32_t count,
-                             float widths[], float font_size) const override {}
+                             float widths[], float font_size) const {}
   void GetWidthBound(float* rect_ltwh, GlyphID glyph_id,
-                     float font_size) const override {}
+                     float font_size) const {}
   void GetWidthBounds(float* rect_ltrb, GlyphID glyph_ids[],
-                      uint32_t glyph_count, float font_size) override {}
-  const void* GetFontData() const override { return nullptr; }
-  size_t GetFontDataSize() const override { return 0; }
-  int GetFontIndex() const override { return 0; }
+                      uint32_t glyph_count, float font_size) {}
+  const void* GetFontData() const { return nullptr; }
+  size_t GetFontDataSize() const { return 0; }
+  int GetFontIndex() const { return 0; }
   uint16_t UnicharToGlyph(Unichar codepoint,
-                          uint32_t variationSelector = 0) const override {
+                          uint32_t variationSelector = 0) const {
     return 0;
   }
   void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
-                        GlyphID* glyphs) const override {}
-  uint32_t GetUnitsPerEm() const override { return 0; }
+                        GlyphID* glyphs) const {}
+  uint32_t GetUnitsPerEm() const { return 0; }
 
- protected:
-  void OnCreateFontInfo(FontInfo* info, float font_size) const override {
-    info->SetAscent(ascent_);
-    info->SetDescent(0);
+ public:
+  void OnCreateFontInfo(textra_font_metrics_t* info, float font_size) const {
+    info->ascent = ascent_;
+    info->descent = 0;
     info->SetFontSize(font_size);
   }
 
@@ -81,12 +83,12 @@ class MultiFontShapingResultReader final
   MultiFontShapingResultReader(float advance, std::vector<TypefaceRef> fonts)
       : advance_(advance), fonts_(std::move(fonts)) {}
 
-  uint32_t GlyphCount() const override { return fonts_.size(); }
-  uint32_t TextCount() const override { return fonts_.size(); }
-  GlyphID ReadGlyphID(uint32_t idx) const override { return idx + 1; }
-  float ReadAdvanceX(uint32_t idx) const override { return advance_; }
-  uint32_t ReadIndices(uint32_t idx) const override { return idx; }
-  TypefaceRef ReadFontId(uint32_t idx) const override { return fonts_.at(idx); }
+  uint32_t GlyphCount() const { return fonts_.size(); }
+  uint32_t TextCount() const { return fonts_.size(); }
+  GlyphID ReadGlyphID(uint32_t idx) const { return idx + 1; }
+  float ReadAdvanceX(uint32_t idx) const { return advance_; }
+  uint32_t ReadIndices(uint32_t idx) const { return idx; }
+  TypefaceRef ReadFontId(uint32_t idx) const { return fonts_.at(idx); }
 
  private:
   float advance_;
@@ -118,7 +120,7 @@ ShapeResultRef MakeMultiFontShapeResult(float advance,
 
 TEST(BaseRun, Constructor) {
   ParagraphImpl paragraph;
-  const Style style;
+  const ttoffice::tttext::Style style;
   const uint32_t start_char_pos = 0;
   const uint32_t end_char_pos = 2;
   const RunType type = RunType::kTextRun;
@@ -134,12 +136,12 @@ TEST(BaseRun, Constructor) {
 TEST(BaseRun, FontFamilyOrderParticipatesInShapingMerge) {
   TestableParagraphImpl paragraph;
   paragraph.SetBidiLevelsForTest({0, 0});
-  Style style_ab;
+  ttoffice::tttext::Style style_ab;
   style_ab.SetFontDescriptor(
-      FontDescriptor{{"A", "B"}, FontStyle::Normal(), 0});
-  Style style_ba;
+      *ttoffice::tttext::MakeTestFontDescriptor({"A", "B"}));
+  ttoffice::tttext::Style style_ba;
   style_ba.SetFontDescriptor(
-      FontDescriptor{{"B", "A"}, FontStyle::Normal(), 0});
+      *ttoffice::tttext::MakeTestFontDescriptor({"B", "A"}));
   BaseRun run_ab(&paragraph, style_ab.GetImpl(), 0, 1, RunType::kTextRun);
   BaseRun run_ba(&paragraph, style_ba.GetImpl(), 1, 2, RunType::kTextRun);
 
@@ -148,7 +150,7 @@ TEST(BaseRun, FontFamilyOrderParticipatesInShapingMerge) {
 
 TEST(BaseRun, AssignmentOperator) {
   ParagraphImpl paragraph;
-  const Style style;
+  const ttoffice::tttext::Style style;
   const uint32_t start_char_pos = 0;
   const uint32_t end_char_pos = 2;
   const RunType type = RunType::kTextRun;
@@ -184,14 +186,16 @@ TEST(BaseRun, GetTypeMethod) {
   };
   for (const auto& pair : map) {
     ParagraphImpl paragraph;
-    BaseRun run(&paragraph, Style().GetImpl(), 0, 2, pair.first);
+    BaseRun run(&paragraph, ttoffice::tttext::Style().GetImpl(), 0, 2,
+                pair.first);
     EXPECT_TRUE((run.*pair.second)());
   }
 }
 
 TEST(BaseRun, BoundaryType) {
   ParagraphImpl paragraph;
-  BaseRun run(&paragraph, Style().GetImpl(), 0, 2, RunType::kTextRun);
+  BaseRun run(&paragraph, ttoffice::tttext::Style().GetImpl(), 0, 2,
+              RunType::kTextRun);
   run.SetBoundaryType(BoundaryType::kWord);
   EXPECT_EQ(run.GetBoundaryType(), BoundaryType::kWord);
 }
@@ -200,8 +204,8 @@ TEST(TextRun, LastNoneSpaceCharPos) {
   ParagraphImpl paragraph;
   const char content[] = " 1 3 ";
   paragraph.AddTextRun(nullptr, content);
-  BaseRun run(&paragraph, Style().GetImpl(), 0, strlen(content),
-              RunType::kTextRun);
+  BaseRun run(&paragraph, ttoffice::tttext::Style().GetImpl(), 0,
+              strlen(content), RunType::kTextRun);
   EXPECT_EQ(run.LastNoneSpaceCharPos(), 4u);
 }
 
@@ -210,14 +214,15 @@ TEST(GhostRun, GhostContent) {
   std::unique_ptr<TTShaper> shaper = TestUtils::getTestShaper();
   paragraph.SetShaper(shaper.get());
   std::u32string ghost_content(U"ghost content");
-  GhostRun run(&paragraph, Style().GetImpl(), 0, ghost_content.c_str(),
-               ghost_content.size());
+  GhostRun run(&paragraph, ttoffice::tttext::Style().GetImpl(), 0,
+               ghost_content.c_str(), ghost_content.size());
   EXPECT_EQ(run.GetGhostContent().ToString(), "ghost content");
 }
 
 TEST(ObjectRun, RunDelegate) {
   ParagraphImpl paragraph;
-  BaseRun run(&paragraph, Style().GetImpl(), 0, 2, RunType::kInlineObject);
+  BaseRun run(&paragraph, ttoffice::tttext::Style().GetImpl(), 0, 2,
+              RunType::kInlineObject);
   auto delegate = std::make_shared<TestShape>();
   run.SetRunDelegate(delegate);
   EXPECT_EQ(run.GetRunDelegate(), delegate.get());
@@ -225,7 +230,7 @@ TEST(ObjectRun, RunDelegate) {
 
 TEST(BaseRun, GetWidthAddsTextSkewExtraWidth) {
   ParagraphImpl paragraph;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSkew(-0.25f);
   TestableBaseRun run(&paragraph, style.GetImpl(), 0, 2, RunType::kTextRun);
   auto typeface = std::make_shared<TestTypeface>(-20.f);
@@ -239,7 +244,7 @@ TEST(BaseRun, GetWidthIncludesPunctuationCompression) {
   paragraph.GetParagraphStyle().SetPunctuationCompressOptions(
       PunctuationCompressOption::kAll);
   paragraph.AddTextRun(nullptr, u8"，");
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSkew(-0.25f);
   TestableBaseRun run(&paragraph, style.GetImpl(), 0, 1,
                       RunType::kPunctuationRun);
@@ -255,7 +260,7 @@ TEST(BaseRun, GetWidthIncludesPunctuationCompression) {
 
 TEST(BaseRun, GetWidthAddsItalicExtraWidth) {
   ParagraphImpl paragraph;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetItalic(true);
   TestableBaseRun run(&paragraph, style.GetImpl(), 0, 2, RunType::kTextRun);
   auto typeface = std::make_shared<TestTypeface>(-20.f);
@@ -266,7 +271,7 @@ TEST(BaseRun, GetWidthAddsItalicExtraWidth) {
 
 TEST(BaseRun, GetWidthUsesFirstRunFontForSkewExtraWidth) {
   ParagraphImpl paragraph;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSkew(-0.25f);
   TestableBaseRun run(&paragraph, style.GetImpl(), 0, 2, RunType::kTextRun);
   auto first_typeface = std::make_shared<TestTypeface>(-20.f);
@@ -280,7 +285,7 @@ TEST(BaseRun, GetWidthUsesFirstRunFontForSkewExtraWidth) {
 
 TEST(BaseRun, MeasureRunByWidthIncludesSkewExtraWidth) {
   ParagraphImpl paragraph;
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSkew(-0.25f);
   TestableBaseRun run(&paragraph, style.GetImpl(), 0, 2, RunType::kTextRun);
   auto typeface = std::make_shared<TestTypeface>(-20.f);

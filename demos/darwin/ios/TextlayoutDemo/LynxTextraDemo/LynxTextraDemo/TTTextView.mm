@@ -4,22 +4,22 @@
 
 #import "TTTextView.h"
 
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/style.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
-
 #include <memory>
 
 #include "paragraph_test.h"
+#include "src/capi/textra_text_context_internal.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/style.h"
+#include "src/textlayout/text_layout.h"
 
 @interface TTTextView () {
   std::unique_ptr<TextLayout> layout_;
-  std::unique_ptr<TTTextContext> context_;
+  std::unique_ptr<textra_text_context_t> context_;
   std::unique_ptr<Paragraph> paragraph_;
   std::unique_ptr<LayoutRegion> layout_region_;
   std::unique_ptr<FontmgrCollection> font_collection_;
@@ -30,11 +30,12 @@
 
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
-  auto fontmgr = PlatformHelper::CreateFontManager();
-  font_collection_ = std::make_unique<FontmgrCollection>(fontmgr);
+  auto fontmgr = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+  font_collection_ = std::make_unique<FontmgrCollection>(std::move(fontmgr));
   layout_ = std::make_unique<TextLayout>(font_collection_.get(),
                                          RenderingBackend::kIOS);
-  context_ = std::make_unique<TTTextContext>();
+  context_ = std::make_unique<textra_text_context_t>();
   paragraph_ = Paragraph::Create();
   return self;
 }
@@ -52,10 +53,10 @@
   auto str = "عربي";
   //  auto str = "میں بہت بڑا مداح ہوں!";
   //  auto str = "❄️ 冬日慵懒";
-  FontDescriptor fd;
-  fd.font_style_ =
-      FontStyle(FontStyle::kMedium_Weight, FontStyle::kNormal_Width,
-                FontStyle::kUpright_Slant);
+  FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      fd_cleanup(&fd, textra_font_descriptor_reset);
+  fd.font_style = {500, 5, 0};
   tttext::Style style;
   style.SetFontDescriptor(fd);
   style.SetTextSize(24);
@@ -69,9 +70,11 @@
 - (void)drawRect:(CGRect)rect {
   [super drawRect:rect];
   UIGraphicsGetCurrentContext();
-  auto ios_canvas =
-      PlatformHelper::CreateCanvasHelper(UIGraphicsGetCurrentContext());
-  ios_canvas->DrawColor(0xFFFFFFFF);
+  auto ios_canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(),
+                           UIGraphicsGetCurrentContext(), nullptr),
+      DestroyPlatformCanvas);
+  ttoffice::tttext::CanvasDrawColor(ios_canvas.get(), 0xFFFFFFFF);
   LayoutDrawer layout_drawer(ios_canvas.get());
   layout_drawer.DrawLayoutPage(layout_region_.get());
 }
@@ -82,7 +85,7 @@
 }
 
 + (void)TestWithId:(int32_t)id
-          onCanvas:(ICanvasHelper*)canvas
+          onCanvas:(Canvas*)canvas
     fontCollection:(FontmgrCollection*)font_collection {
   ParagraphTest paragraph_test(RenderingBackend::kIOSSelfRendering,
                                font_collection);

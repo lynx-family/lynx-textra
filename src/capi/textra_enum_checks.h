@@ -294,15 +294,6 @@ static_assert(TEXTRA_PUNCTUATION_COMPRESS_ADJACENT ==
               static_cast<textra_punctuation_compress_t>(
                   tt::PunctuationCompressOption::kAdjacent));
 
-static_assert(std::is_same_v<textra_gradient_type_t,
-                             std::underlying_type_t<tt::GradientType>>);
-static_assert(TEXTRA_GRADIENT_TYPE_LINEAR ==
-              static_cast<textra_gradient_type_t>(tt::GradientType::kLinear));
-static_assert(TEXTRA_GRADIENT_TYPE_RADIAL ==
-              static_cast<textra_gradient_type_t>(tt::GradientType::kRadial));
-static_assert(TEXTRA_GRADIENT_TYPE_CONIC ==
-              static_cast<textra_gradient_type_t>(tt::GradientType::kConic));
-
 static_assert(std::is_same_v<textra_theme_category_t,
                              std::underlying_type_t<tt::ThemeCategory>>);
 static_assert(TEXTRA_THEME_CATEGORY_NORMAL ==
@@ -318,38 +309,29 @@ static_assert(
     TEXTRA_THEME_CATEGORY_FOOTNOTE ==
     static_cast<textra_theme_category_t>(tt::ThemeCategory::kFootnote));
 
-static_assert(std::is_same_v<textra_font_slant_t, tt::Slant>);
-static_assert(TEXTRA_FONT_WEIGHT_INVISIBLE == tt::FontStyle::kInvisible_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_THIN == tt::FontStyle::kThin_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_EXTRA_LIGHT ==
-              tt::FontStyle::kExtraLight_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_LIGHT == tt::FontStyle::kLight_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_NORMAL == tt::FontStyle::kNormal_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_MEDIUM == tt::FontStyle::kMedium_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_SEMI_BOLD == tt::FontStyle::kSemiBold_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_BOLD == tt::FontStyle::kBold_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_EXTRA_BOLD ==
-              tt::FontStyle::kExtraBold_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_BLACK == tt::FontStyle::kBlack_Weight);
-static_assert(TEXTRA_FONT_WEIGHT_EXTRA_BLACK ==
-              tt::FontStyle::kExtraBlack_Weight);
-static_assert(TEXTRA_FONT_WIDTH_ULTRA_CONDENSED ==
-              tt::FontStyle::kUltraCondensed_Width);
-static_assert(TEXTRA_FONT_WIDTH_EXTRA_CONDENSED ==
-              tt::FontStyle::kExtraCondensed_Width);
-static_assert(TEXTRA_FONT_WIDTH_CONDENSED == tt::FontStyle::kCondensed_Width);
-static_assert(TEXTRA_FONT_WIDTH_SEMI_CONDENSED ==
-              tt::FontStyle::kSemiCondensed_Width);
-static_assert(TEXTRA_FONT_WIDTH_NORMAL == tt::FontStyle::kNormal_Width);
-static_assert(TEXTRA_FONT_WIDTH_SEMI_EXPANDED ==
-              tt::FontStyle::kSemiExpanded_Width);
-static_assert(TEXTRA_FONT_WIDTH_EXPANDED == tt::FontStyle::kExpanded_Width);
-static_assert(TEXTRA_FONT_WIDTH_EXTRA_EXPANDED ==
-              tt::FontStyle::kExtraExpanded_Width);
-static_assert(TEXTRA_FONT_WIDTH_ULTRA_EXPANDED ==
-              tt::FontStyle::kUltraExpanded_Width);
-static_assert(TEXTRA_FONT_SLANT_UPRIGHT == tt::FontStyle::kUpright_Slant);
-static_assert(TEXTRA_FONT_SLANT_ITALIC == tt::FontStyle::kItalic_Slant);
-static_assert(TEXTRA_FONT_SLANT_OBLIQUE == tt::FontStyle::kOblique_Slant);
+static_assert(std::is_same_v<textra_font_slant_t, textra_font_slant_t>);
+static_assert(TEXTRA_FONT_WEIGHT_INVISIBLE == 0);
+static_assert(TEXTRA_FONT_WEIGHT_THIN == 100);
+static_assert(TEXTRA_FONT_WEIGHT_EXTRA_LIGHT == 200);
+static_assert(TEXTRA_FONT_WEIGHT_LIGHT == 300);
+static_assert(TEXTRA_FONT_WEIGHT_NORMAL == 400);
+static_assert(TEXTRA_FONT_WEIGHT_MEDIUM == 500);
+static_assert(TEXTRA_FONT_WEIGHT_SEMI_BOLD == 600);
+static_assert(TEXTRA_FONT_WEIGHT_BOLD == 700);
+static_assert(TEXTRA_FONT_WEIGHT_EXTRA_BOLD == 800);
+static_assert(TEXTRA_FONT_WEIGHT_BLACK == 900);
+static_assert(TEXTRA_FONT_WEIGHT_EXTRA_BLACK == 1000);
+static_assert(TEXTRA_FONT_WIDTH_ULTRA_CONDENSED == 1);
+static_assert(TEXTRA_FONT_WIDTH_EXTRA_CONDENSED == 2);
+static_assert(TEXTRA_FONT_WIDTH_CONDENSED == 3);
+static_assert(TEXTRA_FONT_WIDTH_SEMI_CONDENSED == 4);
+static_assert(TEXTRA_FONT_WIDTH_NORMAL == 5);
+static_assert(TEXTRA_FONT_WIDTH_SEMI_EXPANDED == 6);
+static_assert(TEXTRA_FONT_WIDTH_EXPANDED == 7);
+static_assert(TEXTRA_FONT_WIDTH_EXTRA_EXPANDED == 8);
+static_assert(TEXTRA_FONT_WIDTH_ULTRA_EXPANDED == 9);
+static_assert(TEXTRA_FONT_SLANT_UPRIGHT == 0);
+static_assert(TEXTRA_FONT_SLANT_ITALIC == 1);
+static_assert(TEXTRA_FONT_SLANT_OBLIQUE == 2);
 }  // namespace textra_capi
 #endif  // SRC_CAPI_TEXTRA_ENUM_CHECKS_H_

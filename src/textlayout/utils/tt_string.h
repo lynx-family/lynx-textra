@@ -5,18 +5,17 @@
 #ifndef SRC_TEXTLAYOUT_UTILS_TT_STRING_H_
 #define SRC_TEXTLAYOUT_UTILS_TT_STRING_H_
 
-#include <textra/macro.h>
-
 #include <cstdint>
 #include <string>
 #include <vector>
 
+#include "src/textlayout/macro.h"
 #include "src/textlayout/utils/u_8_string.h"
 namespace ttoffice {
 namespace tttext {
 using CharPos = uint32_t;
 class TTStringPiece;
-class L_EXPORT TTStringInterface {
+class TTStringInterface {
  public:
   TTStringInterface() = default;
   virtual ~TTStringInterface() = default;
@@ -35,13 +34,13 @@ class L_EXPORT TTStringInterface {
                                uint32_t char_length) const = 0;
   virtual char operator[](uint32_t bytes) const = 0;
 };
-class L_EXPORT TTString final : public TTStringInterface {
+class TTString final : public TTStringInterface {
   friend TTStringPiece;
 
  public:
   TTString() = default;
   TTString(const TTString& tt_string) : TTString(tt_string.string_) {}
-  L_EXPORT explicit TTString(const char* data) {
+  explicit TTString(const char* data) {
     if (data) {
       AppendString(data, static_cast<uint32_t>(strlen(data)));
     }
@@ -58,7 +57,7 @@ class L_EXPORT TTString final : public TTStringInterface {
   }
   explicit TTString(const char32_t* data, uint32_t length)
       : TTString(base::U32StringToU8(data, length)) {}
-  L_EXPORT ~TTString() override = default;
+  ~TTString() override = default;
 
  public:
   TTStringPiece ToPiece() const;

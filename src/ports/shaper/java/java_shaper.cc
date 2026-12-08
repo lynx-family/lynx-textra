@@ -4,12 +4,12 @@
 
 #include "src/ports/shaper/java/java_shaper.h"
 
-#include <textra/painter.h>
+#include <textra/textra_paint.h>
 
 #include "src/ports/native/java/tttext_jni_proxy.h"
 #include "src/ports/shaper/java/java_shaping_font_manager.h"
 #ifdef USE_ICU
-#include <textra/icu_wrapper.h>
+#include "src/textlayout/icu_wrapper.h"
 #endif
 
 #include <algorithm>
@@ -44,9 +44,9 @@ uint32_t GetChineseFontMask(char32_t ch) {
 }
 }  // namespace
 
-std::map<FontKey, std::shared_ptr<JavaTypeface>> JavaShaper::font_lst_;
+std::map<FontKey, std::shared_ptr<JavaTypefaceState>> JavaShaper::font_lst_;
 std::mutex JavaShaper::font_lst_lock_;
-JavaShaper::JavaShaper(const FontmgrCollection& font_collection)
+JavaShaper::JavaShaper(FontmgrCollection& font_collection)
     : TTShaper(font_collection) {
   font_manager_ = JavaShapingFontManager::Create(font_collection);
   if (!font_manager_) return;
@@ -80,10 +80,9 @@ void JavaShaper::OnShapeText(const ShapeKey& key, ShapeResult* result) const {
   }
   JavaShapingResult reader;
   const bool android_metrics_round =
-      context_ != nullptr && context_->IsAndroidMetricsRound();
-  const bool use_fallback_metrics = android_metrics_round &&
-                                    fd.platform_font_ == 0 &&
-                                    fd.font_family_list_.empty();
+      context_ != nullptr && context_->features.values[6];
+  const bool use_fallback_metrics =
+      android_metrics_round && fd.platform_font == 0 && (fd.family_count == 0);
   uint32_t chinese_fonts = 0;
   auto char_count = key.text_.length();
   reader.glyphs_.reserve(char_count * 2);
@@ -120,21 +119,20 @@ void JavaShaper::OnShapeText(const ShapeKey& key, ShapeResult* result) const {
 
     return;
   }
-  auto font =
-      font_manager_->matchTypeface(fd, android_metrics_round, chinese_fonts);
-  if (!font.typeface || !font.instance) {
+  auto font = font_manager_->MatchFont(fd, key.style_.GetFontSize(),
+                                       android_metrics_round, chinese_fonts);
+  if (!font.font || !font.instance) {
     env->DeleteLocalRef(j_content);
     return;
   }
-  reader.font_ = std::move(font.typeface);
+  reader.font_ = std::move(font.font);
   const float requested_font_size = key.style_.GetFontSize();
   const float font_size = android_metrics_round
                               ? std::floor(requested_font_size)
                               : requested_font_size;
   auto* info_list = (jfloatArray)env->CallObjectMethod(
       java_instance_->get(), proxy.JavaShaper_method_OnShapeText_, j_content,
-      font.instance, font_size, false,
-      fd.font_style_.GetSlant() == FontStyle::kItalic_Slant);
+      font.instance, font_size, false, fd.font_style.slant == 1);
   auto glyph_count = u16str.size();
   reader.text_count_ = static_cast<uint32_t>(char_count);
   if (info_list == nullptr) {
@@ -160,7 +158,7 @@ void JavaShaper::OnShapeText(const ShapeKey& key, ShapeResult* result) const {
   }
   reader.advances_.insert(reader.advances_.begin(), ret_advances,
                           ret_advances + glyph_count);
-  result->AppendPlatformShapingResult(reader);
+  result->AppendPlatformShapingResult(reader, key.style_.GetFontSize());
   env->ReleaseFloatArrayElements(info_list, ret_advances, JNI_ABORT);
   env->DeleteLocalRef(info_list);
   env->DeleteLocalRef(j_content);

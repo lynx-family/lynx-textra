@@ -17,15 +17,15 @@
 #ifndef MINIKIN_LAYOUT_CACHE_H
 #define MINIKIN_LAYOUT_CACHE_H
 
-#include "lib/LayoutCore.h"
+#include "src/ports/shaper/minikin/lib/LayoutCore.h"
 
 #include <mutex>
 
-#include "utils/LruCache.h"
+#include "src/ports/shaper/minikin/lib/utils/LruCache.h"
 
-#include "lib/FontCollection.h"
-#include "lib/Hasher.h"
-#include "lib/MinikinPaint.h"
+#include "src/ports/shaper/minikin/lib/FontCollection.h"
+#include "src/ports/shaper/minikin/lib/Hasher.h"
+#include "src/ports/shaper/minikin/lib/MinikinPaint.h"
 
 #ifdef _WIN32
 #include <io.h>

@@ -25,7 +25,7 @@ inline bool RunSkityComparison(const std::string& directory) {
   if (!report) return false;
   fputs("[\n", report);
   bool all = true;
-  auto manager = std::make_shared<SkityFontManager>();
+  FontmgrCollection fonts(CreateSkityFontManager());
   for (uint32_t i = 0; i < TEXTRA_DEMO_CASE_COUNT; ++i) {
     skity::Bitmap a(320, 200);
     auto old = skity::Canvas::MakeSoftwareCanvas(&a);
@@ -43,9 +43,9 @@ inline bool RunSkityComparison(const std::string& directory) {
     memset(static_cast<uint8_t*>(skity_bitmap_get_pixels(b.get())), 0, size);
     memset(static_cast<uint8_t*>(skity_bitmap_get_pixels(r.get())), 0, size);
     textra_demo_metrics_t ma{}, mb{}, mr{};
-    SkityCanvasHelper helper(old.get());
-    bool old_ok = RenderCpp(RenderingBackend::kSkity, manager, nullptr, &helper,
-                            i, 320, 200, &ma);
+    auto helper = CreateSkityCanvas(old.get());
+    bool old_ok = RenderCpp(RenderingBackend::kSkity, fonts, nullptr,
+                            helper.get(), i, 320, 200, &ma);
     auto status = TEXTRA_STATUS_OK;
     textra_font_manager_options_t fonts{};
     fonts.struct_size = sizeof(fonts);

@@ -17,7 +17,7 @@
 
 #define LOG_TAG "Minikin"
 
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 //#include <log/log.h>
 

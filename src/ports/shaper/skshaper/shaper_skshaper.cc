@@ -5,9 +5,9 @@
 #include "src/ports/shaper/skshaper/shaper_skshaper.h"
 
 #ifdef USE_ICU
-#include <textra/icu_wrapper.h>
+#include "src/textlayout/icu_wrapper.h"
 #else
-#include "icu_substitute/bidi/bidi_wrapper.h"
+#include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
 #endif
 
 #ifdef SK_SHAPER_HARFBUZZ_AVAILABLE
@@ -18,12 +18,14 @@
 #include "src/ports/native/java/tttext_jni_proxy.h"
 #endif
 
+#include "src/textlayout/style/style.h"
+
 #include <utility>
 #include <vector>
 
+#include "src/capi/textra_style_internal.h"
 #include "src/ports/shaper/skshaper/one_line_shaper.h"
 #include "src/ports/shaper/skshaper/run.h"
-#include "src/textlayout/style/style_impl.h"
 #include "src/textlayout/utils/log_util.h"
 
 namespace ttoffice {
@@ -88,9 +90,13 @@ class ShapingBlockReader : public PlatformShapingResultReader {
     return block.fRun->GetIndices()[idx_in_block + block.fGlyphs.GetStart()] +
            offset;
   }
+  FontRef ReadFont(uint32_t idx) const override {
+    return block_list_[SeekBlock(idx)].fRun->font();
+  }
   TypefaceRef ReadFontId(uint32_t idx) const override {
     auto& block = block_list_[SeekBlock(idx)];
-    return block.fRun->font().GetTypeface();
+    const auto& font = block.fRun->font();
+    return TypefaceRef(font, font->typeface);
   }
 
  private:
@@ -127,23 +133,29 @@ class ShapingBlockReader : public PlatformShapingResultReader {
   uint32_t text_count_;
 };
 
-void ShaperSkShaper::SetContext(TTTextContext& context) {
+void ShaperSkShaper::SetContext(textra_text_context_t& context) {
   TTShaper::SetContext(context);
-  if (context_->IsEnableSystemFontAdjust()) {
+  if (context_->features.values[4]) {
 #ifdef TEXTRA_ENABLE_ANDROID_BACKEND
     auto fm = TTTextJNIProxy::SystemDefaultFamilyName();
     font_collection_.SetDefaultSystemFontFamily(fm);
 #endif
   }
 }
-void ShaperSkShaper::ProcessShapeStyleTransform(StyleImpl& style) {
-  if (!context_ || !context_->IsEnableSystemFontAdjust()) return;
+void ShaperSkShaper::ProcessShapeStyleTransform(textra_style_t& style) {
+  if (!context_ || !context_->features.values[4]) return;
 #ifdef TEXTRA_ENABLE_ANDROID_BACKEND
-  auto font_size = style.text_size_;
-  auto font_weight = style.font_descriptor_.font_style_.GetWeight();
+  if (EnsureUniqueShapeStyle(&style.shape_style) != TEXTRA_STATUS_OK) return;
+  auto& shape = *style.shape_style;
+  auto descriptor_style = shape.font_descriptor.font_style;
+  auto font_size = shape.text_size;
+  auto font_weight = static_cast<uint16_t>(descriptor_style.weight);
   TTTextJNIProxy::GetInstance().SystemFontStyleAdjust(&font_size, &font_weight);
-  style.text_size_ = font_size;
-  style.font_descriptor_.font_style_.SetWeight(font_weight);
+  shape.text_size = font_size;
+  descriptor_style.weight = font_weight;
+  textra_font_descriptor_set_font_style(&shape.font_descriptor,
+                                        &descriptor_style);
+  UpdateShapeStyleHash(&shape);
 #endif
 }
 void ShaperSkShaper::ProcessBidirection(const char32_t* text, uint32_t length,
@@ -164,7 +176,7 @@ void ShaperSkShaper::OnShapeText(const ShapeKey& key,
   shaper_->shape(key.text_.c_str(), static_cast<uint32_t>(key.text_.length()),
                  key.style_, key.rtl_);
   const ShapingBlockReader reader(shaper_->fResolvedBlocks);
-  result->AppendPlatformShapingResult(reader);
+  result->AppendPlatformShapingResult(reader, key.style_.GetFontSize());
 }
 }  // namespace tttext
 }  // namespace ttoffice

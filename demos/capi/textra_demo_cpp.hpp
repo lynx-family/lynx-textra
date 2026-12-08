@@ -2,12 +2,12 @@
 // Licensed under the Apache License Version 2.0.
 #ifndef DEMOS_CAPI_TEXTRA_DEMO_CPP_HPP_
 #define DEMOS_CAPI_TEXTRA_DEMO_CPP_HPP_
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include <cmath>
 #include <cstdio>
@@ -16,29 +16,30 @@
 
 namespace textra_demo {
 inline bool RenderCpp(ttoffice::tttext::RenderingBackend backend,
-                      FontManagerRef manager, const void* native_font,
-                      ttoffice::tttext::ICanvasHelper* canvas,
+                      ttoffice::tttext::FontmgrCollection& fonts,
+                      const void* native_font, ttoffice::tttext::Canvas* canvas,
                       uint32_t sample_index, float width, float height,
                       textra_demo_metrics_t* metrics, bool rounded = false,
                       float font_size = 24) {
   using namespace ttoffice::tttext;
   const auto& sample = textra_demo_cases[sample_index];
-  FontmgrCollection fonts(manager);
   TextLayout engine(&fonts, backend);
   auto paragraph =
       Paragraph::Create(sample.single_line ? ParagraphType::kSingleLine
                                            : ParagraphType::kGeneral);
   ttoffice::tttext::Style style;
-  FontDescriptor fd;
-  fd.platform_font_ = reinterpret_cast<uintptr_t>(native_font);
+  FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      fd_cleanup(&fd, textra_font_descriptor_reset);
+  fd.platform_font = reinterpret_cast<uintptr_t>(native_font);
   style.SetFontDescriptor(fd);
   style.SetTextSize(font_size);
-  style.SetForegroundColor(TTColor{0xff203040});
+  style.SetForegroundColor(textra_color_t{0xff203040});
   style.SetBold(sample.bold != 0);
   style.SetItalic(sample.italic != 0);
   paragraph->AddTextRun(&style, sample.text,
                         static_cast<uint32_t>(strlen(sample.text)));
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.SetAndroidMetricsRound(rounded);
   LayoutDrawer drawer(canvas);
   if (sample.single_line) {

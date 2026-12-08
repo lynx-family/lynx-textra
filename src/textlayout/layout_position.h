@@ -5,10 +5,10 @@
 #ifndef SRC_TEXTLAYOUT_LAYOUT_POSITION_H_
 #define SRC_TEXTLAYOUT_LAYOUT_POSITION_H_
 
-#include <textra/macro.h>
-
 #include <limits>
 #include <numeric>
+
+#include "src/textlayout/macro.h"
 
 namespace ttoffice {
 namespace tttext {
@@ -23,7 +23,7 @@ namespace tttext {
  * - Representing the start and end positions of text lines
  * - Comparing positions for text range operations
  */
-class L_EXPORT LayoutPosition {
+class LayoutPosition {
  public:
   LayoutPosition(uint32_t run_idx, uint32_t char_idx)
       : run_idx_(run_idx), char_idx_(char_idx) {}

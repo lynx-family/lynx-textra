@@ -4,10 +4,6 @@
 // Test-only stdin/stdout adapter; mobile hosts must initialize their runtime.
 #include "test/perf/shaping_benchmark.h"
 
-#include <textra/fontmgr_collection.h>
-#include <textra/platform_helper.h>
-#include <textra/tttext_context.h>
-
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -23,7 +19,14 @@
 #include "rapidjson/document.h"
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
+#include "src/capi/textra_text_context_internal.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/text_layout.h"
 #include "src/textlayout/tt_shaper.h"
+#include "test/callback_providers.h"
+#include "test/capi/typeface_operations_test_support.h"
 #ifdef TEXTRA_PERF_SKITY
 #include <textra/platform/skity/skity_typeface_helper.h>
 #endif
@@ -54,7 +57,7 @@ void String(Writer* out, const char* key, const std::string& value) {
   out->String(value.c_str());
 }
 #ifdef TEXTRA_PERF_SKITY
-class FixedFonts final : public IFontManager {
+class FixedFonts final : public FontManagerProvider<FixedFonts> {
  public:
   explicit FixedFonts(std::vector<TypefaceRef> faces)
       : faces_(std::move(faces)) {}
@@ -62,20 +65,20 @@ class FixedFonts final : public IFontManager {
     const auto found = std::find(faces_.begin(), faces_.end(), face);
     return static_cast<size_t>(found - faces_.begin());
   }
-  int countFamilies() const override { return static_cast<int>(faces_.size()); }
-  TypefaceRef matchFamilyStyle(const char[], const FontStyle&) override {
+  int countFamilies() const { return static_cast<int>(faces_.size()); }
+  TypefaceRef matchFamilyStyle(const char[], const textra_font_style_t&) {
     return faces_.front();
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const FontStyle&,
-                                        const char*[], int,
-                                        uint32_t ch) override {
+  TypefaceRef matchFamilyStyleCharacter(const char[],
+                                        const textra_font_style_t&,
+                                        const char*[], int, uint32_t ch) {
     for (const auto& face : faces_) {
-      if (face->UnicharToGlyph(ch)) return face;
+      if (textra_typeface_unichar_to_glyph(face.get(), ch, 0)) return face;
     }
     return nullptr;
   }
-  TypefaceRef makeFromFile(const char[], int) override { return nullptr; }
-  TypefaceRef legacyMakeTypeface(const char[], FontStyle) const override {
+  TypefaceRef makeFromFile(const char[], int) { return nullptr; }
+  TypefaceRef legacyMakeTypeface(const char[], textra_font_style_t) const {
     return faces_.front();
   }
 
@@ -126,12 +129,13 @@ int RunShapingBenchmark(const std::string& input,
   if (backend_name == "android") backend = RenderingBackend::kAndroid;
   if (backend_name == "harmony") backend = RenderingBackend::kOHOS;
   if (backend == RenderingBackend::kInvalid ||
-      !PlatformHelper::IsBackendAvailable(backend))
+      !IsRenderingBackendAvailable(
+          static_cast<textra_rendering_backend_t>(backend)))
     return 4;
 #ifndef TEXTRA_PERF_SKITY
   if (backend == RenderingBackend::kSkity) return 4;
 #endif
-  FontManagerRef manager;
+  FontManagerOwner manager{nullptr, textra_font_manager_destroy};
   uint64_t font_hash = 1469598103934665603ull;
 #ifdef TEXTRA_PERF_SKITY
   if (backend == RenderingBackend::kSkity) {
@@ -153,8 +157,7 @@ int RunShapingBenchmark(const std::string& input,
       for (const auto& path : paths) {
         const auto face = skity::Typeface::MakeFromFile(path.c_str());
         if (!face) return 3;
-        faces.push_back(
-            std::make_shared<skity::textlayout::SkityTypefaceHelper>(face));
+        faces.push_back(skity::textlayout::CreateSkityTypeface(face));
       }
       loaded_faces = std::move(faces);
       loaded_paths = paths;
@@ -169,15 +172,17 @@ int RunShapingBenchmark(const std::string& input,
     manager = std::make_shared<FixedFonts>(std::move(faces));
   }
 #endif
-  if (!manager) manager = PlatformHelper::CreateFontManager(backend);
+  if (!manager)
+    manager = ttoffice::tttext::AdoptFontManager(CreatePlatformFontManager(
+        static_cast<textra_rendering_backend_t>(backend), nullptr));
   if (!manager) return 4;
-  FontmgrCollection fonts(manager);
+  FontmgrCollection fonts(std::move(manager));
   auto shaper = TTShaper::CreateShaper(&fonts, backend);
   if (!shaper) return 4;
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   context.EnableFeature(FeatureOption::kDisableShapeCache, true);
   shaper->SetContext(context);
-  ShapeStyle style(FontDescriptor{}, 16);
+  ShapeStyle style(DefaultFontDescriptor(), 16);
   std::u32string text;
   for (const auto& cp : request["codepoints"].GetArray()) {
     if (!cp.IsUint() || cp.GetUint() > 0x10FFFF ||
@@ -198,7 +203,7 @@ int RunShapingBenchmark(const std::string& input,
   for (uint32_t i = 0; i < first->CharCount(); ++i) {
     signature = Mix(signature, first->CharToGlyph(i));
   }
-  std::vector<const ITypefaceHelper*> font_order;
+  std::vector<const Typeface*> font_order;
   for (uint32_t i = 0; i < first->GlyphCount(); ++i) {
     signature = Mix(signature, first->Glyphs(i));
     signature = Mix(signature, first->GlyphToChar(i));
@@ -212,12 +217,12 @@ int RunShapingBenchmark(const std::string& input,
       signature = Mix(signature, static_cast<uint64_t>(std::llround(
                                      first->Positions(i)[axis] * 65536)));
     }
-    const auto& face = first->Font(i);
+    const auto* face = first->Font(i) ? first->Font(i)->typeface : nullptr;
     if (!face) return 5;
     // Include font assignment without hashing process-local pointer/ID values.
-    auto found = std::find(font_order.begin(), font_order.end(), face.get());
+    auto found = std::find(font_order.begin(), font_order.end(), face);
     if (found == font_order.end()) {
-      font_order.push_back(face.get());
+      font_order.push_back(face);
       found = font_order.end() - 1;
     }
     signature =
@@ -225,8 +230,8 @@ int RunShapingBenchmark(const std::string& input,
 #ifdef __APPLE__
     if (backend == RenderingBackend::kMacOS ||
         backend == RenderingBackend::kIOS) {
-      auto ct = std::static_pointer_cast<TypefaceCoreText>(face);
-      auto name = CTFontCopyPostScriptName(ct->GetFontRef());
+      auto name =
+          CTFontCopyPostScriptName(static_cast<CTFontRef>(face->native_font));
       if (!name) return 5;
       for (CFIndex j = 0; j < CFStringGetLength(name); ++j) {
         signature = Mix(signature, CFStringGetCharacterAtIndex(name, j));
@@ -236,7 +241,9 @@ int RunShapingBenchmark(const std::string& input,
 #endif
 #ifdef TEXTRA_PERF_SKITY
     if (backend == RenderingBackend::kSkity) {
-      signature = Mix(signature, static_cast<uint64_t>(face->GetFontIndex()));
+      signature = Mix(
+          signature,
+          static_cast<uint64_t>(textra_typeface_get_font_index(face.get())));
       // FixedFonts preserves the input-file order as stable font identity.
       auto fixed = std::static_pointer_cast<FixedFonts>(manager);
       signature = Mix(signature, fixed->Index(face));

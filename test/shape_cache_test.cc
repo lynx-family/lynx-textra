@@ -5,10 +5,47 @@
 #include "src/textlayout/shape_cache.h"
 
 #include <gtest/gtest.h>
-#include <textra/font_info.h>
 
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
 #include "src/textlayout/tt_shaper.h"
-#include "test_utils.h"
+
+namespace ttoffice {
+namespace tttext {
+class ShapeCacheTestAccess {
+ public:
+  static void Add(ShapeCache& cache, const ShapeKey& key,
+                  const ShapeResultRef& result) {
+    ShapeCache::Epoch epoch = 0;
+    cache.Find(key, &epoch);
+    cache.AddToCache(key, result, epoch);
+  }
+
+  static size_t GetMaxEntries(ShapeCache& cache) {
+    std::shared_lock lock(cache.mutex_);
+    return cache.max_entries_;
+  }
+
+  static size_t GetEntryCount(ShapeCache& cache) {
+    std::shared_lock lock(cache.mutex_);
+    return cache.shape_cache_.size();
+  }
+
+  static void SetMaxEntries(ShapeCache& cache, size_t max_entries) {
+    ShapeCache::RetiredEntries retired;
+    std::unique_lock lock(cache.mutex_);
+    cache.max_entries_ = max_entries;
+    cache.TrimLocked(&retired);
+  }
+
+  static void Trim(ShapeCache& cache) {
+    ShapeCache::RetiredEntries retired;
+    std::unique_lock lock(cache.mutex_);
+    cache.TrimLocked(&retired);
+  }
+};
+}  // namespace tttext
+}  // namespace ttoffice
 
 using namespace ttoffice::tttext;
 
@@ -16,6 +53,8 @@ namespace {
 
 class LigatureShapeResultReader final : public PlatformShapingResultReader {
  public:
+  explicit LigatureShapeResultReader(FontRef font = {})
+      : font_(std::move(font)) {}
   uint32_t GlyphCount() const override { return 2; }
   uint32_t TextCount() const override { return 3; }
   GlyphID ReadGlyphID(uint32_t idx) const override { return glyphs_.at(idx); }
@@ -31,8 +70,10 @@ class LigatureShapeResultReader final : public PlatformShapingResultReader {
     return char_indices_.at(idx);
   }
   TypefaceRef ReadFontId(uint32_t idx) const override { return nullptr; }
+  FontRef ReadFont(uint32_t idx) const override { return font_; }
 
  private:
+  FontRef font_;
   std::vector<GlyphID> glyphs_{10, 20};
   std::vector<std::array<float, 2>> advances_{{5.f, 0.f}, {6.f, 0.f}};
   std::vector<uint32_t> char_indices_{0, 2};
@@ -41,34 +82,34 @@ class LigatureShapeResultReader final : public PlatformShapingResultReader {
 }  // namespace
 
 TEST(ShapeCache, AddToCacheAndFind) {
-  FontDescriptor font1;
-  FontDescriptor font2;
-  font2.font_style_ = FontStyle::Bold();
+  FontDescriptor font1 = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      font1_cleanup(&font1, textra_font_descriptor_reset);
+  FontDescriptor font2 = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      font2_cleanup(&font2, textra_font_descriptor_reset);
+  font2.font_style = {700, 5, 0};
   ShapeKey key1(U"1", 2, FontDescriptor(font1), 10.f, false);
   ShapeKey key2(U"A", 2, FontDescriptor(font1), 10.f, false);
   ShapeKey key3(U"1", 2, FontDescriptor(font2), 10.f, false);
   ShapeKey key4(U"1", 2, FontDescriptor(font1), 20.f, false);
   ShapeKey key5(U"1", 2, FontDescriptor(font1), 10.f, true);
 
-  const auto create_fake_shape_result = [](std::vector<GlyphID> glyphs) {
-    auto result = std::make_shared<ShapeResult>(glyphs.size(), false);
-    TestShapingResultReader reader(glyphs.size());
-    reader.glyphs_ = glyphs;
-    result->AppendPlatformShapingResult(reader);
-    return result;
+  const auto create_fake_shape_result = [] {
+    return std::make_shared<ShapeResult>(1, false);
   };
-  const ShapeResultRef result1 = create_fake_shape_result({1});
-  const ShapeResultRef result2 = create_fake_shape_result({2});
-  const ShapeResultRef result3 = create_fake_shape_result({3});
-  const ShapeResultRef result4 = create_fake_shape_result({4});
-  const ShapeResultRef result5 = create_fake_shape_result({5});
+  const ShapeResultRef result1 = create_fake_shape_result();
+  const ShapeResultRef result2 = create_fake_shape_result();
+  const ShapeResultRef result3 = create_fake_shape_result();
+  const ShapeResultRef result4 = create_fake_shape_result();
+  const ShapeResultRef result5 = create_fake_shape_result();
 
   ShapeCache& cache = ShapeCache::GetInstance();
-  cache.AddToCache(key1, result1);
-  cache.AddToCache(key2, result2);
-  cache.AddToCache(key3, result3);
-  cache.AddToCache(key4, result4);
-  cache.AddToCache(key5, result5);
+  ShapeCacheTestAccess::Add(cache, key1, result1);
+  ShapeCacheTestAccess::Add(cache, key2, result2);
+  ShapeCacheTestAccess::Add(cache, key3, result3);
+  ShapeCacheTestAccess::Add(cache, key4, result4);
+  ShapeCacheTestAccess::Add(cache, key5, result5);
 
   EXPECT_EQ(cache.Find(key1), result1);
   EXPECT_EQ(cache.Find(key2), result2);
@@ -88,7 +129,7 @@ TEST(ShapeCache, ClearRemovesAllEntries) {
   auto result = std::make_shared<ShapeResult>(1, false);
   ShapeCache& cache = ShapeCache::GetInstance();
   cache.Clear();
-  cache.AddToCache(key, result);
+  ShapeCacheTestAccess::Add(cache, key, result);
 
   EXPECT_EQ(cache.Find(key), result);
   cache.Clear();
@@ -134,32 +175,129 @@ TEST(ShapeResultPiece, GlyphCountIncludesLigatureGlyphs) {
   EXPECT_EQ(full_range.GlyphCount(), 2u);
 }
 
-#ifdef USE_LRU_CACHE
-TEST(ShapeCache, LruCacheCapacity) {
-  auto int_to_shape_key = [](int i) {
-    std::u32string u32str;
-    for (auto c : std::to_string(i)) {
-      u32str.push_back(static_cast<char32_t>(c));
-    }
-    return ShapeKey(u32str.c_str(), u32str.length(), FontDescriptor(), 10.f,
-                    false);
-  };
-  constexpr int kDefaultCapacity =
-      android::LruCache<const ShapeKey,
-                        ShapeResultRef>::Capacity::kDefaultCapacity;
-  ShapeCache& cache = ShapeCache::GetInstance();
-  const auto dummy_shape_result = std::make_shared<ShapeResult>(1, false);
-  // Fill the cache with kDefaultCapacity entries
-  for (int i = 0; i < kDefaultCapacity; i++) {
-    cache.AddToCache(int_to_shape_key(i), dummy_shape_result);
+namespace {
+class ShapeCacheLimit {
+ public:
+  explicit ShapeCacheLimit(size_t capacity)
+      : previous_(
+            ShapeCacheTestAccess::GetMaxEntries(ShapeCache::GetInstance())) {
+    ShapeCache::GetInstance().Clear();
+    ShapeCacheTestAccess::SetMaxEntries(ShapeCache::GetInstance(), capacity);
   }
-  // Check all entries are still in the cache
-  for (int i = 0; i < kDefaultCapacity; i++) {
-    ShapeKey shape_key = int_to_shape_key(i);
-    EXPECT_NE(cache.Find(shape_key), nullptr);
+  ~ShapeCacheLimit() {
+    ShapeCache::GetInstance().Clear();
+    ShapeCacheTestAccess::SetMaxEntries(ShapeCache::GetInstance(), previous_);
   }
-  // Add one more entry, which should evict the least recently used entry
-  cache.AddToCache(int_to_shape_key(kDefaultCapacity), dummy_shape_result);
-  EXPECT_EQ(cache.Find(int_to_shape_key(0)), nullptr);
+
+ private:
+  size_t previous_;
+};
+
+ShapeKey CacheTestKey(const char32_t* text) {
+  return ShapeKey(text, std::char_traits<char32_t>::length(text),
+                  FontDescriptor(), 10.f, false);
 }
-#endif
+}  // namespace
+
+TEST(ShapeCache, EvictsUnusedResultsInLeastRecentlyUsedOrder) {
+  ShapeCacheLimit limit(2);
+  auto& cache = ShapeCache::GetInstance();
+  const auto first = CacheTestKey(U"first");
+  const auto second = CacheTestKey(U"second");
+  const auto third = CacheTestKey(U"third");
+  ShapeCacheTestAccess::Add(cache, first,
+                            std::make_shared<ShapeResult>(1, false));
+  ShapeCacheTestAccess::Add(cache, second,
+                            std::make_shared<ShapeResult>(1, false));
+  ASSERT_NE(cache.Find(first), nullptr);
+  ShapeCacheTestAccess::Add(cache, third,
+                            std::make_shared<ShapeResult>(1, false));
+  EXPECT_EQ(cache.Find(second), nullptr);
+  EXPECT_NE(cache.Find(first), nullptr);
+  EXPECT_NE(cache.Find(third), nullptr);
+  EXPECT_EQ(ShapeCacheTestAccess::GetEntryCount(cache), 2u);
+}
+
+TEST(ShapeCache, KeepsResultsReferencedByParagraphPieces) {
+  ShapeCacheLimit limit(1);
+  auto& cache = ShapeCache::GetInstance();
+  const auto first = CacheTestKey(U"first");
+  const auto second = CacheTestKey(U"second");
+  ShapeResultPiece piece;
+  {
+    auto result = std::make_shared<ShapeResult>(1, false);
+    piece.InitWithShapeResult(result, 0, 1);
+    ShapeCacheTestAccess::Add(cache, first, result);
+  }
+  auto active = std::make_shared<ShapeResult>(1, false);
+  ShapeCacheTestAccess::Add(cache, second, active);
+  EXPECT_EQ(ShapeCacheTestAccess::GetEntryCount(cache), 2u);
+  EXPECT_NE(cache.Find(first), nullptr);
+  piece = ShapeResultPiece();
+  ShapeCacheTestAccess::Trim(cache);
+  EXPECT_EQ(cache.Find(first), nullptr);
+  EXPECT_EQ(cache.Find(second), active);
+  EXPECT_EQ(ShapeCacheTestAccess::GetEntryCount(cache), 1u);
+}
+
+TEST(ShapeCache, LookupReferencePinsResultUntilReleased) {
+  ShapeCacheLimit limit(1);
+  auto& cache = ShapeCache::GetInstance();
+  const auto first = CacheTestKey(U"first");
+  const auto second = CacheTestKey(U"second");
+  ShapeCacheTestAccess::Add(cache, first,
+                            std::make_shared<ShapeResult>(1, false));
+  auto retained = cache.Find(first);
+  ShapeCacheTestAccess::Add(cache, second,
+                            std::make_shared<ShapeResult>(1, false));
+  EXPECT_EQ(cache.Find(first), retained);
+  retained.reset();
+  ShapeCacheTestAccess::Trim(cache);
+  EXPECT_EQ(ShapeCacheTestAccess::GetEntryCount(cache), 1u);
+}
+
+TEST(ShapeCache, DuplicateInsertionKeepsPublishedResult) {
+  ShapeCacheLimit limit(2);
+  auto& cache = ShapeCache::GetInstance();
+  const auto key = CacheTestKey(U"same");
+  auto first = std::make_shared<ShapeResult>(1, false);
+  ShapeCacheTestAccess::Add(cache, key, first);
+  ShapeCacheTestAccess::Add(cache, key,
+                            std::make_shared<ShapeResult>(1, false));
+  EXPECT_EQ(cache.Find(key), first);
+  EXPECT_EQ(ShapeCacheTestAccess::GetEntryCount(cache), 1u);
+}
+
+TEST(ShapeCache, ClearingCachePreservesFontsUsedByParagraphPieces) {
+  ShapeCacheLimit limit(1);
+  auto& cache = ShapeCache::GetInstance();
+  int destroys = 0;
+  textra_backend_typeface_api_t callbacks{};
+  callbacks.struct_size = sizeof(callbacks);
+  callbacks.version = TEXTRA_ABI_VERSION;
+  callbacks.destroy = [](void* userdata, void*) {
+    ++*static_cast<int*>(userdata);
+    // Provider resources must be released outside the ShapeCache mutex.
+    ShapeCacheTestAccess::GetEntryCount(ShapeCache::GetInstance());
+  };
+  std::weak_ptr<textra_font_t> observer;
+  ShapeResultPiece piece;
+  {
+    auto* face = CreateTypefaceResource(&callbacks, &destroys, &destroys, 0, 0);
+    ASSERT_NE(face, nullptr);
+    FontRef font(textra_font_create(face, 24), textra_font_unref);
+    textra_typeface_unref(face);
+    observer = font;
+    auto result = std::make_shared<ShapeResult>(3, false);
+    LigatureShapeResultReader reader(font);
+    result->AppendPlatformShapingResult(reader);
+    ShapeCacheTestAccess::Add(cache, CacheTestKey(U"retained"), result);
+    piece.InitWithShapeResult(result, 0, 3);
+  }
+  cache.Clear();
+  EXPECT_FALSE(observer.expired());
+  EXPECT_EQ(destroys, 0);
+  piece = ShapeResultPiece();
+  EXPECT_TRUE(observer.expired());
+  EXPECT_EQ(destroys, 1);
+}

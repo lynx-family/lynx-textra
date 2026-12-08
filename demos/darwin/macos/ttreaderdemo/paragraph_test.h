@@ -5,11 +5,9 @@
 #ifndef DEMOS_DARWIN_MACOS_TTREADERDEMO_PARAGRAPH_TEST_H_
 #define DEMOS_DARWIN_MACOS_TTREADERDEMO_PARAGRAPH_TEST_H_
 
-#include <textra/i_canvas_helper.h>
-#include <textra/i_font_manager.h>
-#include <textra/paragraph.h>
-#include <textra/run_delegate.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
 
 #include <cassert>
 #include <limits>
@@ -17,6 +15,8 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "test/capi/typeface_operations_test_support.h"
 
 using namespace tttext;
 class TestShape : public RunDelegate {
@@ -27,59 +27,95 @@ class TestShape : public RunDelegate {
  public:
   TestShape() = default;
   TestShape(float width, float height) : width_(width), height_(height) {}
-  float GetAscent() const override { return -height_; }
-  float GetDescent() const override { return 0; }
-  float GetAdvance() const override { return width_; }
-  void Draw(ICanvasHelper* canvas, float x, float y) override {
-    auto paint = canvas->CreatePainter();
+  float GetAscent() const { return -height_; }
+  float GetDescent() const { return 0; }
+  float GetAdvance() const { return width_; }
+  void Draw(Canvas* canvas, float x, float y) {
+    auto paint = std::make_unique<textra_paint_t>();
     paint->SetFillColor(0xFF00FF00);
     float left = x;
     float top = y;
-    canvas->DrawRect(left, top, left + width_, top + height_, paint.get());
+    ttoffice::tttext::CanvasDrawRect(canvas, left, top, left + width_,
+                                     top + height_, paint.get());
   }
 };
 
-class TestFontMgr : public IFontManager {
- public:
-  explicit TestFontMgr(std::vector<TypefaceRef> typeface_lst)
-      : typeface_lst_(std::move(typeface_lst)) {}
-  int countFamilies() const override {
-    return static_cast<int>(typeface_lst_.size());
-  }
-  TypefaceRef matchFamilyStyle(const char* familyName,
-                               const FontStyle& style) override {
-    assert(countFamilies() > 0);
-    return typeface_lst_[0];
-  }
-  TypefaceRef matchFamilyStyleCharacter(const char* familyName,
-                                        const FontStyle& style,
-                                        const char** bcp47, int bcp47Count,
-                                        uint32_t character) override {
-    for (auto typeface : typeface_lst_) {
-      if (typeface->UnicharToGlyph(character, 0) != 0) {
-        return typeface;
-      }
-    }
-    return nullptr;
-  }
-  TypefaceRef makeFromFile(const char* path, int ttcIndex) override {
-    return nullptr;
-  }
-  TypefaceRef legacyMakeTypeface(const char* familyName,
-                                 FontStyle style) const override {
-    return typeface_lst_[0];
-  }
-  TypefaceRef createTypefaceFromPlatformFont(
-      const void* platform_font) override {
-    return nullptr;
-  }
-  void* getPlatformFontFromTypeface(TypefaceRef typeface) override {
-    return typeface.get();
-  }
-
- private:
-  std::vector<TypefaceRef> typeface_lst_;
+struct TestFontState {
+  FontManagerOwner source{nullptr, textra_font_manager_destroy};
+  std::string family;
 };
+inline FontManagerOwner CreateTestFontManager(FontManagerOwner source,
+                                              std::string family,
+                                              RenderingBackend backend) {
+  auto state = std::make_unique<TestFontState>();
+  state->source = std::move(source);
+  state->family = std::move(family);
+  static const auto callbacks = [] {
+    textra_backend_font_manager_api_t a{};
+    a.struct_size = sizeof(a);
+    a.version = TEXTRA_ABI_VERSION;
+    a.destroy = [](void*, void* p) { delete static_cast<TestFontState*>(p); };
+    a.count_families = [](void*, void*, int32_t* out) -> textra_status_t {
+      *out = 1;
+      return TEXTRA_STATUS_OK;
+    };
+    a.match_family_style = [](void*, void* p, const char*,
+                              const textra_font_style_t* style,
+                              void** out) -> textra_status_t {
+      auto& s = *static_cast<TestFontState*>(p);
+      return (s.source)->callbacks.match_family_style(
+          (s.source)->userdata, (s.source)->native_manager, s.family.c_str(),
+          style, out);
+    };
+    a.match_family_style_literal = a.match_family_style;
+    a.match_generic_family = a.match_family_style;
+    a.legacy_make_typeface = a.match_family_style;
+    a.legacy_make_typeface_literal = a.match_family_style;
+    a.match_family_style_character =
+        [](void*, void* p, const char*, const textra_font_style_t* style,
+           const char* const*, uint32_t, uint32_t ch,
+           void** out) -> textra_status_t {
+      auto& s = *static_cast<TestFontState*>(p);
+      auto face = ([&] {
+        auto* source = (s.source).get();
+        const auto font_style = textra_font_style_t(style->weight, style->width,
+                                          static_cast<Slant>(style->slant));
+        const textra_font_style_t style{font_style.weight,
+                                        font_style.width,
+                                        font_style.slant};
+        void* face = nullptr;
+        auto status = source->callbacks.match_family_style(
+            source->userdata, source->native_manager, s.family.c_str(), &style,
+            &face);
+        return ttoffice::tttext::AdoptTypefaceRef(
+            textra_font_manager_adopt_typeface(source, face, status));
+      }());
+      *out = nullptr;
+      if (!face || !textra_typeface_unichar_to_glyph(face.get(), ch, 0))
+        return TEXTRA_STATUS_OK;
+      return (s.source)->callbacks.match_family_style(
+          (s.source)->userdata, (s.source)->native_manager, s.family.c_str(),
+          style, out);
+    };
+    a.make_from_file = [](void*, void*, const char*, int32_t,
+                          void** out) -> textra_status_t {
+      *out = nullptr;
+      return TEXTRA_STATUS_OK;
+    };
+    return a;
+  }();
+  textra_font_manager_options_t options{};
+  options.struct_size = sizeof(options);
+  options.font_manager = state.get();
+  options.userdata = (state->source)->userdata;
+  options.manager_callbacks = &callbacks;
+  options.typeface_callbacks = &(state->source)->typeface_callbacks;
+  auto result = AdoptFontManager(textra_font_manager_create_callback_resource(
+      options.manager_callbacks, options.typeface_callbacks, options.userdata,
+      options.font_manager, static_cast<uint32_t>(backend)));
+  if (result) state.release();
+  return result;
+}
 
 class ParagraphImageTest;
 class ParagraphTest {
@@ -91,7 +127,7 @@ class ParagraphTest {
 
  private:
   void DrawParagraph(
-      ICanvasHelper* canvas, Paragraph& paragraph, float width,
+      Canvas* canvas, Paragraph& paragraph, float width,
       LayoutMode width_mode = LayoutMode::kDefinite,
       LayoutMode height_mode = LayoutMode::kDefinite, uint32_t char_start = 0,
       uint32_t char_end = std::numeric_limits<uint32_t>::max()) const;
@@ -101,66 +137,66 @@ class ParagraphTest {
 
  public:
   static std::vector<std::pair<uint32_t, std::string>> GetTestCaseIdAndName();
-  void TestWithId(ICanvasHelper* canvas, float width, uint32_t test_id);
-  void DefaultTest(ICanvasHelper* canvas);
-  void TestSkParagraph(ICanvasHelper* canvas, const std::string& text);
-  void TestTTParagraph(ICanvasHelper* canvas, const std::string& text,
+  void TestWithId(Canvas* canvas, float width, uint32_t test_id);
+  void DefaultTest(Canvas* canvas);
+  void TestSkParagraph(Canvas* canvas, const std::string& text);
+  void TestTTParagraph(Canvas* canvas, const std::string& text,
                        float width) const;
 
  private:
-  using TestCaseFunction = void (ParagraphTest::*)(ICanvasHelper*, float) const;
+  using TestCaseFunction = void (ParagraphTest::*)(Canvas*, float) const;
   static std::vector<std::pair<std::string, TestCaseFunction>> GetTestCases();
-  void DisplayInfo(ICanvasHelper* canvas, float width) const;
-  void BlockTest(ICanvasHelper* canvas, float width) const;
-  void ParagraphBlockTest(ICanvasHelper* canvas, float width) const;
-  void TestSupSub(ICanvasHelper* canvas, float width) const;
-  void TestMultiStyleInWord(ICanvasHelper* canvas, float width) const;
-  void TestMultiParagraph(ICanvasHelper* canvas, float width) const;
-  void TestLargeImg(ICanvasHelper* canvas, float width) const;
-  void TestOneString(ICanvasHelper* canvas, float width) const;
-  void TestLineSpacing(ICanvasHelper* canvas, float width) const;
-  void TestDecoration(ICanvasHelper* canvas, float width) const;
-  void TestRTLDecorationBounds(ICanvasHelper* canvas, float width) const;
-  void TestMaxLine(ICanvasHelper* canvas, float width) const;
-  void TestPageHeight(ICanvasHelper* canvas, float width) const;
-  void TestGhostContent(ICanvasHelper* canvas, float width) const;
-  void TestLetterSpacing(ICanvasHelper* canvas, float width) const;
-  void TestEllipsis(ICanvasHelper* canvas, float width) const;
-  void TestWordBreak(ICanvasHelper* canvas, float width) const;
-  void TestLigature(ICanvasHelper* canvas, float width) const;
-  void ShapeWithOffsetYTest(ICanvasHelper* canvas, float width) const;
-  void TestFontStyle(ICanvasHelper* canvas, float width) const;
-  void TestCRLF(ICanvasHelper* canvas, float width) const;
-  void TestLineBreak(ICanvasHelper* canvas, float width) const;
-  void TestLayoutMode(ICanvasHelper* canvas, float width) const;
-  void TestLayoutMode2(ICanvasHelper* canvas, float width) const;
-  void TestRTLText(ICanvasHelper* canvas, float width) const;
-  void TestLineHeight(ICanvasHelper* canvas, float width) const;
-  void TestFontCollection(ICanvasHelper* canvas, float width) const;
-  void TestLineHeightOverride(ICanvasHelper* canvas, float width) const;
-  void TestEmoji(ICanvasHelper* canvas, float width) const;
-  void TestIntrinsicWidth(ICanvasHelper* canvas, float width) const;
-  void TestLongestLine(ICanvasHelper* canvas, float width) const;
-  void TestAlignment(ICanvasHelper* canvas, float width) const;
-  void TestStartEndAlignmentWithWriteDirection(ICanvasHelper* canvas,
+  void DisplayInfo(Canvas* canvas, float width) const;
+  void BlockTest(Canvas* canvas, float width) const;
+  void ParagraphBlockTest(Canvas* canvas, float width) const;
+  void TestSupSub(Canvas* canvas, float width) const;
+  void TestMultiStyleInWord(Canvas* canvas, float width) const;
+  void TestMultiParagraph(Canvas* canvas, float width) const;
+  void TestLargeImg(Canvas* canvas, float width) const;
+  void TestOneString(Canvas* canvas, float width) const;
+  void TestLineSpacing(Canvas* canvas, float width) const;
+  void TestDecoration(Canvas* canvas, float width) const;
+  void TestRTLDecorationBounds(Canvas* canvas, float width) const;
+  void TestMaxLine(Canvas* canvas, float width) const;
+  void TestPageHeight(Canvas* canvas, float width) const;
+  void TestGhostContent(Canvas* canvas, float width) const;
+  void TestLetterSpacing(Canvas* canvas, float width) const;
+  void TestEllipsis(Canvas* canvas, float width) const;
+  void TestWordBreak(Canvas* canvas, float width) const;
+  void TestLigature(Canvas* canvas, float width) const;
+  void ShapeWithOffsetYTest(Canvas* canvas, float width) const;
+  void TestFontStyle(Canvas* canvas, float width) const;
+  void TestCRLF(Canvas* canvas, float width) const;
+  void TestLineBreak(Canvas* canvas, float width) const;
+  void TestLayoutMode(Canvas* canvas, float width) const;
+  void TestLayoutMode2(Canvas* canvas, float width) const;
+  void TestRTLText(Canvas* canvas, float width) const;
+  void TestLineHeight(Canvas* canvas, float width) const;
+  void TestFontCollection(Canvas* canvas, float width) const;
+  void TestLineHeightOverride(Canvas* canvas, float width) const;
+  void TestEmoji(Canvas* canvas, float width) const;
+  void TestIntrinsicWidth(Canvas* canvas, float width) const;
+  void TestLongestLine(Canvas* canvas, float width) const;
+  void TestAlignment(Canvas* canvas, float width) const;
+  void TestStartEndAlignmentWithWriteDirection(Canvas* canvas,
                                                float width) const;
-  void TestBaselineOffset(ICanvasHelper* canvas, float width) const;
-  void TestPieceDraw(ICanvasHelper* canvas, float width) const;
-  void TestWordBoundary(ICanvasHelper* canvas, float width) const;
-  void TestRunDelegateEllipsis(ICanvasHelper* canvas, float width) const;
-  void TestWhiteSpaceBreakLine(ICanvasHelper* canvas, float width) const;
-  void TestLayoutedWidth(ICanvasHelper* canvas, float width) const;
-  void TestCharacterVerticalAlignment(ICanvasHelper* canvas, float width) const;
-  void TestParagraphVerticalAlignment(ICanvasHelper* canvas, float width) const;
-  void TestItalicFont(ICanvasHelper* canvas, float width) const;
-  void TestCJKBreak(ICanvasHelper* canvas, float width) const;
-  void TestPunctuationCompression(ICanvasHelper* canvas, float width) const;
-  void TestAlignWithBBox(ICanvasHelper* canvas, float width) const;
-  void TestModifyHAlignAfterLayout(ICanvasHelper* canvas, float width) const;
-  void TestApplyStyleInRange(ICanvasHelper* canvas, float width) const;
-  void TestTextShadow(ICanvasHelper* canvas, float width) const;
-  void TestHalfLeading(ICanvasHelper* canvas, float width) const;
-  void TestDominateBaseline(ICanvasHelper* canvas, float width) const;
+  void TestBaselineOffset(Canvas* canvas, float width) const;
+  void TestPieceDraw(Canvas* canvas, float width) const;
+  void TestWordBoundary(Canvas* canvas, float width) const;
+  void TestRunDelegateEllipsis(Canvas* canvas, float width) const;
+  void TestWhiteSpaceBreakLine(Canvas* canvas, float width) const;
+  void TestLayoutedWidth(Canvas* canvas, float width) const;
+  void TestCharacterVerticalAlignment(Canvas* canvas, float width) const;
+  void TestParagraphVerticalAlignment(Canvas* canvas, float width) const;
+  void TestItalicFont(Canvas* canvas, float width) const;
+  void TestCJKBreak(Canvas* canvas, float width) const;
+  void TestPunctuationCompression(Canvas* canvas, float width) const;
+  void TestAlignWithBBox(Canvas* canvas, float width) const;
+  void TestModifyHAlignAfterLayout(Canvas* canvas, float width) const;
+  void TestApplyStyleInRange(Canvas* canvas, float width) const;
+  void TestTextShadow(Canvas* canvas, float width) const;
+  void TestHalfLeading(Canvas* canvas, float width) const;
+  void TestDominateBaseline(Canvas* canvas, float width) const;
 
  private:
   uint32_t test_width = 490;
@@ -172,7 +208,7 @@ class ParagraphTest {
  private:
   RenderingBackend shaper_type_;
   FontmgrCollection* font_collection_;
-  std::unique_ptr<Painter> painter_;
+  std::unique_ptr<textra_paint_t> painter_;
 };
 
 #endif  // DEMOS_DARWIN_MACOS_TTREADERDEMO_PARAGRAPH_TEST_H_

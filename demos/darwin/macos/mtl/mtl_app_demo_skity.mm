@@ -2,7 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/fontmgr_collection.h>
+#include "src/textlayout/fontmgr_collection.h"
 #include <textra/platform/skity/skity_canvas_helper.h>
 
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
@@ -15,8 +15,8 @@ class MTLExample : public example::MTLApp {
   MTLExample()
       : example::MTLApp(800, 600, "MTL Shape Example", {1.f, 1.f, 1.f, 1.f}),
         font_collection_(nullptr) {
-    auto font_mgr = std::make_shared<SkityTestFontManager>();
-    font_collection_.SetDefaultFontManager(font_mgr);
+    auto font_mgr = CreateSkityTestFontManager();
+    font_collection_.SetDefaultFontManager(std::move(font_mgr));
   }
 
   ~MTLExample() override = default;
@@ -25,13 +25,13 @@ class MTLExample : public example::MTLApp {
   void OnUpdate(float) override {
     GetCanvas()->Save();
     GetCanvas()->DrawColor(0xFFFFFF00);
-    SkityCanvasHelper canvas(GetCanvas());
-    canvas.DrawColor(0xFFFFFFFF);
+    auto canvas = CreateSkityCanvas(GetCanvas());
+    GetCanvas()->DrawColor(0xFFFFFFFF);
     skity::Paint paint;
     paint.SetFillColor(1.0, 0, 0, 1.0f);
     paint.SetStyle(skity::Paint::kFill_Style);
     ParagraphTest paragraph_test_(RenderingBackend::kSkity, &font_collection_);
-    paragraph_test_.TestWithId(&canvas, width_, test_id);
+    paragraph_test_.TestWithId(canvas.get(), width_, test_id);
     GetCanvas()->Restore();
     GetCanvas()->Flush();
   }

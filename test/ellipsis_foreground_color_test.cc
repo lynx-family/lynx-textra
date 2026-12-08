@@ -4,16 +4,17 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph_style.h>
 
 #include <cstdint>
 #include <memory>
 #include <vector>
 
 #include "mocks.h"
+#include "src/capi/textra_paint_internal.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
 #include "src/textlayout/paragraph_impl.h"
+#include "src/textlayout/style/paragraph_style.h"
 #include "test_utils.h"
 
 using namespace ttoffice::tttext;
@@ -29,19 +30,19 @@ std::unique_ptr<ParagraphImpl> MakeTruncatedParagraph(
   auto paragraph = std::make_unique<ParagraphImpl>();
   auto& paragraph_style = paragraph->GetParagraphStyle();
 
-  Style default_style;
+  ttoffice::tttext::Style default_style;
   default_style.SetTextSize(kTextSize);
-  default_style.SetForegroundColor(TTColor::BLUE);
+  default_style.SetForegroundColor(TEXTRA_COLOR_BLUE);
   paragraph_style.SetDefaultStyle(default_style);
   paragraph_style.SetMaxLines(1);
   paragraph_style.SetEllipsis("...");
   paragraph_style.SetEllipsisUsesDefaultForeground(uses_default_foreground);
 
-  Style tail_style = default_style;
-  tail_style.SetForegroundColor(TTColor::RED);
+  ttoffice::tttext::Style tail_style = default_style;
+  tail_style.SetForegroundColor(TEXTRA_COLOR_RED);
 
-  Style leading_style = default_style;
-  leading_style.SetForegroundColor(TTColor::GREEN);
+  ttoffice::tttext::Style leading_style = default_style;
+  leading_style.SetForegroundColor(TEXTRA_COLOR_GREEN);
   paragraph->AddTextRun(&leading_style, "AAAAAAAAAA");
   paragraph->AddTextRun(&tail_style, "BBBBBBBBBBBBBBBBBBBB");
   return paragraph;
@@ -49,21 +50,22 @@ std::unique_ptr<ParagraphImpl> MakeTruncatedParagraph(
 
 struct DrawRecord {
   uint32_t glyph_count;
-  TTColor fill_color;
+  textra_color_t fill_color;
 };
 
 std::vector<DrawRecord> Draw(LayoutRegion* region,
                              MockCanvasHelper* canvas_helper) {
   std::vector<DrawRecord> records;
   ON_CALL(*canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<Painter>();
+    return std::make_unique<textra_paint_t>();
   }));
   EXPECT_CALL(*canvas_helper, DrawGlyphs(_, _, _, nullptr, 0, _, _, _, _, _))
-      .WillRepeatedly(Invoke([&](const ITypefaceHelper*, uint32_t glyph_count,
-                                 const uint16_t*, const char*, uint32_t, float,
-                                 float, float*, float*, Painter* painter) {
-        records.push_back(DrawRecord{glyph_count, painter->GetFillColor()});
-      }));
+      .WillRepeatedly(
+          Invoke([&](const Typeface*, uint32_t glyph_count, const uint16_t*,
+                     textra_write_direction_t direction, float, float, float*,
+                     float*, textra_paint_t* painter) {
+            records.push_back(DrawRecord{glyph_count, painter->GetFillColor()});
+          }));
   LayoutDrawer drawer(canvas_helper);
   drawer.DrawLayoutPage(region);
   return records;
@@ -81,7 +83,7 @@ TEST(EllipsisForegroundColorTest, DrawsDefaultForegroundColor) {
 
   ASSERT_FALSE(records.empty());
   EXPECT_EQ(records.back().glyph_count, 3u);
-  EXPECT_EQ(records.back().fill_color, TTColor::BLUE);
+  EXPECT_EQ(records.back().fill_color, TEXTRA_COLOR_BLUE);
 }
 
 TEST(EllipsisForegroundColorTest, WithoutOverrideKeepsTailForegroundColor) {
@@ -93,7 +95,7 @@ TEST(EllipsisForegroundColorTest, WithoutOverrideKeepsTailForegroundColor) {
 
   ASSERT_FALSE(records.empty());
   EXPECT_EQ(records.back().glyph_count, 3u);
-  EXPECT_EQ(records.back().fill_color, TTColor::RED);
+  EXPECT_EQ(records.back().fill_color, TEXTRA_COLOR_RED);
 }
 
 TEST(EllipsisForegroundColorTest, NoTruncationDoesNotDrawEllipsis) {

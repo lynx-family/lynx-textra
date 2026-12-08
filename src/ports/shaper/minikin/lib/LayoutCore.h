@@ -21,13 +21,13 @@
 
 //#include <gtest/gtest_prod.h>
 
-#include "lib/FontFamily.h"
-#include "lib/Hyphenator.h"
-#include "lib/MinikinExtent.h"
-#include "lib/MinikinFont.h"
-#include "lib/MinikinRect.h"
-#include "lib/Range.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/FontFamily.h"
+#include "src/ports/shaper/minikin/lib/Hyphenator.h"
+#include "src/ports/shaper/minikin/lib/MinikinExtent.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/MinikinRect.h"
+#include "src/ports/shaper/minikin/lib/Range.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
 namespace minikin {
 

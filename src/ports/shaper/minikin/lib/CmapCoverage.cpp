@@ -16,15 +16,15 @@
 
 // Determine coverage of font given its raw "cmap" OpenType table
 
-#include "lib/CmapCoverage.h"
+#include "src/ports/shaper/minikin/lib/CmapCoverage.h"
 
 #include <algorithm>
 #include <vector>
 
-#include "lib/Range.h"
-#include "lib/SparseBitSet.h"
+#include "src/ports/shaper/minikin/lib/Range.h"
+#include "src/ports/shaper/minikin/lib/SparseBitSet.h"
 
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 namespace minikin {
 

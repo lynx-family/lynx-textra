@@ -16,7 +16,7 @@
 
 #define LOG_TAG "Minikin"
 
-#include "LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
 
 //#include <log/log.h>
 // #include <unicode/uloc.h>
@@ -25,8 +25,8 @@
 
 #include <unordered_set>
 
-#include "Locale.h"
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 namespace minikin {
 

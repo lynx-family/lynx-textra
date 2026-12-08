@@ -34,7 +34,7 @@
 
 #include <assert.h>
 #include <stddef.h>
-#include "unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
 
 /**
  * Gets the next Unicode character in a UTF-8 sequence.  The index will

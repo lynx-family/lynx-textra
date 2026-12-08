@@ -216,15 +216,15 @@ public class JavaCanvasHelper {
     boolean gradient = p.getShader() != null;
     p.setShader(null);
     p.setColor(color_);
-    if (!gradient && color_ != 0 && stroke_color_ == color_) {
+    if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
       canvas_.drawLine(x1, y1, x2, y2, p);
     } else {
-      if (!gradient && color_ != 0) {
+      if (!gradient && has_fill_color_) {
         p.setStyle(Paint.Style.FILL);
         canvas_.drawLine(x1, y1, x2, y2, p);
       }
-      if (stroke_color_ != 0) {
+      if (has_stroke_color_) {
         p.setStyle(Paint.Style.STROKE);
         p.setColor(stroke_color_);
         canvas_.drawLine(x1, y1, x2, y2, p);
@@ -240,15 +240,15 @@ public class JavaCanvasHelper {
     Paint p = ReadPaint(stream, paint_);
     boolean gradient = p.getShader() != null;
     p.setColor(gradient ? 0xffffffff : color_);
-    if (!gradient && color_ != 0 && stroke_color_ == color_) {
+    if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
       canvas_.drawRect(l, t, r, b, p);
     } else {
-      if (gradient || color_ != 0) {
+      if (gradient || has_fill_color_) {
         p.setStyle(Paint.Style.FILL);
         canvas_.drawRect(l, t, r, b, p);
       }
-      if (stroke_color_ != 0) {
+      if (has_stroke_color_) {
         p.setStyle(Paint.Style.STROKE);
         p.setShader(null);
         p.setColor(stroke_color_);
@@ -266,7 +266,7 @@ public class JavaCanvasHelper {
     Paint p = ReadPaint(stream, paint_);
     boolean gradient = p.getShader() != null;
     p.setColor(gradient ? 0xffffffff : color_);
-    if (!gradient && color_ != 0 && stroke_color_ == color_) {
+    if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
       if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
         canvas_.drawRoundRect(l, t, r, b, radii, radii, p);
@@ -274,7 +274,7 @@ public class JavaCanvasHelper {
         canvas_.drawRect(l, t, r, b, p);
       }
     } else {
-      if (gradient || color_ != 0) {
+      if (gradient || has_fill_color_) {
         p.setStyle(Paint.Style.FILL);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
           canvas_.drawRoundRect(l, t, r, b, radii, radii, p);
@@ -282,7 +282,7 @@ public class JavaCanvasHelper {
           canvas_.drawRect(l, t, r, b, p);
         }
       }
-      if (stroke_color_ != 0) {
+      if (has_stroke_color_) {
         p.setStyle(Paint.Style.STROKE);
         p.setShader(null);
         p.setColor(stroke_color_);
@@ -311,15 +311,15 @@ public class JavaCanvasHelper {
     Paint p = ReadPaint(stream, paint_);
     boolean gradient = p.getShader() != null;
     p.setColor(gradient ? 0xffffffff : color_);
-    if (!gradient && color_ != 0 && stroke_color_ == color_) {
+    if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
       canvas_.drawCircle(x, y, r, p);
     } else {
-      if (gradient || color_ != 0) {
+      if (gradient || has_fill_color_) {
         p.setStyle(Paint.Style.FILL);
         canvas_.drawCircle(x, y, r, p);
       }
-      if (stroke_color_ != 0) {
+      if (has_stroke_color_) {
         p.setStyle(Paint.Style.STROKE);
         p.setShader(null);
         p.setColor(stroke_color_);
@@ -346,15 +346,15 @@ public class JavaCanvasHelper {
     Paint p = ReadPaint(stream, paint_);
     boolean gradient = p.getShader() != null;
     p.setColor(gradient ? 0xffffffff : color_);
-    if (!gradient && color_ != 0 && stroke_color_ == color_) {
+    if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
       canvas_.drawPath(path, p);
     } else {
-      if (gradient || color_ != 0) {
+      if (gradient || has_fill_color_) {
         p.setStyle(Paint.Style.FILL);
         canvas_.drawPath(path, p);
       }
-      if (stroke_color_ != 0) {
+      if (has_stroke_color_) {
         p.setStyle(Paint.Style.STROKE);
         p.setShader(null);
         p.setColor(stroke_color_);
@@ -393,15 +393,15 @@ public class JavaCanvasHelper {
     p.setTextSkewX((is_italic_ ? -0.25f : 0f) + text_skew_);
     boolean gradient = p.getShader() != null;
     p.setColor(gradient ? 0xffffffff : color_);
-    if (!gradient && color_ != 0 && stroke_color_ == color_) {
+    if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
       canvas_.drawText(text_, 0, char_count, x, y, p);
     } else {
-      if (gradient || color_ != 0) {
+      if (gradient || has_fill_color_) {
         p.setStyle(Paint.Style.FILL);
         canvas_.drawText(text_, 0, char_count, x, y, p);
       }
-      if (stroke_color_ != 0) {
+      if (has_stroke_color_) {
         p.setStyle(Paint.Style.STROKE);
         p.setShader(null);
         p.setColor(stroke_color_);
@@ -492,6 +492,8 @@ public class JavaCanvasHelper {
         painter.setStrokeCap(Paint.Cap.BUTT);
         break;
     }
+    has_fill_color_ = (flag & (1 << 6)) != 0;
+    has_stroke_color_ = (flag & (1 << 7)) != 0;
     is_bold_ = (flag & (1 << 2)) > 0;
     is_italic_ = (flag & (1 << 3)) > 0;
     is_underline_ = (flag & (1 << 4)) > 0;
@@ -593,6 +595,8 @@ public class JavaCanvasHelper {
 
   protected int color_;
   protected int stroke_color_;
+  protected boolean has_fill_color_;
+  protected boolean has_stroke_color_;
   protected Paint mPainter = new Paint();
   protected char[] text_ = new char[20];
 }

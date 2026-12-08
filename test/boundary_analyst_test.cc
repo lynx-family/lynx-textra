@@ -207,7 +207,7 @@ TEST(BoundaryAnalystTest, KeepAllAppliesWithPunctuationRestrictionDisabled) {
 TEST(BoundaryAnalystTest, KeepAllDefaultRespectsLocalOverrides) {
   constexpr std::u32string_view text = U"中文文本测试";
   StyleManager styles;
-  StyleImpl default_style;
+  Style default_style;
   default_style.SetWordBreak(WordBreakType::kKeepAll);
   styles.SetParagraphStyle(default_style);
   styles.SetWordBreak(WordBreakType::kNormal, 1, 1);
@@ -246,7 +246,7 @@ TEST(BoundaryAnalystTest, KeepAllTracksStyleChanges) {
   EXPECT_FALSE(styles.MayHaveKeepAll());
   EXPECT_EQ(boundary_at_one(), BoundaryType::kLineBreakable);
 
-  StyleImpl default_style;
+  Style default_style;
   default_style.SetWordBreak(WordBreakType::kKeepAll);
   styles.SetParagraphStyle(default_style);
   EXPECT_TRUE(styles.MayHaveKeepAll());

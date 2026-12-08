@@ -28,11 +28,11 @@
 
 #include <unicode/ubrk.h>
 
-#include "lib/IcuUtils.h"
-#include "lib/Macros.h"
-#include "lib/Range.h"
+#include "src/ports/shaper/minikin/lib/IcuUtils.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/Range.h"
 
-#include "Locale.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
 
 namespace minikin {
 

@@ -7,7 +7,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
+
+#include "src/capi/textra_canvas_internal.h"
+#include "test/capi/canvas_operations_test_support.h"
 
 #if defined(__APPLE__)
 #include <CoreGraphics/CoreGraphics.h>
@@ -29,6 +32,9 @@ static void TEXTRA_CALL destroy_object(void* userdata, void* object) {
   CHECK(userdata == NULL && object == &token);
   ++destroyed;
 }
+static void TEXTRA_CALL destroy_canvas(void* object) {
+  destroy_object(NULL, object);
+}
 static textra_status_t TEXTRA_CALL font_style(void* userdata, void* object,
                                               textra_font_style_t* out) {
   CHECK(userdata == NULL && object == &token);
@@ -41,19 +47,15 @@ static textra_status_t TEXTRA_CALL font_style(void* userdata, void* object,
 static void test_nested_struct_sizes(void) {
   textra_backend_canvas_api_t canvas_api = {0};
   canvas_api.struct_size = sizeof(canvas_api);
-  canvas_api.version = TEXTRA_CANVAS_API_VERSION;
-  canvas_api.destroy = destroy_object;
-  textra_canvas_options_t canvas = {sizeof(canvas),
-                                    TEXTRA_RENDERING_BACKEND_SKITY,
-                                    0,
-                                    &token,
-                                    &canvas_api,
-                                    NULL};
+  canvas_api.version = TEXTRA_ABI_VERSION;
+  canvas_api.destroy = destroy_canvas;
+  textra_canvas_options_t canvas = {
+      sizeof(canvas), TEXTRA_RENDERING_BACKEND_SKITY, 0, &token, &canvas_api};
   textra_layout_drawer_options_t draw = {sizeof(draw), &canvas, NULL, NULL};
   textra_layout_drawer_t* drawer = NULL;
   textra_backend_typeface_api_t face_api = {0};
   face_api.struct_size = sizeof(face_api);
-  face_api.version = TEXTRA_TYPEFACE_API_VERSION;
+  face_api.version = TEXTRA_ABI_VERSION;
   face_api.destroy = destroy_object;
   face_api.font_style = font_style;
   textra_typeface_options_t face = {
@@ -91,21 +93,29 @@ static void test_nested_struct_sizes(void) {
         TEXTRA_STATUS_UNSUPPORTED);
   CHECK(destroyed == 0);
 
-  canvas_api.version = TEXTRA_CANVAS_API_VERSION;
-  face_api.version = TEXTRA_TYPEFACE_API_VERSION;
-  // Trailing userdata is absent, even though the backing records contain it.
-  canvas.struct_size = offsetof(textra_canvas_options_t, userdata);
+  canvas_api.version = TEXTRA_ABI_VERSION;
+  face_api.version = TEXTRA_ABI_VERSION;
+  // Canvas is a complete borrowed record; font factory options still accept
+  // frozen prefixes and ignore fields outside their declared size.
+  canvas.struct_size = offsetof(textra_canvas_t, delegate_userdata);
+  CHECK(textra_layout_drawer_create(&draw, &drawer) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  canvas.struct_size = sizeof(canvas);
   face.struct_size = offsetof(textra_typeface_options_t, userdata);
-  canvas.userdata = face.userdata = &token;
+  face.userdata = &token;
+  OK(InitializeTestCanvas(draw.canvas));
   OK(textra_layout_drawer_create(&draw, &drawer));
   OK(textra_font_descriptor_set_typeface(descriptor, &face));
   textra_layout_drawer_destroy(drawer);
   textra_font_descriptor_destroy(descriptor);
+  CHECK(destroyed == 1);
+  canvas.callbacks->destroy(canvas.native_canvas);
   CHECK(destroyed == 2);
 
   // A header-only canvas callback table has no required drawing operations.
   // Its physically present destroy field is outside the declared prefix.
   canvas_api.struct_size = sizeof(uint32_t) * 2;
+  OK(InitializeTestCanvas(draw.canvas));
   OK(textra_layout_drawer_create(&draw, &drawer));
   textra_layout_drawer_destroy(drawer);
   CHECK(destroyed == 2);
@@ -156,7 +166,6 @@ struct NestedContent {
   textra_layout_drawer_t* drawer;
   textra_canvas_t* observed_canvas;
   void* expected_native;
-  void* expected_userdata;
   int count;
   float x;
   float y;
@@ -167,11 +176,8 @@ static textra_status_t TEXTRA_CALL draw_nested(void* userdata,
   struct NestedContent* content = (struct NestedContent*)userdata;
   textra_rendering_backend_t backend = 0;
   void* native = NULL;
-  void* native_userdata = NULL;
-  OK(textra_canvas_get_native_context(canvas, &backend, &native,
-                                      &native_userdata));
-  CHECK(backend != 0 && native == content->expected_native);
-  CHECK(native_userdata == content->expected_userdata);
+  OK(textra_canvas_get_native_context(canvas, &backend, &native));
+  CHECK(backend == canvas->backend && native == content->expected_native);
   void* delegate_userdata = &token;
   OK(textra_canvas_get_delegate_userdata(canvas, &delegate_userdata));
   CHECK(delegate_userdata == NULL);
@@ -191,31 +197,37 @@ struct CallbackCanvasState {
   int saves;
   int restores;
   int glyphs;
+  int rtl_runs;
 };
-static textra_status_t TEXTRA_CALL callback_save(void* userdata, void* native) {
-  CHECK(userdata == native);
+static textra_status_t TEXTRA_CALL callback_save(void* native) {
+  CHECK(native != NULL);
   ++((struct CallbackCanvasState*)native)->saves;
   return TEXTRA_STATUS_OK;
 }
-static textra_status_t TEXTRA_CALL callback_restore(void* userdata,
-                                                    void* native) {
-  CHECK(userdata == native);
+static textra_status_t TEXTRA_CALL callback_restore(void* native) {
+  CHECK(native != NULL);
   ++((struct CallbackCanvasState*)native)->restores;
   return TEXTRA_STATUS_OK;
 }
-static textra_status_t TEXTRA_CALL callback_translate(void* userdata,
-                                                      void* native, float x,
+static textra_status_t TEXTRA_CALL callback_translate(void* native, float x,
                                                       float y) {
-  CHECK(userdata == native && isfinite(x) && isfinite(y));
+  CHECK(native != NULL && isfinite(x) && isfinite(y));
   return TEXTRA_STATUS_OK;
 }
-static textra_status_t TEXTRA_CALL callback_glyphs(
-    void* userdata, void* native, void* face, uint32_t count,
-    const uint16_t* glyphs, const char* text, uint32_t bytes, float origin_x,
-    float origin_y, float* x, float* y, const textra_backend_paint_t* paint) {
-  CHECK(userdata == native && count && glyphs && x && y && paint);
-  CHECK(face && CFGetTypeID((CFTypeRef)face) == CTFontGetTypeID());
-  CHECK(CTFontGetGlyphCount((CTFontRef)face) > 0);
+static textra_status_t TEXTRA_CALL
+callback_glyphs(void* native, const textra_font_t* font, uint32_t count,
+                const uint16_t* glyphs, textra_write_direction_t direction,
+                float origin_x, float origin_y, const float* x, const float* y,
+                const textra_paint_t* paint) {
+  CHECK(native != NULL && count && glyphs && x && y && paint);
+  CHECK(direction == TEXTRA_WRITE_DIRECTION_LTR ||
+        direction == TEXTRA_WRITE_DIRECTION_RTL);
+  if (direction == TEXTRA_WRITE_DIRECTION_RTL)
+    ++((struct CallbackCanvasState*)native)->rtl_runs;
+  CHECK(font && textra_font_get_typeface(font) &&
+        CFGetTypeID((CFTypeRef)textra_font_get_native_font(font)) ==
+            CTFontGetTypeID());
+  CHECK(CTFontGetGlyphCount((CTFontRef)textra_font_get_native_font(font)) > 0);
   ((struct CallbackCanvasState*)native)->glyphs += (int)count;
   return TEXTRA_STATUS_OK;
 }
@@ -239,9 +251,9 @@ static void test_nested_content(textra_text_layout_t* engine,
   textra_paragraph_t* text = paragraph(NULL);
   OK(textra_paragraph_add_text_run(text, NULL, "nested", 6));
   layout(engine, text, child, context);
-  struct NestedContent content = {child, drawer, NULL, native, NULL, 0, 0, 0};
-  textra_run_callbacks_t callbacks = {sizeof(callbacks), 1, measure,
-                                      draw_nested, NULL};
+  struct NestedContent content = {child, drawer, NULL, native, 0, 0, 0};
+  textra_run_callbacks_t callbacks = {sizeof(callbacks), TEXTRA_ABI_VERSION,
+                                      measure, draw_nested, NULL};
   textra_run_delegate_t* delegate = NULL;
   OK(textra_run_delegate_create(&callbacks, &content, &delegate));
   textra_paragraph_style_t* style = NULL;
@@ -291,11 +303,10 @@ static void test_nested_content(textra_text_layout_t* engine,
   CHECK(content.count == 2);
   textra_rendering_backend_t backend = 99;
   void* out_native = native;
-  void* out_userdata = native;
   CHECK(textra_canvas_get_native_context(content.observed_canvas, &backend,
-                                         &out_native, &out_userdata) ==
+                                         &out_native) ==
         TEXTRA_STATUS_INVALID_STATE);
-  CHECK(backend == 0 && out_native == NULL && out_userdata == NULL);
+  CHECK(backend == 0 && out_native == NULL);
   CHECK(textra_canvas_draw_region(content.observed_canvas, child, 0, 0) ==
         TEXTRA_STATUS_INVALID_STATE);
   content.region = parent;
@@ -311,22 +322,39 @@ static void test_nested_content(textra_text_layout_t* engine,
   struct CallbackCanvasState stats = {0};
   textra_backend_canvas_api_t api = {0};
   api.struct_size = sizeof(api);
-  api.version = TEXTRA_CANVAS_API_VERSION;
+  api.version = TEXTRA_ABI_VERSION;
   api.save = callback_save;
   api.restore = callback_restore;
   api.translate = callback_translate;
   api.draw_glyphs = callback_glyphs;
-  textra_canvas_options_t custom_canvas = {
-      sizeof(custom_canvas), 0, 0, &stats, &api, &stats};
+  textra_canvas_options_t custom_canvas = {sizeof(custom_canvas), 0, 0, &stats,
+                                           &api};
   textra_layout_drawer_options_t custom_options = {sizeof(custom_options),
                                                    &custom_canvas, NULL, NULL};
   textra_layout_drawer_t* custom_drawer = NULL;
+  OK(InitializeTestCanvas(custom_options.canvas));
   OK(textra_layout_drawer_create(&custom_options, &custom_drawer));
   content.drawer = custom_drawer;
-  content.expected_native = content.expected_userdata = &stats;
+  content.expected_native = &stats;
   OK(textra_layout_drawer_draw_region_at(custom_drawer, parent, 3, 4));
   CHECK(stats.glyphs == 6);
   CHECK(stats.saves == 2 && stats.restores == 2);
+  {
+    textra_paragraph_options_t po = {sizeof(po), TEXTRA_PARAGRAPH_TYPE_GENERAL};
+    textra_paragraph_t* rtl = NULL;
+    textra_layout_region_t* rtl_region = NULL;
+    textra_layout_flow_t flow;
+    const char arabic[] = "مرحبا";
+    OK(textra_paragraph_create(&po, &rtl));
+    OK(textra_paragraph_add_text_run(rtl, NULL, arabic, sizeof(arabic) - 1));
+    OK(textra_layout_region_create(&options, &rtl_region));
+    OK(textra_text_context_reset(context));
+    OK(textra_text_layout_layout(engine, rtl, rtl_region, context, &flow));
+    OK(textra_layout_drawer_draw_region(custom_drawer, rtl_region));
+    CHECK(stats.rtl_runs > 0);
+    textra_layout_region_destroy(rtl_region);
+    textra_paragraph_destroy(rtl);
+  }
   textra_layout_drawer_destroy(custom_drawer);
   free(expected);
   textra_layout_region_destroy(parent);
@@ -356,8 +384,8 @@ static void TEXTRA_CALL dynamic_destroy(void* userdata) {
 }
 static void test_dynamic_metrics(textra_text_layout_t* engine) {
   struct DynamicMetrics metrics = {0, 0, 0};
-  textra_run_callbacks_t callbacks = {sizeof(callbacks), 1, dynamic_measure,
-                                      NULL, dynamic_destroy};
+  textra_run_callbacks_t callbacks = {sizeof(callbacks), TEXTRA_ABI_VERSION,
+                                      dynamic_measure, NULL, dynamic_destroy};
   textra_run_delegate_t* delegate = NULL;
   OK(textra_run_delegate_create(&callbacks, &metrics, &delegate));
   textra_paragraph_style_t* style = NULL;
@@ -433,16 +461,18 @@ static textra_status_t TEXTRA_CALL draw_signed_box(void* userdata,
 }
 static void test_signed_delegate_metrics(textra_text_layout_t* engine,
                                          void* native) {
-  textra_run_callbacks_t callbacks = {sizeof(callbacks), 1, measure_signed_box,
-                                      draw_signed_box, NULL};
+  textra_run_callbacks_t callbacks = {sizeof(callbacks), TEXTRA_ABI_VERSION,
+                                      measure_signed_box, draw_signed_box,
+                                      NULL};
   struct SignedBox box = {-12, -4, 20, 0, 0, 0};
   const float signed_boxes[][2] = {{-12, -4}, {2, 10}, {0, 0}};
   textra_text_context_t* context = NULL;
   OK(textra_text_context_create(&context));
-  textra_canvas_options_t canvas = {sizeof(canvas), 0, 0, native, NULL, NULL};
+  textra_canvas_options_t canvas = {sizeof(canvas), 0, 0, native, NULL};
   textra_layout_drawer_options_t options = {sizeof(options), &canvas, NULL,
                                             NULL};
   textra_layout_drawer_t* drawer = NULL;
+  OK(InitializeTestCanvas(options.canvas));
   OK(textra_layout_drawer_create(&options, &drawer));
   for (uint32_t i = 0; i < 3; ++i) {
     box.top = signed_boxes[i][0];
@@ -542,15 +572,25 @@ static void test_region_line_cap_and_ellipsis(textra_text_layout_t* engine) {
   layout(engine, p, full, context);
   OK(textra_layout_region_get_metrics(full, &metrics));
   textra_text_line_metrics_t line = {0};
-  line.struct_size = sizeof(line);
+
   OK(textra_text_line_get_metrics(full, 0, &line));
-  const float original_left = line.left;
-  const float original_advance = line.right - line.left;
+  textra_bool_t last_before, last_after;
+  OK(textra_text_line_is_last_line_in_paragraph(full, 0, &last_before));
+  const float original_left = line.bounds.left;
+  const float original_advance = line.bounds.right - line.bounds.left;
   OK(textra_text_line_set_horizontal_alignment(
       full, 0, TEXTRA_HORIZONTAL_ALIGNMENT_CENTER));
   OK(textra_text_line_get_metrics(full, 0, &line));
-  CHECK(line.left > original_left);
-  CHECK(fabsf(line.right - line.left - original_advance) < 0.01f);
+  CHECK(line.bounds.left > original_left);
+  textra_text_line_metrics_t line_content;
+  OK(textra_text_line_get_content_metrics(full, 0, &line_content));
+  CHECK(line_content.bounds.left == line.bounds.left &&
+        line_content.bounds.right == line.bounds.right);
+  CHECK(line_content.baseline == line.baseline);
+  OK(textra_text_line_is_last_line_in_paragraph(full, 0, &last_after));
+  CHECK(last_before == last_after);
+
+  CHECK(fabsf(line.bounds.right - line.bounds.left - original_advance) < 0.01f);
   OK(textra_layout_region_get_metrics(full, &metrics));
   CHECK(fabsf(metrics.width - original_advance) < 0.01f);
   CHECK(textra_text_line_set_horizontal_alignment(full, 1, 0) ==
@@ -580,30 +620,35 @@ struct PrimitiveState {
   textra_canvas_t* canvas;
   textra_style_t* style;
 };
-static textra_status_t TEXTRA_CALL primitive_save(void* userdata,
-                                                  void* native) {
-  CHECK(userdata == native);
+static textra_status_t TEXTRA_CALL primitive_save(void* native) {
+  CHECK(native != NULL);
   ++((struct PrimitiveState*)native)->saves;
   return TEXTRA_STATUS_OK;
 }
-static textra_status_t TEXTRA_CALL primitive_restore(void* userdata,
-                                                     void* native) {
-  CHECK(userdata == native);
+static textra_status_t TEXTRA_CALL primitive_restore(void* native) {
+  CHECK(native != NULL);
   ++((struct PrimitiveState*)native)->restores;
   return TEXTRA_STATUS_OK;
 }
-static textra_status_t TEXTRA_CALL
-primitive_circle(void* userdata, void* native, float x, float y, float radius,
-                 const textra_backend_paint_t* paint) {
+static textra_status_t TEXTRA_CALL primitive_circle(
+    void* native, float x, float y, float radius, const textra_paint_t* paint) {
+  uint32_t fill_color = 0;
+  textra_paint_get_fill_color(paint, &fill_color);
+  uint32_t stroke_color = 0;
+  textra_paint_get_stroke_color(paint, &stroke_color);
   struct PrimitiveState* state = (struct PrimitiveState*)native;
-  CHECK(userdata == native && x == 20 && y == 20 && radius == 3);
-  CHECK(paint->fill_color == 0xffff0000 && paint->stroke_color == 0xff0000ff);
-  CHECK(paint->stroke_width == 2 && paint->cap == 1);
+  CHECK(native != NULL && x == 20 && y == 20 && radius == 3);
+  CHECK(fill_color == 0xffff0000 && stroke_color == 0xff0000ff);
+  float stroke_width = 0;
+  textra_paint_cap_t cap = 0;
+  OK(textra_paint_get_stroke_width(paint, &stroke_width));
+  OK(textra_paint_get_cap(paint, &cap));
+  CHECK(stroke_width == 2 && cap == 1);
   void* host = NULL;
-  OK(textra_backend_paint_get_host_object(paint, &host));
+  OK(textra_paint_get_host_object(paint, &host));
   CHECK(host == state->host);
   // A backend callback cannot reuse the caller's delegate capability.
-  CHECK(textra_canvas_save(state->canvas) == TEXTRA_STATUS_BUSY);
+  CHECK(textra_test_canvas_save(state->canvas) == TEXTRA_STATUS_BUSY);
   ++state->circles;
   return state->fail ? TEXTRA_STATUS_UNSUPPORTED : TEXTRA_STATUS_OK;
 }
@@ -614,69 +659,75 @@ static textra_status_t TEXTRA_CALL primitive_delegate(void* userdata,
   (void)y;
   struct PrimitiveState* state = (struct PrimitiveState*)userdata;
   state->canvas = canvas;
-  OK(textra_canvas_save(canvas));
-  textra_canvas_paint_options_t paint = {sizeof(paint), state->style, 1};
-  textra_status_t status = textra_canvas_draw_circle(canvas, 20, 20, 3, &paint);
+  OK(textra_test_canvas_save(canvas));
+  textra_test_canvas_paint_options_t paint = {sizeof(paint), state->style, 1};
+  textra_status_t status =
+      textra_test_canvas_draw_circle(canvas, 20, 20, 3, &paint);
   CHECK(status == TEXTRA_STATUS_UNSUPPORTED);
-  CHECK(textra_canvas_restore(canvas) == status);
+  CHECK(textra_test_canvas_restore(canvas) == status);
   return status;
 }
 static void test_canvas_operations(textra_text_layout_t* engine,
                                    CGContextRef native, unsigned char* pixels,
                                    size_t bytes) {
-  textra_canvas_options_t options = {sizeof(options), 0, 0, native, NULL, NULL};
+  textra_canvas_options_t options = {sizeof(options), 0, 0, native, NULL};
   textra_canvas_t* canvas = NULL;
-  CHECK(textra_canvas_create(&options, NULL) == TEXTRA_STATUS_INVALID_ARGUMENT);
-  OK(textra_canvas_create(&options, &canvas));
+  CHECK(ValidateCanvas(NULL) == TEXTRA_STATUS_INVALID_ARGUMENT);
+  OK((canvas = &options,
+      options.callbacks ? ValidateCanvas(canvas)
+                        : textra_native_canvas_callbacks_initialize(canvas)));
   textra_style_t* style = NULL;
   OK(textra_style_create(&style));
   OK(textra_style_set_foreground_color(style, 0xffff0000));
-  textra_canvas_paint_options_t paint = {sizeof(paint), style, 1};
-  CHECK(textra_canvas_draw_circle(canvas, 20, 20, -1, &paint) ==
+  textra_test_canvas_paint_options_t paint = {sizeof(paint), style, 1};
+  CHECK(textra_test_canvas_draw_circle(canvas, 20, 20, -1, &paint) ==
         TEXTRA_STATUS_INVALID_ARGUMENT);
-  CHECK(textra_canvas_translate(canvas, NAN, 0) ==
+  CHECK(textra_test_canvas_translate(canvas, NAN, 0) ==
         TEXTRA_STATUS_INVALID_ARGUMENT);
   paint.cap = 3;
-  CHECK(textra_canvas_draw_circle(canvas, 20, 20, 3, &paint) ==
+  CHECK(textra_test_canvas_draw_circle(canvas, 20, 20, 3, &paint) ==
         TEXTRA_STATUS_UNSUPPORTED);
   paint.cap = 1;
   memset(pixels, 0, bytes);
   CGAffineTransform before = CGContextGetCTM(native);
-  OK(textra_canvas_save(canvas));
+  OK(textra_test_canvas_save(canvas));
   textra_rect_t clip = {10, 10, 30, 30};
-  OK(textra_canvas_clip_rect(canvas, &clip, TEXTRA_FALSE));
-  OK(textra_canvas_translate(canvas, 20, 20));
-  OK(textra_canvas_draw_circle(canvas, 0, 0, 20, &paint));
-  OK(textra_canvas_restore(canvas));
+  OK(textra_test_canvas_clip_rect(canvas, &clip, TEXTRA_FALSE));
+  OK(textra_test_canvas_translate(canvas, 20, 20));
+  OK(textra_test_canvas_draw_circle(canvas, 0, 0, 20, &paint));
+  OK(textra_test_canvas_restore(canvas));
   CHECK(CGAffineTransformEqualToTransform(before, CGContextGetCTM(native)));
   CHECK(has_pixels(pixels, bytes));
   const textra_rect_t rect = {40, 40, 60, 60};
-  OK(textra_canvas_draw_rect(canvas, &rect, &paint));
-  OK(textra_canvas_draw_round_rect(canvas, &rect, 3, &paint));
-  OK(textra_canvas_draw_line(canvas, 0, 0, 10, 10, &paint));
-  textra_canvas_destroy(canvas);
+  OK(textra_test_canvas_draw_rect(canvas, &rect, &paint));
+  OK(textra_test_canvas_draw_round_rect(canvas, &rect, 3, &paint));
+  OK(textra_test_canvas_draw_line(canvas, 0, 0, 10, 10, &paint));
+  if (TEXTRA_CANVAS_CALLBACK(canvas, destroy))
+    canvas->callbacks->destroy(canvas->native_canvas);
 
   struct PrimitiveState state = {0};
   state.style = style;
   OK(textra_style_set_text_stroke(style, 0xff0000ff, 2));
   textra_backend_canvas_api_t api = {0};
   api.struct_size = sizeof(api);
-  api.version = TEXTRA_CANVAS_API_VERSION;
+  api.version = TEXTRA_ABI_VERSION;
   api.save = primitive_save;
   api.restore = primitive_restore;
   api.draw_circle = primitive_circle;
-  options.native_canvas = options.userdata = &state;
+  options.native_canvas = &state;
   options.callbacks = &api;
-  OK(textra_canvas_create(&options, &canvas));
+  OK((canvas = &options,
+      options.callbacks ? ValidateCanvas(canvas)
+                        : textra_native_canvas_callbacks_initialize(canvas)));
   state.canvas = canvas;
-  OK(textra_canvas_save(canvas));
-  OK(textra_canvas_draw_circle(canvas, 20, 20, 3, &paint));
+  OK(textra_test_canvas_save(canvas));
+  OK(textra_test_canvas_draw_circle(canvas, 20, 20, 3, &paint));
   state.fail = 1;
-  CHECK(textra_canvas_draw_circle(canvas, 20, 20, 3, &paint) ==
+  CHECK(textra_test_canvas_draw_circle(canvas, 20, 20, 3, &paint) ==
         TEXTRA_STATUS_UNSUPPORTED);
-  OK(textra_canvas_restore(canvas));
+  OK(textra_test_canvas_restore(canvas));
   state.fail = 0;
-  OK(textra_canvas_draw_circle(canvas, 20, 20, 3, &paint));
+  OK(textra_test_canvas_draw_circle(canvas, 20, 20, 3, &paint));
   CHECK(state.saves == 1 && state.restores == 1 && state.circles == 3);
   textra_host_paint_options_t host_options = {0};
   host_options.struct_size = sizeof(host_options);
@@ -686,16 +737,19 @@ static void test_canvas_operations(textra_text_layout_t* engine,
   OK(textra_style_set_foreground_paint(style, host));
   textra_host_paint_destroy(host);
   state.host = &state;
-  OK(textra_canvas_draw_circle(canvas, 20, 20, 3, &paint));
-  textra_canvas_destroy(canvas);
+  OK(textra_test_canvas_draw_circle(canvas, 20, 20, 3, &paint));
+  if (TEXTRA_CANVAS_CALLBACK(canvas, destroy))
+    canvas->callbacks->destroy(canvas->native_canvas);
 
   // Drawing failure inside a delegate propagates while restore still runs.
   state.fail = 1;
   textra_layout_drawer_options_t drawer_options = {sizeof(drawer_options),
                                                    &options, NULL, NULL};
   textra_layout_drawer_t* drawer = NULL;
+  OK(InitializeTestCanvas(drawer_options.canvas));
   OK(textra_layout_drawer_create(&drawer_options, &drawer));
-  textra_run_callbacks_t run_callbacks = {sizeof(run_callbacks), 1, measure,
+  textra_run_callbacks_t run_callbacks = {sizeof(run_callbacks),
+                                          TEXTRA_ABI_VERSION, measure,
                                           primitive_delegate, NULL};
   textra_run_delegate_t* delegate = NULL;
   OK(textra_run_delegate_create(&run_callbacks, &state, &delegate));
@@ -731,7 +785,7 @@ static void test_visible_draw_resources(void) {
   CHECK(target);
   CGContextTranslateCTM(target, 0, kHeight);
   CGContextScaleCTM(target, 1, -1);
-  textra_canvas_options_t canvas = {sizeof(canvas), 0, 0, target, NULL, NULL};
+  textra_canvas_options_t canvas = {sizeof(canvas), 0, 0, target, NULL};
   textra_layout_drawer_options_t draw = {sizeof(draw), &canvas, NULL, NULL};
   textra_layout_drawer_t* drawer = NULL;
   // Absent optional pointers must not be read from a native options prefix.
@@ -739,7 +793,12 @@ static void test_visible_draw_resources(void) {
   ignored.struct_size = sizeof(ignored);
   ignored.version = 99;
   canvas.callbacks = &ignored;
-  canvas.struct_size = offsetof(textra_canvas_options_t, callbacks);
+  canvas.struct_size = offsetof(textra_canvas_t, callbacks);
+  CHECK(textra_layout_drawer_create(&draw, &drawer) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  canvas.struct_size = sizeof(canvas);
+  canvas.callbacks = NULL;
+  OK(InitializeTestCanvas(draw.canvas));
   OK(textra_layout_drawer_create(&draw, &drawer));
   textra_font_descriptor_t* descriptor = NULL;
   OK(textra_font_descriptor_create(&descriptor));
@@ -792,8 +851,8 @@ static void test_visible_draw_resources(void) {
   OK(textra_text_context_reset(context));
   textra_paragraph_destroy(single);
   memset(pixels, 0, kBytes);
-  textra_run_callbacks_t callbacks = {sizeof(callbacks), 1, measure, NULL,
-                                      NULL};
+  textra_run_callbacks_t callbacks = {sizeof(callbacks), TEXTRA_ABI_VERSION,
+                                      measure, NULL, NULL};
   textra_run_delegate_t* object = NULL;
   OK(textra_run_delegate_create(&callbacks, NULL, &object));
 

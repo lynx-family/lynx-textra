@@ -2,9 +2,8 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "shaper_core_text_self_rendering.h"
-
-#include "font_feature_settings.h"
+#include "src/ports/shaper/coretext/font_feature_settings.h"
+#include "src/ports/shaper/coretext/shaper_core_text_self_rendering.h"
 
 #ifndef MIN
 #import <objc/NSObjCRuntime.h>
@@ -24,14 +23,13 @@
 #import <AppKit/AppKit.h>
 #endif
 
-#include <textra/font_info.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/i_canvas_helper.h>
-#include <textra/style.h>
-
 #include <algorithm>
 
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
+#include "src/textlayout/fontmgr_collection.h"
 #include "src/textlayout/icu_substitute/bidi/bidi_wrapper.h"
+#include "src/textlayout/style/style.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/u_8_string.h"
 
@@ -58,25 +56,25 @@ void AppendSafeFontCascadeDescriptors(CFMutableArrayRef descriptors) {
 }
 
 #ifdef USE_UIKIT
-static float ConvertFontWeight(tttext::Weight weight) {
+static float ConvertFontWeight(uint16_t weight) {
   switch (weight) {
-    case FontStyle::kThin_Weight:
+    case 100:
       return UIFontWeightUltraLight;
-    case FontStyle::kExtraLight_Weight:
+    case 200:
       return UIFontWeightThin;
-    case FontStyle::kLight_Weight:
+    case 300:
       return UIFontWeightLight;
-    case FontStyle::kNormal_Weight:
+    case 400:
       return UIFontWeightRegular;
-    case FontStyle::kMedium_Weight:
+    case 500:
       return UIFontWeightMedium;
-    case FontStyle::kSemiBold_Weight:
+    case 600:
       return UIFontWeightSemibold;
-    case FontStyle::kBold_Weight:
+    case 700:
       return UIFontWeightBold;
-    case FontStyle::kExtraBold_Weight:
+    case 800:
       return UIFontWeightHeavy;
-    case FontStyle::kBlack_Weight:
+    case 900:
       return UIFontWeightBlack;
     default:
       return UIFontWeightRegular;
@@ -148,7 +146,7 @@ bool ShaperCoreTextSelfRendering::FontCoversStringRangeExactly(
 
 ShaperCoreTextSelfRendering::ShaperCoreTextSelfRendering(
     FontmgrCollection& font_collection) noexcept
-    : TTShaper(font_collection){};
+    : TTShaper(font_collection) {};
 
 ShaperCoreTextSelfRendering::~ShaperCoreTextSelfRendering() = default;
 
@@ -213,7 +211,8 @@ CTFontRef ShaperCoreTextSelfRendering::CreateSafeFontWithOrderedFamilyList(
     fallback_descriptors.reserve(resolved_typefaces.size());
     for (size_t i = 1; i < resolved_typefaces.size(); ++i) {
       CTFontRef font = static_cast<CTFontRef>(
-          font_manager->getPlatformFontFromTypeface(resolved_typefaces[i]));
+          const_cast<void*>(textra_font_manager_get_native_font(
+              font_manager, (resolved_typefaces[i]).get())));
       if (font != nullptr) {
         fallback_descriptors.push_back(CTFontCopyFontDescriptor(font));
       }
@@ -252,7 +251,7 @@ CTFontRef ShaperCoreTextSelfRendering::CreateSafeFontWithOrderedFamilyList(
 
 CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
     const FontDescriptor& fd, float text_size) const {
-  CachedSafeFontKey cache_key{fd, text_size};
+  CachedSafeFontKey cache_key{BorrowFontDescriptor(fd), text_size};
   auto& state = GetSafeFontCacheState();
   {
     std::lock_guard<std::mutex> lock(state.mutex_);
@@ -266,22 +265,23 @@ CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
 
   CTFontRef base_font = nullptr;
   std::vector<TypefaceRef> resolved_typefaces;
-  if (fd.platform_font_ != 0) {
+  if (fd.platform_font != 0) {
 #ifdef USE_APPKIT
     CTFontRef platform_font =
-        reinterpret_cast<CTFontRef>(static_cast<uintptr_t>(fd.platform_font_));
+        reinterpret_cast<CTFontRef>(static_cast<uintptr_t>(fd.platform_font));
     base_font = CTFontCreateCopyWithAttributes(platform_font, text_size,
                                                nullptr, nullptr);
 #endif
 #ifdef USE_UIKIT
-    UIFont* ui_font = (__bridge UIFont*)((void*)fd.platform_font_);
+    UIFont* ui_font = (__bridge UIFont*)((void*)fd.platform_font);
     base_font = (__bridge_retained CTFontRef)
         [UIFont fontWithDescriptor:ui_font.fontDescriptor size:text_size];
 #endif
-  } else if (!fd.font_family_list_.empty()) {
+  } else if (!(fd.family_count == 0)) {
     bool has_valid_font_family = false;
-    for (const auto& font_family : fd.font_family_list_) {
-      if (!font_family.empty()) {
+    for (uint32_t family_index = 0; family_index < fd.family_count;
+         ++family_index) {
+      if (fd.families[family_index].length) {
         has_valid_font_family = true;
         break;
       }
@@ -290,8 +290,9 @@ CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
       resolved_typefaces = font_collection_.findTypefaces(fd);
       if (!resolved_typefaces.empty()) {
         auto ct_typeface = static_cast<CTFontRef>(
-            font_collection_.GetDefaultFontManager()
-                ->getPlatformFontFromTypeface(resolved_typefaces[0]));
+            const_cast<void*>(textra_font_manager_get_native_font(
+                font_collection_.GetDefaultFontManager(),
+                (resolved_typefaces[0]).get())));
         if (ct_typeface != nullptr) {
           base_font = CTFontCreateCopyWithAttributes(ct_typeface, text_size,
                                                      nullptr, nullptr);
@@ -305,7 +306,7 @@ CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
     base_font = CTFontCreateWithName(CFSTR("Helvetica"), text_size, nullptr);
 #endif
 #ifdef USE_UIKIT
-    const auto font_weight = ConvertFontWeight(fd.font_style_.GetWeight());
+    const auto font_weight = ConvertFontWeight(fd.font_style.weight);
     base_font =
         (__bridge_retained CTFontRef)[UIFont systemFontOfSize:text_size
                                                        weight:font_weight];
@@ -346,6 +347,7 @@ CTFontRef ShaperCoreTextSelfRendering::GetOrCreateSafeFont(
     return safe_font;
   }
 
+  cache_key.font_descriptor_ = CloneFontDescriptor(fd);
   state.lru_.push_front(cache_key);
   state.cache_.emplace(cache_key,
                        CachedSafeFontEntry{safe_font, state.lru_.begin()});
@@ -362,7 +364,7 @@ void ShaperCoreTextSelfRendering::ProcessBidirection(
 
 class CTShapingResult : public PlatformShapingResultReader {
  public:
-  CTShapingResult(){};
+  CTShapingResult() {};
 
  public:
   uint32_t GlyphCount() const override {
@@ -385,9 +387,10 @@ class CTShapingResult : public PlatformShapingResultReader {
   uint32_t ReadIndices(uint32_t idx) const override {
     return static_cast<uint32_t>(ct_indices_[idx]);
   }
-  TypefaceRef ReadFontId(uint32_t idx) const override { return typeface_[idx]; }
+  TypefaceRef ReadFontId(uint32_t idx) const override { return nullptr; }
+  FontRef ReadFont(uint32_t idx) const override { return fonts_[idx]; }
 
-  void AppendResult(TypefaceRef typeface, CGGlyph* glyphs, CGSize* advances,
+  void AppendResult(const FontRef& font, CGGlyph* glyphs, CGSize* advances,
                     CFIndex* indices, CGPoint* position, int glyph_count,
                     int char_count, bool is_rtl) {
     if (is_rtl) {
@@ -395,14 +398,14 @@ class CTShapingResult : public PlatformShapingResultReader {
       ct_advances_.insert(ct_advances_.begin(), advances,
                           advances + glyph_count);
       ct_indices_.insert(ct_indices_.begin(), indices, indices + glyph_count);
-      typeface_.insert(typeface_.begin(), glyph_count, typeface);
+      fonts_.insert(fonts_.begin(), glyph_count, font);
       ct_position_.insert(ct_position_.begin(), position,
                           position + glyph_count);
     } else {
       ct_glyphs_.insert(ct_glyphs_.end(), glyphs, glyphs + glyph_count);
       ct_advances_.insert(ct_advances_.end(), advances, advances + glyph_count);
       ct_indices_.insert(ct_indices_.end(), indices, indices + glyph_count);
-      typeface_.insert(typeface_.end(), glyph_count, typeface);
+      fonts_.insert(fonts_.end(), glyph_count, font);
       ct_position_.insert(ct_position_.end(), position, position + glyph_count);
     }
     text_length_ += char_count;
@@ -413,7 +416,7 @@ class CTShapingResult : public PlatformShapingResultReader {
   std::vector<CGSize> ct_advances_;
   std::vector<CFIndex> ct_indices_;
   std::vector<CGPoint> ct_position_;
-  std::vector<TypefaceRef> typeface_;
+  std::vector<FontRef> fonts_;
   uint32_t text_length_{0};
 };
 void ShaperCoreTextSelfRendering::OnShapeText(const ShapeKey& key,
@@ -430,12 +433,13 @@ void ShaperCoreTextSelfRendering::OnShapeText(const ShapeKey& key,
   std::vector<std::pair<TypefaceRef, CFStringRef>> ordered_typefaces;
   auto default_font_manager = font_collection_.GetDefaultFontManager();
   if (default_font_manager != nullptr &&
-      !key.style_.GetFontDescriptor().font_family_list_.empty()) {
+      !(key.style_.GetFontDescriptor().family_count == 0)) {
     resolved_typefaces =
         font_collection_.findTypefaces(key.style_.GetFontDescriptor());
     for (const TypefaceRef& typeface : resolved_typefaces) {
       CTFontRef font = static_cast<CTFontRef>(
-          default_font_manager->getPlatformFontFromTypeface(typeface));
+          const_cast<void*>(textra_font_manager_get_native_font(
+              default_font_manager, (typeface).get())));
       if (font != nullptr) {
         CFStringRef postscript_name = CTFontCopyPostScriptName(font);
         if (postscript_name != nullptr) {
@@ -467,8 +471,6 @@ void ShaperCoreTextSelfRendering::OnShapeText(const ShapeKey& key,
   auto array_count = CFArrayGetCount(array_ref);
 
   CTShapingResult ct_result;
-  CTFontRef prev_font = nullptr;
-  TypefaceRef run_typeface;
   for (auto k = 0; k < array_count; k++) {
     auto run = (CTRunRef)CFArrayGetValueAtIndex(array_ref, k);
     auto run_status = CTRunGetStatus(run);
@@ -481,25 +483,29 @@ void ShaperCoreTextSelfRendering::OnShapeText(const ShapeKey& key,
     auto char_count = char32_end - char32_start;
     CTFontRef font = (CTFontRef)CFDictionaryGetValue(
         CTRunGetAttributes(run), (__bridge CFStringRef)NSFontAttributeName);
-    if (prev_font == nullptr || font != prev_font) {
-      TypefaceRef typeface;
-      if (!ordered_typefaces.empty() && font != nullptr) {
-        CFStringRef postscript_name = CTFontCopyPostScriptName(font);
-        if (postscript_name != nullptr) {
-          for (const auto& ordered_typeface : ordered_typefaces) {
-            if (CFEqual(postscript_name, ordered_typeface.second)) {
-              typeface = ordered_typeface.first;
-              break;
-            }
+    textra_typeface_t* typeface = nullptr;
+    if (!ordered_typefaces.empty() && font != nullptr) {
+      CFStringRef postscript_name = CTFontCopyPostScriptName(font);
+      if (postscript_name != nullptr) {
+        for (const auto& ordered_typeface : ordered_typefaces) {
+          if (CFEqual(postscript_name, ordered_typeface.second)) {
+            typeface = ordered_typeface.first.get();
+            break;
           }
-          CFRelease(postscript_name);
         }
+        CFRelease(postscript_name);
       }
-      if (typeface == nullptr) {
-        typeface = default_font_manager->createTypefaceFromPlatformFont(font);
-      }
-      run_typeface = std::move(typeface);
-      prev_font = font;
+    }
+    FontRef run_font;
+    if (typeface) {
+      const auto options = MakeFontKey(typeface, key.style_.GetFontSize());
+      run_font = FontRef(GetManagedFont(default_font_manager, &options),
+                         textra_font_unref);
+    } else {
+      run_font =
+          FontRef(textra_font_manager_get_font_from_native(
+                      default_font_manager, font, key.style_.GetFontSize()),
+                  textra_font_unref);
     }
 
     std::vector<CGGlyph> ct_glyphs(glyph_count);
@@ -541,12 +547,12 @@ void ShaperCoreTextSelfRendering::OnShapeText(const ShapeKey& key,
         ct_indices[i - 1] = cluster;
       }
     }
-    ct_result.AppendResult(run_typeface, ct_glyphs.data(), ct_advances.data(),
+    ct_result.AppendResult(run_font, ct_glyphs.data(), ct_advances.data(),
                            ct_indices.data(), ct_position.data(),
                            static_cast<uint32_t>(glyph_count),
                            static_cast<int32_t>(char_count), is_rtl);
   }
-  result->AppendPlatformShapingResult(ct_result);
+  result->AppendPlatformShapingResult(ct_result, key.style_.GetFontSize());
   if (u16_char_map != tmp_buf_) {
     delete[] u16_char_map;
   }
@@ -571,7 +577,7 @@ void ShaperCoreTextSelfRendering::ApplyOrderedFamilyFonts(
   std::vector<CTFontRef> fonts;
   fonts.reserve(resolved_typefaces.size());
   CTFontDescriptorRef feature_descriptor = nullptr;
-  if (!fd.font_feature_settings_.empty()) {
+  if (!(fd.feature_count == 0)) {
     CFMutableDictionaryRef attributes = CFDictionaryCreateMutable(
         kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
         &kCFTypeDictionaryValueCallBacks);
@@ -580,8 +586,8 @@ void ShaperCoreTextSelfRendering::ApplyOrderedFamilyFonts(
     CFRelease(attributes);
   }
   for (const TypefaceRef& typeface : resolved_typefaces) {
-    CTFontRef platform_font = static_cast<CTFontRef>(
-        font_manager->getPlatformFontFromTypeface(typeface));
+    CTFontRef platform_font = static_cast<CTFontRef>(const_cast<void*>(
+        textra_font_manager_get_native_font(font_manager, (typeface).get())));
     fonts.push_back(platform_font == nullptr
                         ? nullptr
                         : CTFontCreateCopyWithAttributes(platform_font,

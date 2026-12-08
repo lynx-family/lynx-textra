@@ -6,8 +6,8 @@
 #include <locale>
 #include <vector>
 
-#include "src/ports/shaper/skshaper/font.h"
 #include "src/ports/shaper/skshaper/sk_shaper.h"
+#include "src/textlayout/backend_resources.h"
 
 namespace ttoffice {
 namespace tttext {
@@ -25,8 +25,8 @@ struct ShapedGlyph {
 };
 
 struct ShapedRun {
-  ShapedRun(SkShaper::RunHandler::Range utf8Range, const Font& font, bool level,
-            std::unique_ptr<ShapedGlyph[]> glyphs, size_t numGlyphs,
+  ShapedRun(SkShaper::RunHandler::Range utf8Range, const FontRef& font,
+            bool level, std::unique_ptr<ShapedGlyph[]> glyphs, size_t numGlyphs,
             SkVector advance = {0, 0})
       : fUtf8Range(utf8Range),
         fFont(font),
@@ -36,7 +36,7 @@ struct ShapedRun {
         fAdvance(advance) {}
 
   SkShaper::RunHandler::Range fUtf8Range;
-  Font fFont;
+  FontRef fFont;
   bool fLevel;
   std::unique_ptr<ShapedGlyph[]> fGlyphs;
   size_t fNumGlyphs;
@@ -166,7 +166,10 @@ ShapedRun ShaperPlatform::shape(
     const char* language, const SkFourByteTag& script,
     const FontRunIterator& fontRunIterator, const Feature* const features,
     const size_t featuresSize) const {
-  const Font& font = fontRunIterator.currentFont();
+  const FontRef& font = fontRunIterator.currentFont();
+  if (!font)
+    return ShapedRun(RunHandler::Range(utf8Start - utf8, utf8End - utf8Start),
+                     font, bidi, nullptr, 0);
 
   const auto numGlyphs = static_cast<uint32_t>(utf8End - utf8Start);
   std::vector<Unichar> unichars(numGlyphs);
@@ -175,9 +178,31 @@ ShapedRun ShaperPlatform::shape(
 
   std::copy(utf8Start, utf8End, unichars.begin());
 
-  font.UnicharsToGlyphs(unichars.data(), numGlyphs, glyphIDs.get());
+  {
+    auto* callback_face = font->typeface;
+    auto* callback_output = glyphIDs.get();
+    const auto callback_count = numGlyphs;
+    if (callback_count)
+      std::fill(callback_output, callback_output + callback_count, 0);
+    if (callback_face->callbacks.unichars_to_glyphs)
+      callback_face->callbacks.unichars_to_glyphs(
+          callback_face->userdata, callback_face->native_font, unichars.data(),
+          numGlyphs, callback_output);
+  }
 
-  font.GetHorizontalAdvances(glyphIDs.get(), numGlyphs, advances.get());
+  {
+    auto* callback_font = font.get();
+    auto* callback_output = advances.get();
+    const auto callback_count = numGlyphs;
+    if (callback_count)
+      std::fill(callback_output, callback_output + callback_count, 0);
+    if (callback_font->callbacks.horizontal_advances)
+      callback_font->callbacks.horizontal_advances(
+          callback_font->userdata, callback_font, glyphIDs.get(), numGlyphs,
+          callback_output);
+    for (uint32_t i = 0; i < callback_count; ++i)
+      if (!std::isfinite(callback_output[i])) callback_output[i] = 0;
+  }
 
   ShapedRun run(RunHandler::Range(utf8Start - utf8, numGlyphs), font, bidi,
                 std::unique_ptr<ShapedGlyph[]>(new ShapedGlyph[numGlyphs]),

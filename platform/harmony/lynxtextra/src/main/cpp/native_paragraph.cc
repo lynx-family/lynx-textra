@@ -4,7 +4,7 @@
 
 #include "native_paragraph.h"
 
-#include <textra/paragraph_style.h>
+#include <textra/textra.h>
 
 #include "arkui_base_node.h"
 #include "harmony_run_delegate.h"
@@ -14,26 +14,33 @@
 namespace ttoffice {
 namespace tttext {
 void JsObjToParagraphStyle(napi_env env, napi_value& js_obj,
-                           ParagraphStyle& paragraph_style) {
+                           textra_paragraph_style_t* paragraph_style) {
   uint32_t alignment = 0;
   JsValueHelperGetUint32Property(env, js_obj, "alignment", &alignment);
-  paragraph_style.SetHorizontalAlign(
-      static_cast<ParagraphHorizontalAlignment>(alignment));
+  textra_paragraph_style_set_horizontal_alignment(
+      paragraph_style, static_cast<textra_horizontal_alignment_t>(alignment));
 }
 
-void JsObjToRunStyle(napi_env env, napi_value& js_obj, Style& run_style) {
+void JsObjToRunStyle(napi_env env, napi_value& js_obj, textra_style_t* style) {
   napi_value js_value;
   napi_get_named_property(env, js_obj, "font_families", &js_value);
-  FontDescriptor descriptor;
-  JsValueHelperGetStringArrayValue(env, js_value, descriptor.font_family_list_);
-  run_style.SetFontDescriptor(descriptor);
+  std::vector<std::string> families;
+  JsValueHelperGetStringArrayValue(env, js_value, families);
+  textra_font_descriptor_t* descriptor = nullptr;
+  if (textra_font_descriptor_create(&descriptor) != TEXTRA_STATUS_OK) return;
+  for (const auto& family : families)
+    textra_font_descriptor_add_family(descriptor, family.data(),
+                                      static_cast<uint32_t>(family.size()),
+                                      TEXTRA_FALSE);
+  textra_style_set_font_descriptor(style, descriptor);
+  textra_font_descriptor_destroy(descriptor);
 
-  double text_size;
+  double text_size = 14;
   JSValueHelperGetDoubleProperty(env, js_obj, "text_size", &text_size);
-  run_style.SetTextSize(text_size);
-  uint32_t color;
+  textra_style_set_text_size(style, static_cast<float>(text_size));
+  uint32_t color = 0xff000000;
   JsValueHelperGetUint32Property(env, js_obj, "text_color", &color);
-  run_style.SetForegroundColor(TTColor(color));
+  textra_style_set_foreground_color(style, color);
 }
 
 napi_value NAPI_Global_bindNativeParagraph(napi_env env,
@@ -58,13 +65,17 @@ napi_value NAPI_Global_setParagraphStyle(napi_env env,
   size_t argc = 2;
   napi_value args[2] = {nullptr, nullptr};
   napi_value this_arg = nullptr;
-  auto status = napi_get_cb_info(env, info, &argc, args, &this_arg, nullptr);
+  if (napi_get_cb_info(env, info, &argc, args, &this_arg, nullptr) != napi_ok)
+    return nullptr;
   NativeParagraph* native_paragraph;
   napi_unwrap(env, args[0], reinterpret_cast<void**>(&native_paragraph));
 
-  ParagraphStyle para_style;
-  JsObjToParagraphStyle(env, args[1], para_style);
-  native_paragraph->paragraph_->SetParagraphStyle(&para_style);
+  textra_paragraph_style_t* style = nullptr;
+  if (textra_paragraph_style_create(&style) != TEXTRA_STATUS_OK) return nullptr;
+  JsObjToParagraphStyle(env, args[1], style);
+  textra_paragraph_set_paragraph_style(native_paragraph->paragraph_.get(),
+                                       style);
+  textra_paragraph_style_destroy(style);
   return nullptr;
 }
 
@@ -80,12 +91,14 @@ napi_value NAPI_Global_addTextRun(napi_env env, napi_callback_info info) {
   JsValueHelperGetStringValue(env, args[1], content);
 
   auto content_len = static_cast<uint32_t>(content.length());
-  while (content[content_len - 1] == 0) content_len--;
+  while (content_len && content[content_len - 1] == 0) content_len--;
 
-  Style run_style;
-  JsObjToRunStyle(env, args[2], run_style);
-  native_paragraph->paragraph_->AddTextRun(&run_style, content.c_str(),
-                                           content_len);
+  textra_style_t* style = nullptr;
+  if (textra_style_create(&style) != TEXTRA_STATUS_OK) return nullptr;
+  JsObjToRunStyle(env, args[2], style);
+  textra_paragraph_add_text_run(native_paragraph->paragraph_.get(), style,
+                                content.data(), content_len);
+  textra_style_destroy(style);
   return nullptr;
 }
 
@@ -109,8 +122,39 @@ napi_value NAPI_Global_addFrameNode(napi_env env, napi_callback_info info) {
 
   auto delegate =
       std::make_shared<HarmonyRunDelegate>(contentHandle, width, height);
+  auto* userdata = new std::shared_ptr<HarmonyRunDelegate>(delegate);
+  textra_run_callbacks_t callbacks{};
+  callbacks.struct_size = sizeof(callbacks);
+  callbacks.version = TEXTRA_ABI_VERSION;
+  callbacks.measure = [](void* userdata, textra_run_metrics_t* metrics) {
+    const auto& delegate =
+        *static_cast<std::shared_ptr<HarmonyRunDelegate>*>(userdata);
+    metrics->ascent = delegate->ascent;
+    metrics->descent = delegate->descent;
+    metrics->advance = delegate->width;
+    return TEXTRA_STATUS_OK;
+  };
+  callbacks.draw = [](void*, textra_canvas_t*, float, float) {
+    // ArkUI lays out and draws the node separately.
+    return TEXTRA_STATUS_OK;
+  };
+  callbacks.destroy = [](void* userdata) {
+    auto* delegate =
+        static_cast<std::shared_ptr<HarmonyRunDelegate>*>(userdata);
+    (*delegate)->resource = nullptr;
+    delete delegate;
+  };
+  textra_run_delegate_t* resource = nullptr;
+  if (textra_run_delegate_create(&callbacks, userdata, &resource) !=
+      TEXTRA_STATUS_OK) {
+    delete userdata;
+    return nullptr;
+  }
+  delegate->resource = resource;
   native_paragraph->run_delegate_list_.push_back(delegate);
-  native_paragraph->paragraph_->AddShapeRun(nullptr, delegate, false);
+  textra_paragraph_add_shape_run(native_paragraph->paragraph_.get(), nullptr,
+                                 resource, TEXTRA_FALSE);
+  textra_run_delegate_destroy(resource);
   return nullptr;
 }
 }  // namespace tttext

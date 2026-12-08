@@ -3,9 +3,9 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/layout_drawer.h>
-#include <textra/run_delegate.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/run/base_run.h"
@@ -21,7 +21,7 @@ TEST(TextTest, WordBreakTypeTest1) {
 
 TEST(TextTest, WordBreakTypeTest2) {
   ParagraphImpl word_break_paragraph2;
-  Style word_break_word_rpr;
+  ttoffice::tttext::Style word_break_word_rpr;
   word_break_word_rpr.SetTextSize(24);
   word_break_word_rpr.SetWordBreak(ttoffice::tttext::WordBreakType::kNormal);
   word_break_paragraph2.AddTextRun(
@@ -36,7 +36,7 @@ TEST(TextTest, WordBreakTypeTest2) {
   TextLayout layout(TestUtils::getRealShaper());
   auto layout_page =
       std::make_unique<LayoutRegion>(CANVAS_WIDTH, CANVAS_HEIGHT);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   layout.Layout(&word_break_paragraph2, layout_page.get(), context);
   TestUtils::DrawLayoutPage(layout_page.get(), "word_break_test2_out.png");
 }
@@ -58,7 +58,7 @@ TEST(InternalExternalTest, ParaTest1) {
   auto para = std::make_unique<ParagraphImpl>();
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style r_pr;
+  ttoffice::tttext::Style r_pr;
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
@@ -100,7 +100,7 @@ TEST(InternalExternalTest, ParaTest2) {
   auto para = std::make_unique<ParagraphImpl>();
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style r_pr;
+  ttoffice::tttext::Style r_pr;
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
@@ -138,7 +138,7 @@ TEST(InternalExternalTest, ParaTest3) {
   auto para = std::make_unique<ParagraphImpl>();
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style r_pr;
+  ttoffice::tttext::Style r_pr;
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
@@ -181,7 +181,7 @@ TEST(InternalExternalTest, ParaTest4) {
   auto para = std::make_unique<ParagraphImpl>();
   para->GetParagraphStyle().SetHorizontalAlign(
       ParagraphHorizontalAlignment::kLeft);
-  Style r_pr;
+  ttoffice::tttext::Style r_pr;
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
@@ -215,7 +215,7 @@ TEST(InternalExternalTest, ParaTest4) {
 // TODO(hfuttyh): Fix ParagraphImpl::AddTextRun() assert failure
 // TEST(BreakTest, BreakAfterBr) {
 //   ParagraphImpl paragraph;
-//   const Style& style = paragraph.GetDefaultStyle();
+//   const ttoffice::tttext::Style& style = paragraph.GetDefaultStyle();
 //   paragraph.AddTextRun(style, "文本", strlen("文本"));
 //   paragraph.AddTextRun(style, "\u2028", strlen("\u2028"), true);
 //   paragraph.AddTextRun(style, "\n", strlen("\n"));
@@ -227,7 +227,7 @@ TEST(InternalExternalTest, ParaTest4) {
 // }
 
 TEST(TextTest, LayoutWidthTest) {
-  Style default_style;
+  ttoffice::tttext::Style default_style;
   default_style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(default_style);
@@ -244,7 +244,7 @@ TEST(TextTest, LayoutWidthTest) {
 }
 
 TEST(TextTest, LineSpacingTest) {
-  Style default_style;
+  ttoffice::tttext::Style default_style;
   default_style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetDefaultStyle(default_style);
@@ -260,7 +260,7 @@ TEST(TextTest, LineSpacingTest) {
 }
 
 TEST(TextTest, JustifyAlignment) {
-  Style default_style;
+  ttoffice::tttext::Style default_style;
   default_style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->GetParagraphStyle().SetHorizontalAlign(
@@ -282,7 +282,7 @@ TEST(TextTest, JustifyAlignment) {
 }
 
 TEST(TextTest, LineBreakStrategyTest) {
-  Style default_style;
+  ttoffice::tttext::Style default_style;
   default_style.SetTextSize(24);
   auto para = Paragraph::Create();
   para->AddTextRun(&default_style, "一段文本(一段文本)一段文本");
@@ -305,7 +305,7 @@ TEST(TextTest, LineBreakStrategyTest) {
 }
 
 TEST(TextTest, EllipsisWithIndentTest) {
-  Style default_style;
+  ttoffice::tttext::Style default_style;
   default_style.SetTextSize(10);
   auto para = Paragraph::Create();
   para->AddTextRun(&default_style,

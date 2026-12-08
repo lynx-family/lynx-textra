@@ -3,11 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <jni.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/i_font_manager.h>
-#include <textra/platform_helper.h>
 
 #include "paragraph_test.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/text_layout.h"
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_lynx_textra_demo_PageView_getCppTestList(JNIEnv* env, jclass clazz) {
@@ -36,12 +37,16 @@ Java_com_lynx_textra_demo_PageView_drawCppTestCase(JNIEnv* env, jobject thiz,
                                                    jobject native_canvas,
                                                    jint case_id,
                                                    float width_px) {
-  auto manager = PlatformHelper::CreateFontManager();
-  auto canvas = PlatformHelper::CreateCanvasHelper(native_canvas, manager);
+  auto manager = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+  auto canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), native_canvas,
+                           manager.get()),
+      DestroyPlatformCanvas);
   if (!canvas) return;
-  tttext::FontmgrCollection font_collection(manager);
+  tttext::FontmgrCollection font_collection(std::move(manager));
   ParagraphTest paragraph_test(RenderingBackend::kAndroid, &font_collection);
-  canvas->StartPaint();
+  ttoffice::tttext::CanvasStartPaint(canvas.get());
   paragraph_test.TestWithId(canvas.get(), width_px, case_id);
-  canvas->EndPaint();
+  ttoffice::tttext::CanvasEndPaint(canvas.get());
 }

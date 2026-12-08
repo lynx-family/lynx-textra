@@ -4,13 +4,17 @@
 
 #include "src/textlayout/run/base_run.h"
 
-#include <textra/layout_definition.h>
-#include <textra/paragraph.h>
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/paragraph.h"
 
 #include <cmath>
 #include <memory>
 #include <utility>
 
+#include "src/capi/textra_internal.h"
+#include "src/capi/textra_run_delegate_internal.h"
+#include "src/capi/textra_style_internal.h"
+#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/shape_cache.h"
 #include "src/textlayout/style/style_manager.h"
@@ -51,13 +55,13 @@ float BaseRun::GetRawWidth(uint32_t char_start_in_run,
   if (GetType() == RunType::kInlineObject ||
       GetType() == RunType::kFloatObject) {
     TTASSERT(delegate_ != nullptr);
-    return delegate_->GetAdvance();
+    return delegate_->metrics.advance;
   }
   if (GetCharCount() == 0 || char_count == 0) return 0;
   TTASSERT(char_count <= GetEndCharPos() - char_start_in_run);
   TTASSERT(shape_result_.Valid());
   TTASSERT(char_start_in_run < GetCharCount() && char_count <= GetCharCount());
-  auto letter_spacing = layout_style_.GetLetterSpacing();
+  auto letter_spacing = layout_style_.GetImpl().letter_spacing;
   return shape_result_.MeasureWidth(char_start_in_run, char_count,
                                     letter_spacing);
 }
@@ -73,7 +77,7 @@ float BaseRun::MeasureRunByWidth(uint32_t& break_pos_in_run,
   auto width = 0.f;
   auto& idx = break_pos_in_run;
   uint32_t prev_glyph_id = -1;
-  auto letter_spacing = layout_style_.GetLetterSpacing();
+  auto letter_spacing = layout_style_.GetImpl().letter_spacing;
   const auto width_adjustment =
       std::abs(GetSkewExtraWidth()) - GetPunctuationCompression();
   while (idx < GetCharCount()) {
@@ -96,37 +100,38 @@ float BaseRun::GetSkewExtraWidth() const {
   if (GetCharCount() == 0 || (!IsTextRun() && GetType() != RunType::kGhostRun))
     return 0;
 
-  const auto& typeface = shape_result_.FontByCharId(0);
-  if (typeface == nullptr) return 0;
+  const auto& source_font = shape_result_.FontByCharId(0);
+  if (source_font == nullptr) return 0;
 
   const auto& shape_style = layout_style_.GetShapeStyle();
-  const auto& desired_font_style = shape_style.GetFontDescriptor().font_style_;
-  auto skew = layout_style_.GetTextSkew();
-  auto fake_italic = layout_style_.GetItalic();
-  if (desired_font_style != typeface->FontStyle()) {
-    fake_italic = desired_font_style.GetSlant() == FontStyle::kItalic_Slant &&
-                  typeface->FontStyle().GetSlant() != FontStyle::kItalic_Slant;
-  }
-  if (fake_italic) {
+  auto skew = layout_style_.GetImpl().text_skew;
+  if (TypefaceNeedsFakeItalic(source_font->typeface,
+                              &shape_style.GetFontDescriptor().font_style) ||
+      layout_style_.GetItalic())
     skew += FAKE_ITALIC_SKEW;
-  }
   if (FloatsEqual(skew, 0)) return 0;
 
-  const auto font_info = typeface->GetFontInfo(shape_style.GetFontSize());
-  return skew * std::abs(font_info.GetAscent());
+  auto* manager = paragraph_ ? paragraph_->GetFontManager() : nullptr;
+  const auto font =
+      GetFontAtSize(source_font, shape_style.GetFontSize(), manager);
+  const auto* font_info = textra_font_get_metrics(font.get());
+  return skew * std::abs(font_info->ascent);
 }
 LayoutMetrics BaseRun::CalculateLayoutMetrics(uint32_t start_char,
                                               uint32_t char_count,
                                               float font_size,
                                               bool align_with_bbox) const {
   LayoutMetrics layout_metrics;
-  auto typeface = shape_result_.FontByCharId(start_char);
-  if (typeface == nullptr) {
-    // Keep a nominal em of line height when no font is available. Ink bounds
-    // remain empty; the logical text still participates in line breaking.
+  auto source_font = shape_result_.FontByCharId(start_char);
+  if (source_font == nullptr) {
+    // Keep a nominal em of line height when no source_font is available. Ink
+    // bounds remain empty; the logical text still participates in line
+    // breaking.
     return align_with_bbox ? LayoutMetrics{} : LayoutMetrics{-font_size, 0};
   }
 
+  auto* manager = paragraph_ ? paragraph_->GetFontManager() : nullptr;
+  const auto font = GetFontAtSize(source_font, font_size, manager);
   if (align_with_bbox) {
     auto glyph_start = shape_result_.CharToGlyph(start_char);
     auto glyph_end = shape_result_.CharToGlyph(start_char + char_count);
@@ -136,18 +141,31 @@ LayoutMetrics BaseRun::CalculateLayoutMetrics(uint32_t start_char,
       glyph_data[k - glyph_start] = shape_result_.Glyphs(k);
     }
     float rect_ltrb[4] = {0, 0, 0, 0};
-    typeface->GetWidthBounds(rect_ltrb, glyph_data.data(),
-                             static_cast<uint32_t>(glyph_data.size()),
-                             font_size);
+    {
+      auto* callback_font = font.get();
+      textra_rect_t bounds{};
+      if (callback_font && callback_font->callbacks.width_bounds)
+        callback_font->callbacks.width_bounds(
+            callback_font->userdata, callback_font, glyph_data.data(),
+            static_cast<uint32_t>(glyph_data.size()), &bounds);
+      if (!std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+          !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom))
+        bounds = {};
+      auto* callback_output = rect_ltrb;
+      callback_output[0] = bounds.left;
+      callback_output[1] = bounds.top;
+      callback_output[2] = bounds.right;
+      callback_output[3] = bounds.bottom;
+    }
     layout_metrics.UpdateMaxAscent(rect_ltrb[1]);
     layout_metrics.UpdateMaxDescent(rect_ltrb[3]);
   } else {
-    auto font_info = typeface->GetFontInfo(font_size);
-    layout_metrics.UpdateMaxAscent(font_info.GetAscent());
-    layout_metrics.UpdateMaxDescent(font_info.GetDescent());
+    const auto* font_info = textra_font_get_metrics(font.get());
+    layout_metrics.UpdateMaxAscent(font_info->ascent);
+    layout_metrics.UpdateMaxDescent(font_info->descent);
 
-    if (paragraph_->GetParagraphStyleImpl().LineHeightOverride()) {
-      if (paragraph_->GetParagraphStyleImpl().HalfLeading()) {
+    if (paragraph_->GetParagraphStyle().LineHeightOverride()) {
+      if (paragraph_->GetParagraphStyle().HalfLeading()) {
         auto diff = (layout_metrics.GetHeight() - font_size) / 2;
         layout_metrics.max_ascent_ += diff;
         layout_metrics.max_descent_ -= diff;
@@ -160,14 +178,22 @@ LayoutMetrics BaseRun::CalculateLayoutMetrics(uint32_t start_char,
   }
   return layout_metrics;
 }
+void BaseRun::SetRunDelegate(RunDelegateRef delegate) {
+  TTASSERT(GetType() == RunType::kInlineObject ||
+           GetType() == RunType::kFloatObject);
+  if (!delegate) return;
+  delegate_ = std::move(delegate);
+  textra_capi::Fail(RefreshRunDelegate(delegate_.get()));
+}
 void BaseRun::Layout() {
   if (run_type_ == RunType::kFloatObject ||
       run_type_ == RunType::kInlineObject) {
-    metrics_ = LayoutMetrics{delegate_->GetAscent(), delegate_->GetDescent()};
+    metrics_ =
+        LayoutMetrics{delegate_->metrics.ascent, delegate_->metrics.descent};
     scaled_metrics_ = metrics_;
   } else {
     auto align_with_bbox =
-        paragraph_->GetParagraphStyleImpl().EnableTextBounds();
+        paragraph_->GetParagraphStyle().EnableTextBounds();
     uint32_t start_char = 0u;
     auto current_char = start_char;
     auto end_char = GetCharCount();
@@ -175,18 +201,19 @@ void BaseRun::Layout() {
       if (current_char == end_char ||
           shape_result_.FontByCharId(current_char) !=
               shape_result_.FontByCharId(start_char)) {
-        auto metrics =
-            CalculateLayoutMetrics(start_char, current_char - start_char,
-                                   layout_style_.GetTextSize(), false);
+        auto metrics = CalculateLayoutMetrics(
+            start_char, current_char - start_char,
+            layout_style_.GetImpl().shape_style->text_size, false);
         metrics_.UpdateMax(metrics);
         start_char = current_char;
       }
       current_char++;
     }
-    if (FloatsEqual(layout_style_.GetTextScale(), 1.0f)) {
+    if (FloatsEqual(layout_style_.GetImpl().shape_style->text_scale, 1.0f)) {
       if (align_with_bbox) {
         scaled_metrics_ = CalculateLayoutMetrics(
-            0, GetCharCount(), layout_style_.GetTextSize(), true);
+            0, GetCharCount(), layout_style_.GetImpl().shape_style->text_size,
+            true);
       } else {
         scaled_metrics_ = metrics_;
       }

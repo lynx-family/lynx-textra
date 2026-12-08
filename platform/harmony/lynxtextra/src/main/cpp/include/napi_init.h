@@ -10,9 +10,7 @@ namespace ttoffice {
 namespace tttext {
 enum class HintType : uint8_t { kTextNode = 1, kParagraph, kTextStorage };
 
-static void NAPI_Deref(napi_env env, void* data, void* hint) {
-  auto type = static_cast<HintType*>(hint);
-}
+void NAPI_Deref(napi_env env, void* data, void* hint);
 napi_value NAPI_Global_createNativeTextNode(napi_env env,
                                             napi_callback_info info);
 

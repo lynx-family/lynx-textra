@@ -21,10 +21,10 @@
 
 #include "hb.h"
 //#include <utils/Log.h>
-#include "utils/Mutex.h"
+#include "src/ports/shaper/minikin/lib/utils/Mutex.h"
 
-#include "lib/HbUtils.h"
-#include "lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/HbUtils.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
 
 namespace minikin {
 

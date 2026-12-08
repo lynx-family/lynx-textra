@@ -18,7 +18,7 @@
 #ifndef SRC_PORTS_SHAPER_MINIKIN_LIB_EMOJI_H_
 #define SRC_PORTS_SHAPER_MINIKIN_LIB_EMOJI_H_
 
-#include "icu_wrapper.h"
+#include "src/textlayout/icu_wrapper.h"
 
 namespace minikin {
 

@@ -3,8 +3,9 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <jni.h>
-#include <textra/layout_drawer.h>
 
+#include <textra/textra.h>
+#include "src/textlayout/layout_drawer.h"
 #include "tt_text_manager.h"
 
 using namespace tttext;
@@ -71,11 +72,13 @@ Java_com_lynx_textra_perftest_TTTextView_nativeDrawContent(
   auto* manager = reinterpret_cast<TTTextManager*>(manager_handler);
   auto* region = manager->GetRetgion();
   if (!region) return;
-  auto canvas = PlatformHelper::CreateCanvasHelper(
-      target, manager->GetDefaultFontManager());
+  auto canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), target,
+                           manager->GetDefaultFontManager()),
+      DestroyPlatformCanvas);
   if (!canvas) return;
-  canvas->StartPaint();
+  ttoffice::tttext::CanvasStartPaint(canvas.get());
   LayoutDrawer drawer(canvas.get());
   drawer.DrawLayoutPage(region);
-  canvas->EndPaint();
+  ttoffice::tttext::CanvasEndPaint(canvas.get());
 }

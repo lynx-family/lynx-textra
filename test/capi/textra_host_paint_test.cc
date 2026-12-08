@@ -3,11 +3,14 @@
 // LICENSE file in the root directory of this source tree.
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
 
 #include <cstdio>
 #include <cstdlib>
 #include <vector>
+
+#include "src/capi/textra_paint_internal.h"
+#include "test/capi/canvas_operations_test_support.h"
 
 #define CHECK(x)                                      \
   do {                                                \
@@ -27,8 +30,11 @@ struct State {
   int normal_draws = 0;
   int object = 17;
   void* expected = &object;
-  const textra_backend_paint_t* last_view = nullptr;
   bool mixed = false;
+  float expected_skew = 0;
+  void* native_font = nullptr;
+  bool expected_bold = false;
+  bool expected_italic = false;
   std::vector<void*> seen;
 };
 
@@ -58,43 +64,55 @@ textra_status_t TEXTRA_CALL NativeFont(void*, void* face, const void** out) {
   *out = face;
   return TEXTRA_STATUS_OK;
 }
-textra_status_t TEXTRA_CALL FontStyle(void*, void*, textra_font_style_t* out) {
+textra_status_t TEXTRA_CALL GetFontStyle(void*, void*,
+                                         textra_font_style_t* out) {
   *out = {400, 5, TEXTRA_FONT_SLANT_UPRIGHT};
   return TEXTRA_STATUS_OK;
 }
-textra_status_t TEXTRA_CALL Metrics(void*, void* face, float size,
-                                    textra_backend_font_metrics_t* out) {
-  auto font = CTFontCreateCopyWithAttributes(static_cast<CTFontRef>(face), size,
-                                             nullptr, nullptr);
-  out->ascent = -CTFontGetAscent(font);
-  out->descent = CTFontGetDescent(font);
+textra_status_t TEXTRA_CALL Metrics(void*, const textra_font_t* font,
+                                    textra_font_metrics_t* out) {
+  void* face = textra_font_get_native_typeface(font);
+  float size = textra_font_get_size(font);
+
+  auto native_font = CTFontCreateCopyWithAttributes(
+      static_cast<CTFontRef>(face), size, nullptr, nullptr);
+  out->ascent = -CTFontGetAscent(native_font);
+  out->descent = CTFontGetDescent(native_font);
   out->top = out->ascent;
   out->bottom = out->descent;
   out->font_size = size;
-  CFRelease(font);
+  CFRelease(native_font);
   return TEXTRA_STATUS_OK;
 }
-textra_status_t TEXTRA_CALL DrawGlyphs(void* userdata, void*, void*,
+textra_status_t TEXTRA_CALL DrawGlyphs(void* canvas, const textra_font_t* font,
                                        uint32_t count, const uint16_t*,
-                                       const char*, uint32_t, float, float,
-                                       float*, float*,
-                                       const textra_backend_paint_t* paint) {
-  auto& state = *static_cast<State*>(userdata);
+                                       textra_write_direction_t direction,
+                                       float, float, const float*, const float*,
+                                       const textra_paint_t* paint) {
+  auto& state = *static_cast<State*>(canvas);
   CHECK_GT(count, 0);
   void* object = reinterpret_cast<void*>(1);
-  OK(textra_backend_paint_get_host_object(paint, &object));
+  OK(textra_paint_get_host_object(paint, &object));
   if (!state.mixed) CHECK(object == state.expected);
   state.seen.push_back(object);
-  CHECK_EQ(paint->text_size, 20);
+  CHECK(font);
+  CHECK_EQ(textra_font_get_size(font), 20);
+  CHECK_EQ(paint->text_skew, state.expected_skew);
+  if (state.native_font)
+    CHECK(textra_font_get_native_font(font) == state.native_font);
+  state.native_font = textra_font_get_native_font(font);
+  CHECK_EQ(paint->fake_bold, state.expected_bold);
+  CHECK_EQ(paint->fake_italic, state.expected_italic);
   if (object)
     ++state.custom_draws;
   else
     ++state.normal_draws;
-  state.last_view = paint;
   return TEXTRA_STATUS_OK;
 }
 
 struct Fixture {
+  textra_backend_canvas_api_t canvas_api{};
+  textra_canvas_t canvas{};
   State state;
   textra_text_layout_t* engine = nullptr;
   textra_paragraph_t* paragraph = nullptr;
@@ -104,20 +122,20 @@ struct Fixture {
   Fixture() {
     textra_backend_font_manager_api_t managers{};
     managers.struct_size = sizeof(managers);
-    managers.version = TEXTRA_FONT_MANAGER_API_VERSION;
+    managers.version = TEXTRA_ABI_VERSION;
     managers.destroy = [](void*, void*) {};
     managers.match_family_style = MatchFont;
     managers.match_generic_family = MatchFont;
     managers.legacy_make_typeface = MatchFont;
-    managers.create_typeface_from_platform_font = ImportFont;
-    managers.platform_font = ExportFont;
+    managers.create_typeface_from_native_font = ImportFont;
+    managers.get_native_font = ExportFont;
     textra_backend_typeface_api_t faces{};
     faces.struct_size = sizeof(faces);
-    faces.version = TEXTRA_TYPEFACE_API_VERSION;
+    faces.version = TEXTRA_ABI_VERSION;
     faces.destroy = DestroyFace;
-    faces.font_style = FontStyle;
-    faces.font_info = Metrics;
-    faces.native_font = NativeFont;
+    faces.font_style = GetFontStyle;
+    faces.font_callbacks.get_metrics = Metrics;
+    faces.get_native_font = NativeFont;
     textra_font_manager_options_t source{sizeof(source), &state, &managers,
                                          &faces, nullptr};
     textra_text_layout_options_t layout{};
@@ -134,18 +152,15 @@ struct Fixture {
     bounds.width = bounds.height = 500;
     bounds.width_mode = bounds.height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
     OK(textra_layout_region_create(&bounds, &region));
-    textra_backend_canvas_api_t canvas_api{};
+
     canvas_api.struct_size = sizeof(canvas_api);
-    canvas_api.version = TEXTRA_CANVAS_API_VERSION;
+    canvas_api.version = TEXTRA_ABI_VERSION;
     canvas_api.draw_glyphs = DrawGlyphs;
-    textra_canvas_options_t canvas{sizeof(canvas),
-                                   TEXTRA_RENDERING_BACKEND_SKITY_CORETEXT,
-                                   0,
-                                   &state,
-                                   &canvas_api,
-                                   &state};
+    canvas = {sizeof(canvas), TEXTRA_RENDERING_BACKEND_SKITY_CORETEXT, 0,
+              &state, &canvas_api};
     textra_layout_drawer_options_t draw{sizeof(draw), &canvas, nullptr,
                                         nullptr};
+    OK(InitializeTestCanvas(draw.canvas));
     OK(textra_layout_drawer_create(&draw, &drawer));
   }
   ~Fixture() {
@@ -216,10 +231,37 @@ void TestLifetimeAndPaintEdits() {
   OK(textra_layout_drawer_draw_region(f.drawer, f.region));
   OK(textra_layout_drawer_draw_region(f.drawer, f.region));
   CHECK_EQ(f.state.custom_draws, 2);
-  void* outside = reinterpret_cast<void*>(1);
-  CHECK(textra_backend_paint_get_host_object(f.state.last_view, &outside) ==
-        TEXTRA_STATUS_INVALID_STATE);
-  CHECK(outside == nullptr);
+  // Drawing-only skew edits preserve the shaped Font and layout geometry.
+  OK(textra_paragraph_save_style(f.paragraph));
+  OK(textra_style_create(&style));
+  OK(textra_style_set_text_skew(style, 0.3f));
+  textra_text_range_t all_text{0, 5};
+  OK(textra_paragraph_apply_style(f.paragraph, style, &all_text));
+  f.state.expected_skew = 0.3f;
+  CheckAnalysis(f, width, height);
+  OK(textra_layout_drawer_draw_region(f.drawer, f.region));
+  OK(textra_paragraph_restore_style(f.paragraph));
+  f.state.expected_skew = 0;
+  textra_style_destroy(style);
+  style = nullptr;
+  // Manual synthesis is a reversible paint edit, with no native font creation.
+  OK(textra_paragraph_save_style(f.paragraph));
+  OK(textra_style_create(&style));
+  OK(textra_style_set_bold(style, TEXTRA_TRUE));
+  OK(textra_style_set_italic(style, TEXTRA_TRUE));
+  OK(textra_paragraph_apply_style(f.paragraph, style, &all_text));
+  f.state.expected_bold = true;
+  f.state.expected_italic = true;
+  CheckAnalysis(f, width, height);
+  OK(textra_layout_drawer_draw_region(f.drawer, f.region));
+  OK(textra_layout_drawer_draw_region(f.drawer, f.region));
+  OK(textra_paragraph_restore_style(f.paragraph));
+  f.state.expected_bold = false;
+  f.state.expected_italic = false;
+  OK(textra_layout_drawer_draw_region(f.drawer, f.region));
+  textra_style_destroy(style);
+  style = nullptr;
+
   OK(textra_paragraph_save_style(f.paragraph));
   OK(textra_style_create(&style));
   OK(textra_style_set_foreground_paint(style, nullptr));
@@ -240,7 +282,7 @@ void TestLifetimeAndPaintEdits() {
   OK(textra_text_context_restore_position(f.context, position));
   f.state.expected = &f.state.object;
   OK(textra_layout_drawer_draw_region(f.drawer, f.region));
-  CHECK_EQ(f.state.custom_draws, 3);
+  CHECK_EQ(f.state.custom_draws, 7);
   // A range-local clear splits drawing without changing glyph placement.
   OK(textra_paragraph_save_style(f.paragraph));
   textra_text_range_t middle{1, 4};
@@ -267,6 +309,7 @@ void TestLifetimeAndPaintEdits() {
   native_draw.struct_size = sizeof(native_draw);
   native_draw.canvas = &native_options;
   textra_layout_drawer_t* native_drawer = nullptr;
+  OK(InitializeTestCanvas(native_draw.canvas));
   OK(textra_layout_drawer_create(&native_draw, &native_drawer));
   CHECK(textra_layout_drawer_draw_region(native_drawer, f.region) ==
         TEXTRA_STATUS_UNSUPPORTED);
@@ -312,10 +355,52 @@ void TestLifetimeAndPaintEdits() {
   textra_layout_position_destroy(position);
   CHECK(!f.state.destroyed);
 }
+void TestSingleLineSynthesis() {
+  for (bool automatic : {false, true}) {
+    for (bool manual : {false, true}) {
+      Fixture f;
+      textra_paragraph_destroy(f.paragraph);
+      textra_paragraph_options_t options{};
+      options.struct_size = sizeof(options);
+      options.type = TEXTRA_PARAGRAPH_TYPE_SINGLE_LINE;
+      OK(textra_paragraph_create(&options, &f.paragraph));
+      textra_host_paint_options_t paint_options{
+          sizeof(paint_options), &f.state.object, &f.state, DestroyPaint};
+      textra_host_paint_t* paint = nullptr;
+      OK(textra_host_paint_create(&paint_options, &paint));
+      textra_style_t* style = nullptr;
+      OK(textra_style_create(&style));
+      OK(textra_style_set_text_size(style, 20));
+      OK(textra_style_set_foreground_paint(style, paint));
+      OK(textra_style_set_bold(style, manual));
+      OK(textra_style_set_italic(style, manual));
+      OK(textra_style_set_text_skew(style, 0.3f));
+      if (automatic) {
+        textra_font_descriptor_t* descriptor = nullptr;
+        OK(textra_font_descriptor_create(&descriptor));
+        textra_font_style_t requested{900, 5, TEXTRA_FONT_SLANT_ITALIC};
+        OK(textra_font_descriptor_set_font_style(descriptor, &requested));
+        OK(textra_style_set_font_descriptor(style, descriptor));
+        textra_font_descriptor_destroy(descriptor);
+      }
+      OK(textra_paragraph_add_text_run(f.paragraph, style, "paint", 5));
+      textra_style_destroy(style);
+      textra_host_paint_destroy(paint);
+      OK(textra_text_layout_layout_single_line(f.engine, f.paragraph,
+                                               f.context));
+      f.state.expected_bold = automatic || manual;
+      f.state.expected_italic = automatic || manual;
+      f.state.expected_skew = 0.3f;
+      OK(textra_layout_drawer_draw_single_line(f.drawer, f.paragraph, 0, 0));
+      OK(textra_layout_drawer_draw_single_line(f.drawer, f.paragraph, 0, 0));
+    }
+  }
+}
 }  // namespace
 
 int main() {
   TestLifetimeAndPaintEdits();
+  TestSingleLineSynthesis();
   std::puts(
       "C API host paint lifetime, routing and layout preservation passed");
 }

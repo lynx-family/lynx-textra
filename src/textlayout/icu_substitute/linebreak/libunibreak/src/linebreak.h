@@ -50,7 +50,7 @@
 #define LINEBREAK_H
 
 #include <stddef.h>
-#include "unibreakbase.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakbase.h"
 
 #ifdef __cplusplus
 extern "C" {

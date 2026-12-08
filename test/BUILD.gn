@@ -9,8 +9,14 @@ group("test") {
   deps = [
     ":TextLayoutLiteTest",
     ":backend_test",
+    ":canvas_callback_test",
     ":capi_test",
+    ":font_descriptor_test",
+    ":font_resources_test",
+    ":gradient_storage_test",
+    ":run_delegate_test",
     ":script_shaping_test",
+    ":style_storage_test",
     ":typeface_tables_test",
     ":unicode_script_test",
   ]
@@ -29,9 +35,15 @@ executable("TextLayoutLiteTest") {
   sources = [
     "//demos/darwin/macos/ttreaderdemo/paragraph_test.cc",
     "boundary_analyst_test.cc",
+    "capi/backend_operations_test_support.cc",
+    "capi/backend_operations_test_support.h",
+    "capi/canvas_operations_test_support.cc",
+    "capi/canvas_operations_test_support.h",
+    "capi/textra_gradient_test.cc",
+    "capi/textra_paint_test.cc",
+    "capi/textra_style_storage_test.cc",
     "ellipsis_foreground_color_test.cc",
     "gradient_skity_test.cc",
-    "gradient_test.cc",
     "inline_block_test.cc",
     "justify_analyst_test.cc",
     "layout_drawer_test.cc",
@@ -102,6 +114,7 @@ executable("script_shaping_test") {
     "//public",
   ]
   deps = [
+    "//src:capi",
     "//src:skshaper",
     "//src:textlayout",
     "//third_party/googletest:gmock",
@@ -119,8 +132,8 @@ executable("script_shaping_test") {
 executable("unicode_script_test") {
   testonly = true
   sources = [
-    "//public/textra/macro.h",
     "//src/ports/shaper/coretext/default_font_policy.h",
+    "//src/textlayout/macro.h",
     "//src/textlayout/utils/grapheme_utils.h",
     "//src/textlayout/utils/log_util.h",
     "//src/textlayout/utils/u_8_string.cc",
@@ -139,7 +152,6 @@ executable("unicode_script_test") {
 executable("GradientTest") {
   testonly = true
   sources = [
-    "gradient_test.cc",
     "style_manager_test.cc",
     "style_test.cc",
   ]
@@ -163,12 +175,17 @@ executable("GradientTest") {
 if (is_mac) {
   executable("GradientCoreGraphicsTest") {
     testonly = true
-    sources = [ "gradient_coregraphics_test.mm" ]
+    sources = [
+      "capi/backend_operations_test_support.cc",
+      "capi/backend_operations_test_support.h",
+      "gradient_coregraphics_test.mm",
+    ]
     include_dirs = [
       "//",
       "//public",
     ]
     deps = [
+      "//src:capi",
       "//src:textlayout",
       "//third_party/googletest:gtest_main",
     ]
@@ -189,7 +206,7 @@ if (is_mac) {
   executable("RenderingBackendTest") {
     testonly = true
     sources = [ "rendering_backend_test.cc" ]
-    deps = [ "//src:textlayout" ]
+    deps = [ "//src:capi" ]
     frameworks = [
       "AppKit.framework",
       "CoreText.framework",
@@ -215,12 +232,17 @@ if (is_mac) {
 executable("capi_test") {
   testonly = true
   sources = [
+    "capi/backend_operations_test_support.cc",
+    "capi/backend_operations_test_support.h",
+    "capi/canvas_operations_test_support.cc",
+    "capi/canvas_operations_test_support.h",
     "capi/textra_capi_test.c",
     "capi/textra_draw_regression_test.c",
     "capi/textra_layout_regression_test.c",
     "capi/textra_style_regression_test.cc",
     "capi/textra_wrap_regression_test.c",
   ]
+  include_dirs = [ "//" ]
   deps = [ "//src:capi" ]
   if (is_mac) {
     frameworks = [
@@ -262,7 +284,10 @@ executable("backend_test") {
 if (is_mac) {
   executable("backend_error_test") {
     testonly = true
-    sources = [ "capi/textra_backend_error_test.mm" ]
+    sources = [
+      "capi/backend_operations_test_support.cc",
+      "capi/textra_backend_error_test.mm",
+    ]
     deps = [ "//src:capi" ]
     cflags_objcc = [ "-fobjc-arc" ]
     frameworks = [
@@ -313,6 +338,186 @@ executable("typeface_tables_test") {
   if (is_ios) {
     frameworks = [
       "UIKit.framework",
+      "CoreText.framework",
+    ]
+  }
+}
+
+executable("gradient_storage_test") {
+  testonly = true
+  sources = [
+    "//src/capi/textra_gradient.c",
+    "capi/textra_gradient_test.cc",
+  ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [ "//third_party/googletest:gtest_main" ]
+}
+
+executable("style_storage_test") {
+  testonly = true
+  sources = [
+    "//src/capi/font_manager_cache.cc",
+    "//src/capi/textra_font.c",
+    "//src/capi/textra_font_descriptor.c",
+    "//src/capi/textra_font_manager.c",
+    "//src/capi/textra_font_resources.c",
+    "//src/capi/textra_gradient.c",
+    "//src/capi/textra_host_paint.c",
+    "//src/capi/textra_shape_style.c",
+    "//src/capi/textra_style.c",
+    "//src/textlayout/style/style.cc",
+    "//src/textlayout/style/style_manager.cc",
+    "//src/textlayout/utils/tt_range.cc",
+    "//src/textlayout/utils/u_8_string.cc",
+    "capi/textra_style_storage_test.cc",
+    "style_manager_test.cc",
+  ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [ "//third_party/googletest:gtest_main" ]
+  if (is_win) {
+    cflags = [
+      "/Gy",
+      "/Gw",
+    ]
+  } else {
+    cflags = [
+      "-ffunction-sections",
+      "-fdata-sections",
+    ]
+  }
+  if (is_mac || is_ios) {
+    ldflags = [ "-Wl,-dead_strip" ]
+  } else if (is_win) {
+    ldflags = [ "/OPT:REF" ]
+  } else {
+    ldflags = [ "-Wl,--gc-sections" ]
+  }
+}
+
+executable("canvas_callback_test") {
+  testonly = true
+  sources = [
+    "//src/capi/textra_callback_adapters.cc",
+    "//src/capi/textra_canvas.c",
+    "//src/capi/textra_common.cc",
+    "//src/capi/textra_drawer.cc",
+    "//src/capi/textra_gradient.c",
+    "//src/capi/textra_host_paint.c",
+    "//src/capi/textra_paint.c",
+    "//src/capi/textra_support.cc",
+    "capi/textra_canvas_callback_test.cc",
+    "capi/textra_paint_test.cc",
+  ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [ "//third_party/googletest:gtest_main" ]
+  if (is_win) {
+    cflags = [
+      "/Gy",
+      "/Gw",
+    ]
+    ldflags = [ "/OPT:REF" ]
+  } else {
+    cflags = [
+      "-ffunction-sections",
+      "-fdata-sections",
+    ]
+    if (is_mac || is_ios) {
+      ldflags = [ "-Wl,-dead_strip" ]
+    } else {
+      ldflags = [ "-Wl,--gc-sections" ]
+    }
+  }
+}
+
+executable("font_resources_test") {
+  testonly = true
+  sources = [
+    "//src/capi/font_manager_cache.cc",
+    "//src/capi/textra_font.c",
+    "//src/capi/textra_font_manager.c",
+    "//src/capi/textra_font_resources.c",
+    "capi/textra_font_resources_test.cc",
+  ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [ "//third_party/googletest:gtest_main" ]
+}
+
+executable("font_descriptor_test") {
+  testonly = true
+  sources = [
+    "capi/textra_font_descriptor_test.cc",
+    "capi/textra_typeface_create_test.cc",
+    "style_test.cc",
+  ]
+  deps = [
+    "//src:capi",
+    "//third_party/googletest:gtest_main",
+  ]
+  include_dirs = [ "//" ]
+  if (is_mac) {
+    frameworks = [
+      "AppKit.framework",
+      "CoreText.framework",
+      "CoreGraphics.framework",
+    ]
+  }
+}
+
+executable("run_delegate_test") {
+  testonly = true
+  sources = [
+    "//src/capi/textra_callbacks.c",
+    "capi/textra_run_delegate_test.cc",
+  ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [ "//third_party/googletest:gtest_main" ]
+}
+
+executable("capi_value_resources_test") {
+  testonly = true
+  sources = [ "capi/textra_value_resources_test.c" ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [ "//src:capi" ]
+  if (is_mac) {
+    frameworks = [
+      "AppKit.framework",
+      "CoreText.framework",
+    ]
+  }
+}
+
+executable("paragraph_style_storage_test") {
+  testonly = true
+  sources = [ "capi/textra_paragraph_style_storage_test.cc" ]
+  include_dirs = [
+    "//",
+    "//public",
+  ]
+  deps = [
+    "//src:capi",
+    "//third_party/googletest:gtest_main",
+  ]
+  if (is_mac) {
+    frameworks = [
+      "AppKit.framework",
       "CoreText.framework",
     ]
   }

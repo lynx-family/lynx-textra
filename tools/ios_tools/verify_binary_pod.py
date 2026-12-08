@@ -50,31 +50,50 @@ scheme.save_as(project.path, 'BinaryConsumer', true)
 
 CONSUMER_SOURCE = """\
 #import <Foundation/Foundation.h>
-#include <textra/capi/textra_platform.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/style.h>
-#include <textra/text_layout.h>
+#include <textra/textra.h>
+#include <string.h>
 
 int main() {
   @autoreleasepool {
-    namespace tt = ttoffice::tttext;
-    auto manager = tt::PlatformHelper::CreateFontManager(tt::RenderingBackend::kIOS);
-    tt::FontmgrCollection fonts(manager);
-    tt::TextLayout layout(&fonts, tt::RenderingBackend::kIOS);
-    auto paragraph = tt::Paragraph::Create();
-    tt::Style style;
-    style.SetTextSize(14);
-    paragraph->AddTextRun(&style, "LynxTextra binary $👨‍🦰🥰😈 👩‍🦱🧶🐻");
-    tt::LayoutRegion region(320, 160);
-    tt::TTTextContext context;
-    layout.LayoutEx(paragraph.get(), &region, context);
-    const auto backend = textra_get_self_rendering_backend(
-        TEXTRA_RENDERING_BACKEND_SKITY);
-    return !layout.IsValid() || region.GetLineCount() == 0 ||
-           backend == TEXTRA_RENDERING_BACKEND_INVALID;
+    textra_font_manager_options_t manager = {};
+    manager.struct_size = sizeof(manager);
+    textra_text_layout_options_t options = {};
+    options.struct_size = sizeof(options);
+    options.backend = TEXTRA_RENDERING_BACKEND_IOS;
+    options.default_font_manager = &manager;
+    textra_text_layout_t* layout = nullptr;
+    textra_paragraph_t* paragraph = nullptr;
+    textra_style_t* style = nullptr;
+    textra_text_context_t* context = nullptr;
+    textra_layout_region_t* region = nullptr;
+    textra_paragraph_options_t paragraph_options = {};
+    paragraph_options.struct_size = sizeof(paragraph_options);
+    textra_layout_region_options_t region_options = {};
+    region_options.struct_size = sizeof(region_options);
+    region_options.width = 320;
+    region_options.height = 160;
+    region_options.width_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+    region_options.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+    const char text[] = "LynxTextra binary $👨‍🦰🥰😈 👩‍🦱🧶🐻";
+    textra_layout_flow_t flow;
+    textra_region_metrics_t metrics = {};
+    metrics.struct_size = sizeof(metrics);
+    const bool failed =
+        textra_text_layout_create(&options, &layout) ||
+        textra_paragraph_create(&paragraph_options, &paragraph) ||
+        textra_style_create(&style) || textra_style_set_text_size(style, 14) ||
+        textra_paragraph_add_text_run(paragraph, style, text, static_cast<uint32_t>(strlen(text))) ||
+        textra_text_context_create(&context) ||
+        textra_layout_region_create(&region_options, &region) ||
+        textra_text_layout_layout(layout, paragraph, region, context, &flow) ||
+        textra_layout_region_get_metrics(region, &metrics) ||
+        metrics.line_count == 0;
+    textra_layout_region_destroy(region);
+    textra_text_context_destroy(context);
+    textra_style_destroy(style);
+    textra_paragraph_destroy(paragraph);
+    textra_text_layout_destroy(layout);
+    return failed;
   }
 }
 """

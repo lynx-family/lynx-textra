@@ -3,8 +3,8 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/paragraph.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
 
 #include <cstring>
 #include <memory>
@@ -26,7 +26,7 @@ constexpr float kIntrinsicTestGlyphWidth = 10.f;
 
 std::unique_ptr<Paragraph> CreateFormattedParagraph(const char* text) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   paragraph->AddTextRun(&style, text);
   TestUtils::SimpleLayoutParagraphByWidth(paragraph.get(), 1000.f);
@@ -81,7 +81,7 @@ TEST(ParagraphTest, AddTextRun_ValidInput) {
   EXPECT_EQ(paragraph->GetRunCount(), 2u);
   EXPECT_EQ(paragraph->GetContentString(5, 5u), std::string("World"));
   // Add a string literal with style
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(24);
   paragraph->AddTextRun(&style, "Test");
   EXPECT_EQ(paragraph->GetCharCount(), 14u);
@@ -190,46 +190,53 @@ TEST(ParagraphTest, SetParagraphStyle) {
 
 TEST(ParagraphTest, QueryStyleUsesHalfOpenRunsAndTheirLayoutAttributes) {
   ParagraphImpl paragraph;
-  FontDescriptor default_font;
-  default_font.font_family_list_ = {"default"};
-  Style defaults;
+  FontDescriptor default_font = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      default_font_cleanup(&default_font, textra_font_descriptor_reset);
+  textra_font_descriptor_add_family(&default_font, "default",
+                                    sizeof("default") - 1, TEXTRA_TRUE);
+  ttoffice::tttext::Style defaults;
   defaults.SetFontDescriptor(default_font);
   defaults.SetTextSize(90);
   defaults.SetTextScale(2);
   defaults.SetVerticalAlignment(CharacterVerticalAlignment::kSubScript);
   defaults.SetWordSpacing(8);
   defaults.SetLetterSpacing(9);
-  defaults.SetForegroundColor(TTColor::GREEN);
+  defaults.SetForegroundColor(TEXTRA_COLOR_GREEN);
   ParagraphStyle paragraph_style;
   paragraph_style.SetDefaultStyle(defaults);
   paragraph.SetParagraphStyle(&paragraph_style);
 
-  FontDescriptor first_font;
-  first_font.font_family_list_ = {"first"};
-  Style first;
+  FontDescriptor first_font = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      first_font_cleanup(&first_font, textra_font_descriptor_reset);
+  textra_font_descriptor_add_family(&first_font, "first", sizeof("first") - 1,
+                                    TEXTRA_TRUE);
+  ttoffice::tttext::Style first;
   first.SetFontDescriptor(first_font);
   first.SetTextSize(12);
   first.SetTextScale(1.5f);
   first.SetVerticalAlignment(CharacterVerticalAlignment::kSuperScript);
   first.SetWordSpacing(2);
   first.SetLetterSpacing(3);
-  first.SetForegroundColor(TTColor::RED);
-  Style second;
+  first.SetForegroundColor(TEXTRA_COLOR_RED);
+  ttoffice::tttext::Style second;
   second.SetTextSize(24);
   paragraph.AddTextRun(&first, "ab");
   paragraph.AddTextRun(&second, "cd");
 
-  Style queried;
+  ttoffice::tttext::Style queried;
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetFontDescriptor().font_family_list_,
-            first_font.font_family_list_);
+  EXPECT_TRUE(
+      textra_font_descriptor_equal(&queried.GetFontDescriptor(), &first_font));
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 12);
   EXPECT_FLOAT_EQ(queried.GetTextScale(), 1.5f);
   EXPECT_EQ(queried.GetVerticalAlignment(),
             CharacterVerticalAlignment::kSuperScript);
   EXPECT_FLOAT_EQ(queried.GetWordSpacing(), 2);
   EXPECT_FLOAT_EQ(queried.GetLetterSpacing(), 3);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_RED));
   EXPECT_TRUE(queried.HasAttribute(kFontDescriptor));
   EXPECT_TRUE(queried.HasAttribute(kLetterSpacing));
 
@@ -237,10 +244,11 @@ TEST(ParagraphTest, QueryStyleUsesHalfOpenRunsAndTheirLayoutAttributes) {
   // keep their own defaults rather than inheriting paragraph layout fields.
   paragraph.QueryStyle(2, &queried);
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
-  EXPECT_TRUE(queried.GetFontDescriptor().font_family_list_.empty());
-  EXPECT_FLOAT_EQ(queried.GetTextScale(), Style::DefaultStyle().GetTextScale());
+  EXPECT_TRUE(queried.GetFontDescriptor().family_count == 0);
+  EXPECT_FLOAT_EQ(queried.GetTextScale(),
+                  ttoffice::tttext::Style::DefaultStyle().GetTextScale());
   EXPECT_EQ(queried.GetVerticalAlignment(),
-            Style::DefaultStyle().GetVerticalAlignment());
+            ttoffice::tttext::Style::DefaultStyle().GetVerticalAlignment());
   EXPECT_FLOAT_EQ(queried.GetWordSpacing(), 0);
   EXPECT_FLOAT_EQ(queried.GetLetterSpacing(), 0);
   EXPECT_TRUE(queried.HasAttribute(kTextSize));
@@ -249,7 +257,7 @@ TEST(ParagraphTest, QueryStyleUsesHalfOpenRunsAndTheirLayoutAttributes) {
   EXPECT_FALSE(queried.HasAttribute(kVerticalAlignment));
   EXPECT_FALSE(queried.HasAttribute(kWordSpacing));
   EXPECT_FALSE(queried.HasAttribute(kLetterSpacing));
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_GREEN));
   EXPECT_TRUE(queried.HasAttribute(kForegroundColor));
 
   paragraph.QueryStyle(paragraph.GetCharCount(), &queried);
@@ -259,56 +267,56 @@ TEST(ParagraphTest, QueryStyleUsesHalfOpenRunsAndTheirLayoutAttributes) {
 
 TEST(ParagraphTest, QueryStyleReflectsDefaultPaintUpdatesBeforeLayout) {
   ParagraphImpl paragraph;
-  Style defaults;
+  ttoffice::tttext::Style defaults;
   defaults.SetTextSize(20);
-  defaults.SetForegroundColor(TTColor::RED);
+  defaults.SetForegroundColor(TEXTRA_COLOR_RED);
   ParagraphStyle paragraph_style;
   paragraph_style.SetDefaultStyle(defaults);
   paragraph.SetParagraphStyle(&paragraph_style);
-  Style explicit_layout;
+  ttoffice::tttext::Style explicit_layout;
   explicit_layout.SetTextSize(18);
   paragraph.AddTextRun(&explicit_layout, "ab");
   paragraph.AddTextRun(nullptr, "cd");
 
-  Style queried;
+  ttoffice::tttext::Style queried;
   paragraph.QueryStyle(0, &queried);
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 18);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_RED));
 
   defaults.SetTextSize(40);
-  defaults.SetForegroundColor(TTColor::GREEN);
+  defaults.SetForegroundColor(TEXTRA_COLOR_GREEN);
   paragraph_style.SetDefaultStyle(defaults);
   paragraph.SetParagraphStyle(&paragraph_style);
   paragraph.QueryStyle(0, &queried);
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 18);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_GREEN));
 
   // NULL style copied the earlier default into this run when it was appended.
   paragraph.QueryStyle(2, &queried);
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 20);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_RED));
 }
 
 TEST(ParagraphTest, QueryStyleClearsAndRestoresExplicitShadowRanges) {
   ParagraphImpl paragraph;
-  TextShadow shadow{TTColor::RED, {1, 2}, 3};
-  Style defaults;
+  textra_text_shadow_t shadow{TEXTRA_COLOR_RED, 1, 2, 3};
+  ttoffice::tttext::Style defaults;
   defaults.SetTextShadowList({shadow});
   ParagraphStyle paragraph_style;
   paragraph_style.SetDefaultStyle(defaults);
   paragraph.SetParagraphStyle(&paragraph_style);
-  Style layout;
+  ttoffice::tttext::Style layout;
   layout.SetTextSize(22);
   paragraph.AddTextRun(&layout, "abc");
   paragraph.SaveStyle();
 
-  Style clear;
+  ttoffice::tttext::Style clear;
   clear.SetTextShadowList({shadow});
   clear.SetTextShadowList({});
   EXPECT_TRUE(clear.GetTextShadowList().empty());
   EXPECT_TRUE(clear.HasAttribute(kTextShadowList));
   paragraph.ApplyStyleInRange(clear, 1, 1);
-  Style queried;
+  ttoffice::tttext::Style queried;
   for (uint32_t index = 0; index < 3; ++index) {
     paragraph.QueryStyle(index, &queried);
     EXPECT_EQ(queried.GetTextShadowList().size(), index == 1 ? 0u : 1u);
@@ -319,11 +327,11 @@ TEST(ParagraphTest, QueryStyleClearsAndRestoresExplicitShadowRanges) {
   paragraph.RestoreStyle();
   paragraph.QueryStyle(1, &queried);
   ASSERT_EQ(queried.GetTextShadowList().size(), 1u);
-  EXPECT_EQ(queried.GetTextShadowList()[0].color_, shadow.color_);
-  EXPECT_FLOAT_EQ(queried.GetTextShadowList()[0].offset_[0], shadow.offset_[0]);
-  EXPECT_FLOAT_EQ(queried.GetTextShadowList()[0].offset_[1], shadow.offset_[1]);
-  EXPECT_DOUBLE_EQ(queried.GetTextShadowList()[0].blur_radius_,
-                   shadow.blur_radius_);
+  EXPECT_EQ(queried.GetTextShadowList()[0].argb, shadow.argb);
+  EXPECT_FLOAT_EQ(queried.GetTextShadowList()[0].offset_x, shadow.offset_x);
+  EXPECT_FLOAT_EQ(queried.GetTextShadowList()[0].offset_y, shadow.offset_y);
+  EXPECT_DOUBLE_EQ(queried.GetTextShadowList()[0].blur_radius,
+                   shadow.blur_radius);
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 22);
 }
 
@@ -369,50 +377,50 @@ TEST(ParagraphTest, PunctuationConfigWithoutRuleDoesNotSplitRun) {
 
 TEST(ParagraphTest, SaveRestoreStyle) {
   ParagraphImpl paragraph;
-  Style layout;
+  ttoffice::tttext::Style layout;
   layout.SetTextSize(24);
   paragraph.AddTextRun(&layout, "abc");
-  Style red_style;
-  red_style.SetForegroundColor(TTColor::RED);
-  Style green_style;
-  green_style.SetForegroundColor(TTColor::GREEN);
-  Style background;
-  background.SetBackgroundColor(TTColor::BLUE);
-  Style queried;
+  ttoffice::tttext::Style red_style;
+  red_style.SetForegroundColor(TEXTRA_COLOR_RED);
+  ttoffice::tttext::Style green_style;
+  green_style.SetForegroundColor(TEXTRA_COLOR_GREEN);
+  ttoffice::tttext::Style background;
+  background.SetBackgroundColor(TEXTRA_COLOR_BLUE);
+  ttoffice::tttext::Style queried;
 
   paragraph.ApplyStyleInRange(red_style, 0, 3);
   EXPECT_FALSE(paragraph.HasSavedStyle());
   paragraph.RestoreStyle();
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_RED));
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
 
   paragraph.SaveStyle();
   EXPECT_TRUE(paragraph.HasSavedStyle());
   paragraph.ApplyStyleInRange(green_style, 1, 1);
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_GREEN));
   EXPECT_TRUE(queried.HasAttribute(kForegroundColor));
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
 
   paragraph.SaveStyle();
   paragraph.ApplyStyleInRange(background, 0, 3);
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetBackgroundColor(), TTColor(TTColor::BLUE));
+  EXPECT_EQ(queried.GetBackgroundColor(), textra_color_t(TEXTRA_COLOR_BLUE));
   paragraph.RestoreStyle();
   EXPECT_TRUE(paragraph.HasSavedStyle());
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::GREEN));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_GREEN));
   EXPECT_FALSE(queried.HasAttribute(kBackgroundColor));
 
   paragraph.RestoreStyle();
   EXPECT_FALSE(paragraph.HasSavedStyle());
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_RED));
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
   paragraph.RestoreStyle();
   paragraph.QueryStyle(1, &queried);
-  EXPECT_EQ(queried.GetForegroundColor(), TTColor(TTColor::RED));
+  EXPECT_EQ(queried.GetForegroundColor(), textra_color_t(TEXTRA_COLOR_RED));
   EXPECT_FLOAT_EQ(queried.GetTextSize(), 24);
 }
 
@@ -533,7 +541,7 @@ TEST(ParagraphTest, GetGraphemeBoundary_AfterLayoutUsesRenderedPieces) {
   paragraph->AddTextRun(nullptr, "e\u0301");
   paragraph->AddTextRun(nullptr, "\U0001F1E8\U0001F1F3");
   ASSERT_EQ(paragraph->GetCharCount(), 7u);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   TextLayout layout(TestUtils::getRealShaper());
   auto region = std::make_unique<LayoutRegion>(400.f, 400.f);
   layout.Layout(paragraph.get(), region.get(), context);
@@ -553,7 +561,7 @@ TEST(ParagraphTest, GetGraphemeBoundary_SplitsWhereFontHasNoGlyph) {
   auto paragraph = Paragraph::Create();
   paragraph->AddTextRun(nullptr, "\u0915\u094D\u0937\u093F");
   ASSERT_EQ(paragraph->GetCharCount(), 4u);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   TextLayout layout(TestUtils::getRealShaper());
   auto region = std::make_unique<LayoutRegion>(400.f, 400.f);
   layout.Layout(paragraph.get(), region.get(), context);
@@ -585,8 +593,8 @@ TEST(ParagraphTest, GetGraphemeBoundary_SplitsAtRunEdge) {
   // Two runs are shaped and drawn on their own, so a cluster reaching across
   // the edge is cut there even though the codepoint rules keep it whole.
   InspectableParagraphImpl paragraph;
-  Style red;
-  red.SetForegroundColor(TTColor::RED);
+  ttoffice::tttext::Style red;
+  red.SetForegroundColor(TEXTRA_COLOR_RED);
   paragraph.AddTextRun(&red, "e");
   paragraph.AddTextRun(nullptr, "\u0301");
   ASSERT_EQ(paragraph.GetCharCount(), 2u);
@@ -617,7 +625,7 @@ TEST(ParagraphTest, GetGraphemeBoundary_RightToLeft) {
   auto shaped = Paragraph::Create();
   shaped->SetParagraphStyle(&style);
   shaped->AddTextRun(nullptr, "\u05D0\u05B7\u05D1");
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   TextLayout layout(TestUtils::getRealShaper());
   auto region = std::make_unique<LayoutRegion>(400.f, 400.f);
   layout.Layout(shaped.get(), region.get(), context);
@@ -685,7 +693,7 @@ TEST(ParagraphTest, MinIntrinsicWidthKeepsLongEnglishWord) {
 
 TEST(ParagraphTest, MinIntrinsicWidthRespectsDefaultKeepAll) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   style.SetWordBreak(WordBreakType::kKeepAll);
   ParagraphStyle paragraph_style;
@@ -699,7 +707,7 @@ TEST(ParagraphTest, MinIntrinsicWidthRespectsDefaultKeepAll) {
 
 TEST(ParagraphTest, MinIntrinsicWidthAllowsBaselineBreakWithKeepAll) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   style.SetWordBreak(WordBreakType::kKeepAll);
   paragraph->AddTextRun(&style, u8"中文");
@@ -712,10 +720,10 @@ TEST(ParagraphTest, MinIntrinsicWidthAllowsBaselineBreakWithKeepAll) {
 
 TEST(ParagraphTest, MinIntrinsicWidthRespectsKeepAllStyleRange) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   paragraph->AddTextRun(&style, u8"中文文本");
-  Style keep_all;
+  ttoffice::tttext::Style keep_all;
   keep_all.SetWordBreak(WordBreakType::kKeepAll);
   paragraph->ApplyStyleInRange(keep_all, 1, 2);
   TestUtils::SimpleLayoutParagraphByWidth(paragraph.get(), 1000.f);
@@ -745,9 +753,9 @@ TEST(ParagraphTest, MinIntrinsicWidthTrimsUnicodeSpaces) {
 
 TEST(ParagraphTest, MinIntrinsicWidthTrimsSpacesAcrossRuns) {
   auto paragraph = Paragraph::Create();
-  Style first_style;
+  ttoffice::tttext::Style first_style;
   first_style.SetTextSize(kIntrinsicTestGlyphWidth);
-  Style second_style;
+  ttoffice::tttext::Style second_style;
   second_style.SetTextSize(kIntrinsicTestGlyphWidth + 1.f);
   paragraph->AddTextRun(&first_style, "hello ");
   paragraph->AddTextRun(&second_style, " ");
@@ -758,7 +766,7 @@ TEST(ParagraphTest, MinIntrinsicWidthTrimsSpacesAcrossRuns) {
 
 TEST(ParagraphTest, MinIntrinsicWidthRespectsBreakAll) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   style.SetWordBreak(WordBreakType::kBreakAll);
   paragraph->AddTextRun(&style, "elephant");
@@ -769,10 +777,10 @@ TEST(ParagraphTest, MinIntrinsicWidthRespectsBreakAll) {
 
 TEST(ParagraphTest, MinIntrinsicWidthRespectsWordBreakStyleRanges) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   paragraph->AddTextRun(&style, "elephant");
-  Style break_all;
+  ttoffice::tttext::Style break_all;
   break_all.SetWordBreak(WordBreakType::kBreakAll);
   paragraph->ApplyStyleInRange(break_all, 0, 3);
   TestUtils::SimpleLayoutParagraphByWidth(paragraph.get(), 1000.f);
@@ -783,10 +791,10 @@ TEST(ParagraphTest, MinIntrinsicWidthRespectsWordBreakStyleRanges) {
 
 TEST(ParagraphTest, MinIntrinsicWidthFindsBreakAllAfterNormalText) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   paragraph->AddTextRun(&style, "elephant");
-  Style break_all;
+  ttoffice::tttext::Style break_all;
   break_all.SetWordBreak(WordBreakType::kBreakAll);
   paragraph->ApplyStyleInRange(break_all, 3, 3);
   TestUtils::SimpleLayoutParagraphByWidth(paragraph.get(), 1000.f);
@@ -797,7 +805,7 @@ TEST(ParagraphTest, MinIntrinsicWidthFindsBreakAllAfterNormalText) {
 
 TEST(ParagraphTest, MinIntrinsicWidthIncludesPlaceholder) {
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   paragraph->AddTextRun(&style, "aa");
   paragraph->AddShapeRun(&style, std::make_shared<TestShape>(45.f, 10.f),

@@ -73,20 +73,20 @@ sk_sp<SkTypeface> TestFontMgr::onLegacyMakeTypeface(const char* familyName,
                                                     SkFontStyle style) const {
   return SkTypeface::MakeFromFile(TestFontStyleSet::font_path_, 0);
 }
-std::shared_ptr<IFontManager> IFontManager::RefDefault() {
+std::shared_ptr<FontManager> FontManager::RefDefault() {
   return std::make_shared<TestTTFontMgr>();
 }
 TestTTFontMgr::TestTTFontMgr() {
-  typeface_ = std::make_shared<SkiaTypefaceHelper>(
+  typeface_ = CreateSkiaTypeface(
       SkTypeface::MakeFromFile(TestFontStyleSet::font_path_, 0));
 }
 int TestTTFontMgr::countFamilies() const { return 1; }
 TypefaceRef TestTTFontMgr::matchFamilyStyle(const char* familyName,
-                                            const FontStyle& style) {
+                                            const textra_font_style_t& style) {
   return typeface_;
 }
 TypefaceRef TestTTFontMgr::matchFamilyStyleCharacter(const char* familyName,
-                                                     const FontStyle& style,
+                                                     const textra_font_style_t& style,
                                                      const char** bcp47,
                                                      int bcp47Count,
                                                      uint32_t character) {
@@ -96,7 +96,7 @@ TypefaceRef TestTTFontMgr::makeFromFile(const char* path, int ttcIndex) {
   return typeface_;
 }
 TypefaceRef TestTTFontMgr::legacyMakeTypeface(const char* familyName,
-                                              FontStyle style) const {
+                                              textra_font_style_t style) const {
   return typeface_;
 }
 }  // namespace tttext

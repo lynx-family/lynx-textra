@@ -17,7 +17,7 @@
 #ifndef MINIKIN_CMAP_COVERAGE_H
 #define MINIKIN_CMAP_COVERAGE_H
 
-#include "lib/SparseBitSet.h"
+#include "src/ports/shaper/minikin/lib/SparseBitSet.h"
 
 #include <memory>
 #include <vector>

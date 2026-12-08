@@ -14,12 +14,12 @@
  * limitations under the License.
  */
 
-#include "lib/Measurement.h"
+#include "src/ports/shaper/minikin/lib/Measurement.h"
 
 #include <cfloat>
 #include <cmath>
 
-#include "lib/GraphemeBreak.h"
+#include "src/ports/shaper/minikin/lib/GraphemeBreak.h"
 
 namespace minikin {
 

@@ -20,7 +20,7 @@
 #include <memory>
 #include <unordered_set>
 
-#include "TypeHelpers.h"  // hash_t
+#include "src/ports/shaper/minikin/lib/utils/TypeHelpers.h"  // hash_t
 
 namespace android {
 

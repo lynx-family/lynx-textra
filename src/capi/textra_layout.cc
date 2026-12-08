@@ -6,7 +6,6 @@
 #include <memory>
 #include <string>
 
-#include "src/capi/textra_callback_utils.h"
 #include "src/capi/textra_internal.h"
 #include "src/textlayout/layout_position.h"
 #include "src/textlayout/paragraph_impl.h"
@@ -44,25 +43,22 @@ textra_status_t CheckFonts(const textra_paragraph* p,
     return TEXTRA_STATUS_BACKEND_MISMATCH;
   for (const auto& face : p->typefaces)
     if (face->backend != backend) return TEXTRA_STATUS_BACKEND_MISMATCH;
-  if (p->style && p->style->typeface && p->style->typeface->backend != backend)
-    return TEXTRA_STATUS_BACKEND_MISMATCH;
+  if (p->paragraph_style_indent) {
+    const auto& style = static_cast<const tt::ParagraphImpl*>(p->impl)
+                            ->GetDefaultStyleImpl()
+                            .GetImpl();
+    const auto* face = style.shape_style->font_descriptor.typeface;
+    if (face && face->backend != backend) return TEXTRA_STATUS_BACKEND_MISMATCH;
+  }
   return TEXTRA_STATUS_OK;
 }
 }  // namespace
 
 textra_status_t TEXTRA_CALL
-textra_text_context_create(textra_text_context_t** out_context) {
-  if (!out_context) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  *out_context = nullptr;
-  *out_context = new textra_text_context();
-  return TEXTRA_STATUS_OK;
-}
-
-textra_status_t TEXTRA_CALL
 textra_text_context_reset(textra_text_context_t* context) {
   if (!context) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (operation) return TEXTRA_STATUS_BUSY;
-  context->impl.Reset();
+  ResetTextContext(context);
   context->previous_region_id = 0;
   context->bottom_explicit = false;
   context->paragraph = nullptr;
@@ -83,13 +79,14 @@ textra_text_context_save_position(const textra_text_context_t* context,
   if (!context->used || context->failed || !context->paragraph ||
       !context->engine || !context->paragraph->valid_layout ||
       context->engine != context->paragraph->engine ||
-      context->features != context->paragraph->features)
+      !TextraFeatureFlagsEqual(context->features, context->paragraph->features))
     return TEXTRA_STATUS_INVALID_STATE;
   auto position = std::make_unique<textra_layout_position>();
   position->paragraph = context->paragraph;
   position->engine = context->engine;
   position->features = context->features;
-  position->position = context->impl.GetLayoutPosition();
+  position->position =
+      std::make_pair(context->run_index, context->character_index);
   position->codepoint_offset = context->position;
   *out_position = position.release();
   return TEXTRA_STATUS_OK;
@@ -101,12 +98,13 @@ textra_status_t TEXTRA_CALL textra_text_context_restore_position(
   if (operation) return TEXTRA_STATUS_BUSY;
   if (!position->paragraph->valid_layout ||
       position->engine != position->paragraph->engine ||
-      position->features != position->paragraph->features ||
-      position->features != context->features)
+      !TextraFeatureFlagsEqual(position->features,
+                               position->paragraph->features) ||
+      !TextraFeatureFlagsEqual(position->features, context->features))
     return TEXTRA_STATUS_INVALID_STATE;
-  context->impl.Reset();
-  context->impl.SetLayoutPosition(position->position.first,
-                                  position->position.second);
+  ResetTextContext(context);
+  context->run_index = position->position.first;
+  context->character_index = position->position.second;
   context->paragraph = position->paragraph;
   context->engine = position->engine;
   context->position = position->codepoint_offset;
@@ -132,9 +130,7 @@ textra_status_t TEXTRA_CALL textra_text_context_set_feature(
   if (feature == TEXTRA_FEATURE_HARMONY_SHAPER_FORCE_LOW_API)
     return TEXTRA_STATUS_UNSUPPORTED;
 #endif
-  context->impl.EnableFeature(static_cast<tt::FeatureOption>(feature),
-                              enabled != 0);
-  context->features[feature] = enabled != 0;
+  context->features.values[feature] = enabled != 0;
   return TEXTRA_STATUS_OK;
 }
 
@@ -152,7 +148,7 @@ textra_status_t TEXTRA_CALL textra_text_context_get_feature(
   if (feature == TEXTRA_FEATURE_HARMONY_SHAPER_FORCE_LOW_API)
     return TEXTRA_STATUS_UNSUPPORTED;
 #endif
-  *out_enabled = context->features[feature];
+  *out_enabled = context->features.values[feature];
   return TEXTRA_STATUS_OK;
 }
 
@@ -166,7 +162,7 @@ textra_status_t TEXTRA_CALL textra_text_context_get_position(
 textra_status_t TEXTRA_CALL textra_text_context_get_layout_bottom(
     const textra_text_context_t* context, float* out_bottom) {
   if (!context || !out_bottom) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  *out_bottom = context->impl.GetLayoutBottom();
+  *out_bottom = context->layout_bottom;
   return TEXTRA_STATUS_OK;
 }
 
@@ -174,7 +170,7 @@ textra_status_t TEXTRA_CALL textra_text_context_set_layout_bottom(
     textra_text_context_t* context, float bottom) {
   if (!context || !Finite(bottom)) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (operation) return TEXTRA_STATUS_BUSY;
-  context->impl.SetLayoutBottom(bottom);
+  context->layout_bottom = bottom;
   context->bottom_explicit = true;
   return TEXTRA_STATUS_OK;
 }
@@ -185,11 +181,12 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
   if (!out_layout) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_layout = nullptr;
   if (!ValidStruct(options)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-  auto rendering_backend =
-      tt::backend::ResolveBackend(TEXTRA_READ(options, backend, uint32_t{0}));
-  auto backend = static_cast<uint32_t>(rendering_backend);
+  auto backend = TEXTRA_READ(options, backend, uint32_t{0});
+  if (!backend) backend = GetDefaultRenderingBackend();
+  auto rendering_backend = static_cast<tt::RenderingBackend>(backend);
   if (TEXTRA_READ(options, flags, uint32_t{0}) ||
-      !tt::PlatformHelper::IsBackendAvailable(rendering_backend))
+      !IsRenderingBackendAvailable(
+          static_cast<textra_rendering_backend_t>(rendering_backend)))
     return TEXTRA_STATUS_UNSUPPORTED;
   auto result = std::make_unique<textra_text_layout>();
   result->backend = backend;
@@ -215,7 +212,7 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   // Callback resources stay borrowed until the whole layout is constructed.
   // This makes a failure in any slot leave every host reference untouched.
-  std::array<std::shared_ptr<tt::backend::CallbackFontManager>, 4> callbacks;
+  std::array<ttoffice::tttext::FontManager*, 4> callbacks{};
   for (uint32_t slot = 0; slot < 4; ++slot) {
     if (!inputs[slot] && slot != TEXTRA_FONT_MANAGER_SLOT_DEFAULT) continue;
     textra_font_manager_options_t config{};
@@ -231,32 +228,35 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
       config.userdata =
           TEXTRA_READ(input, userdata, decltype(config.userdata){});
     }
-    std::shared_ptr<tt::IFontManager> manager;
+    auto manager = ttoffice::tttext::AdoptFontManager(nullptr);
     if (config.manager_callbacks) {
-      if (!tt::backend::CallbackBackend(backend))
-        return TEXTRA_STATUS_BACKEND_MISMATCH;
+      if (!IsCallbackBackend(backend)) return TEXTRA_STATUS_BACKEND_MISMATCH;
       if (!config.typeface_callbacks) return TEXTRA_STATUS_INVALID_ARGUMENT;
-      callbacks[slot] = std::make_shared<tt::backend::CallbackFontManager>(
-          config, rendering_backend);
-      callbacks[slot]->SetOwnsManager(false);
-      manager = callbacks[slot];
+      manager = ttoffice::tttext::AdoptFontManager(
+          textra_font_manager_create_callback_resource(
+              (config).manager_callbacks, (config).typeface_callbacks,
+              (config).userdata, (config).font_manager,
+              static_cast<uint32_t>(rendering_backend)));
+      if (!manager) return TEXTRA_STATUS_UNSUPPORTED;
+      callbacks[slot] = manager.get();
+      manager->owns_manager = TEXTRA_FALSE;
     } else {
-      manager =
-          tt::PlatformHelper::CreateFontManager(config, rendering_backend);
+      manager = ttoffice::tttext::AdoptFontManager(CreatePlatformFontManager(
+          static_cast<textra_rendering_backend_t>(rendering_backend), &config));
     }
     if (!manager) return TEXTRA_STATUS_UNSUPPORTED;
     switch (slot) {
       case TEXTRA_FONT_MANAGER_SLOT_DEFAULT:
-        result->fonts.SetDefaultFontManager(manager);
+        result->fonts.SetDefaultFontManager(std::move(manager));
         break;
       case TEXTRA_FONT_MANAGER_SLOT_ASSET:
-        result->fonts.SetAssetFontManager(manager);
+        result->fonts.SetAssetFontManager(std::move(manager));
         break;
       case TEXTRA_FONT_MANAGER_SLOT_DYNAMIC:
-        result->fonts.SetDynamicFontManager(manager);
+        result->fonts.SetDynamicFontManager(std::move(manager));
         break;
       case TEXTRA_FONT_MANAGER_SLOT_TEST:
-        result->fonts.SetTestFontManager(manager);
+        result->fonts.SetTestFontManager(std::move(manager));
         break;
     }
   }
@@ -265,10 +265,10 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
         std::string(family, family_length));
   if (disable_fallback) result->fonts.disableFontFallback();
   result->impl =
-      tt::PlatformHelper::CreateTextLayout(rendering_backend, &result->fonts);
+      ttoffice::tttext::TextLayout::Create(rendering_backend, &result->fonts);
   if (!result->impl) return TEXTRA_STATUS_UNSUPPORTED;
   for (auto& callback : callbacks)
-    if (callback) callback->SetOwnsManager(true);
+    if (callback) (callback->owns_manager = true);
   *out_layout = result.release();
   return TEXTRA_STATUS_OK;
 }
@@ -318,10 +318,10 @@ textra_layout_region_create(const textra_layout_region_options_t* options,
                   static_cast<const textra_layout_page_callbacks_t*>(nullptr));
   if (table) {
     if (!ValidStruct(table)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-    if (TEXTRA_READ(table, version, uint32_t{0}) != 1)
+    if (TEXTRA_READ(table, version, uint32_t{0}) != TEXTRA_ABI_VERSION)
       return TEXTRA_STATUS_UNSUPPORTED;
     result->callbacks.struct_size = sizeof(result->callbacks);
-    result->callbacks.version = 1;
+    result->callbacks.version = TEXTRA_ABI_VERSION;
     result->callbacks.on_line =
         TEXTRA_READ(table, on_line, decltype(table->on_line){nullptr});
     result->callbacks.get_ranges =
@@ -371,10 +371,12 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
   if (operation) return TEXTRA_STATUS_BUSY;
   if (paragraph->impl->GetType() != tt::ParagraphType::kGeneral)
     return TEXTRA_STATUS_UNSUPPORTED;
-  if (context->failed || (context->used && context->paragraph &&
-                          (context->engine != context->paragraph->engine ||
-                           context->features != context->paragraph->features ||
-                           !context->paragraph->valid_layout)))
+  if (context->failed ||
+      (context->used && context->paragraph &&
+       (context->engine != context->paragraph->engine ||
+        !TextraFeatureFlagsEqual(context->features,
+                                 context->paragraph->features) ||
+        !context->paragraph->valid_layout)))
     return TEXTRA_STATUS_INVALID_STATE;
   const bool resume = context->used && context->paragraph == paragraph &&
                       context->engine == layout;
@@ -388,7 +390,7 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
   }
   if (resume && context->previous_region_id != region->identity &&
       !context->bottom_explicit)
-    context->impl.SetLayoutBottom(0);
+    context->layout_bottom = 0;
   context->previous_region_id = region->identity;
   context->bottom_explicit = false;
   OperationScope scope;
@@ -405,7 +407,7 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
   // Placeholder sizes are host-measured after paragraph construction. Refresh
   // callback metrics for every layout, before the core updates run metrics.
   for (const auto& delegate : paragraph->delegates) {
-    auto status = delegate->Measure();
+    auto status = RefreshRunDelegate(delegate.get());
     if (status) return status;
   }
   // A host page may have fewer lines available than this paragraph. Keep
@@ -419,9 +421,9 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout(
   if (region->max_lines)
     cap.style.SetMaxLines(std::min(cap.original, region->max_lines));
   const auto result =
-      layout->impl->LayoutEx(paragraph->impl, &*region->impl, context->impl);
+      layout->impl->LayoutEx(paragraph->impl, &*region->impl, (*context));
   auto* impl = static_cast<tt::ParagraphImpl*>(paragraph->impl);
-  auto pos = context->impl.GetLayoutPosition();
+  auto pos = std::make_pair(context->run_index, context->character_index);
   context->position =
       impl->LayoutPositionToCharPos(tt::LayoutPosition(pos.first, pos.second));
   if (scope.local.error) return scope.local.error;
@@ -448,7 +450,7 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout_single_line(
   paragraph->valid_layout = false;
   paragraph->engine = layout;
   const bool laid_out =
-      layout->impl->LayoutSingleLine(paragraph->impl, context->impl);
+      layout->impl->LayoutSingleLine(paragraph->impl, (*context));
   if (!laid_out) return TEXTRA_STATUS_UNSUPPORTED;
   if (scope.local.error) return scope.local.error;
   paragraph->valid_layout = true;
@@ -460,25 +462,56 @@ textra_status_t TEXTRA_CALL textra_text_layout_layout_single_line(
 textra_status_t TEXTRA_CALL textra_text_line_get_metrics(
     const textra_layout_region_t* region, uint32_t line_index,
     textra_text_line_metrics_t* out_metrics) {
-  if (!region || !ValidStruct(out_metrics))
-    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (!region || !out_metrics) return TEXTRA_STATUS_INVALID_ARGUMENT;
   auto* line = region->impl->GetLine(line_index);
   if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
-  TEXTRA_WRITE(out_metrics, start_char, line->GetStartCharPos());
-  TEXTRA_WRITE(out_metrics, end_char, line->GetEndCharPos());
-  TEXTRA_WRITE(out_metrics, top, line->GetLineTop());
-  TEXTRA_WRITE(out_metrics, baseline, line->GetLineBaseLine());
-  TEXTRA_WRITE(out_metrics, bottom, line->GetLineBottom());
-  TEXTRA_WRITE(out_metrics, left, line->GetLineLeft());
-  TEXTRA_WRITE(out_metrics, right, line->GetLineRight());
-  TEXTRA_WRITE(out_metrics, content_top, line->GetContentTop());
-  TEXTRA_WRITE(out_metrics, content_bottom, line->GetContentBottom());
-  TEXTRA_WRITE(out_metrics, ascent, line->GetMaxAscent());
-  TEXTRA_WRITE(out_metrics, descent, line->GetMaxDescent());
-  TEXTRA_WRITE(out_metrics, start_indent, line->GetStartIndent());
-  TEXTRA_WRITE(out_metrics, end_indent, line->GetEndIndent());
-  TEXTRA_WRITE(out_metrics, last_line_in_paragraph,
-               static_cast<textra_bool_t>(line->IsLastLineOfParagraph()));
+  *out_metrics = {{line->GetLineLeft(), line->GetLineTop(),
+                   line->GetLineRight(), line->GetLineBottom()},
+                  line->GetLineBaseLine()};
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_text_line_get_content_metrics(
+    const textra_layout_region_t* region, uint32_t line_index,
+    textra_text_line_metrics_t* out_metrics) {
+  if (!region || !out_metrics) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  auto* line = region->impl->GetLine(line_index);
+  if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out_metrics = {
+      {line->GetLineLeft(), line->GetLineTop() + line->GetContentTop(),
+       line->GetLineRight(), line->GetLineTop() + line->GetContentBottom()},
+      line->GetLineBaseLine()};
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_text_line_get_char_range(
+    const textra_layout_region_t* region, uint32_t line_index,
+    textra_text_range_t* out_range) {
+  if (!region || !out_range) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  auto* line = region->impl->GetLine(line_index);
+  if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out_range = {line->GetStartCharPos(), line->GetEndCharPos()};
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_text_line_get_indents(
+    const textra_layout_region_t* region, uint32_t line_index, float* out_start,
+    float* out_end) {
+  if (!region || !out_start || !out_end) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  auto* line = region->impl->GetLine(line_index);
+  if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out_start = line->GetStartIndent();
+  *out_end = line->GetEndIndent();
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_text_line_is_last_line_in_paragraph(
+    const textra_layout_region_t* region, uint32_t line_index,
+    textra_bool_t* out_last_line) {
+  if (!region || !out_last_line) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  auto* line = region->impl->GetLine(line_index);
+  if (!line) return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out_last_line = static_cast<textra_bool_t>(line->IsLastLineOfParagraph());
   return TEXTRA_STATUS_OK;
 }
 
@@ -555,8 +588,7 @@ textra_status_t TEXTRA_CALL textra_layout_region_get_delegate_position(
   if (!region || !delegate) return TEXTRA_STATUS_INVALID_ARGUMENT;
   for (uint32_t i = 0; i < region->impl->GetLineCount(); ++i) {
     auto* line = static_cast<tt::TextLineImpl*>(region->impl->GetLine(i));
-    if (line->GetDelegatePosition(delegate->impl.get(), &out_position->x,
-                                  &out_position->y))
+    if (line->GetDelegatePosition(delegate, &out_position->x, &out_position->y))
       return TEXTRA_STATUS_OK;
   }
   return TEXTRA_STATUS_NOT_FOUND;
@@ -574,7 +606,7 @@ textra_status_t TEXTRA_CALL textra_layout_region_apply_ellipsis(
   OperationScope scope;
   line->StripByEllipsis(nullptr);
   if (scope.local.error) return scope.local.error;
-  tt::TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   region->impl->UpdateLayoutedSize(line, context);
   return TEXTRA_STATUS_OK;
 }

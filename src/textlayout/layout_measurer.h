@@ -4,6 +4,7 @@
 
 #ifndef SRC_TEXTLAYOUT_LAYOUT_MEASURER_H_
 #define SRC_TEXTLAYOUT_LAYOUT_MEASURER_H_
+#include <textra/textra_paint.h>
 
 #include <memory>
 #include <string>
@@ -13,9 +14,9 @@
 
 namespace ttoffice {
 namespace tttext {
-class Painter;
+
 class ParagraphImpl;
-class FontInfo;
+
 class RunRange;
 class TextLine;
 class LineRange;

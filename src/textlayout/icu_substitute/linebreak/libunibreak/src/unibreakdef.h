@@ -44,7 +44,7 @@ typedef int bool;
 #endif
 
 #include <stddef.h>
-#include "unibreakbase.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakbase.h"
 
 #define ARRAY_LEN(x) (sizeof(x) / sizeof(x[0]))
 

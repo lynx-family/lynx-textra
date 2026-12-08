@@ -16,7 +16,7 @@
 
 #define LOG_TAG "Minikin"
 
-#include "lib/FontFamily.h"
+#include "src/ports/shaper/minikin/lib/FontFamily.h"
 
 #include <hb-ot.h>
 #include <hb.h>
@@ -25,14 +25,14 @@
 #include <cstdint>
 #include <vector>
 
-#include "FontUtils.h"
-#include "Locale.h"
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
-#include "lib/CmapCoverage.h"
-#include "lib/FamilyVariant.h"
-#include "lib/HbUtils.h"
-#include "lib/MinikinFont.h"
+#include "src/ports/shaper/minikin/lib/FontUtils.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/CmapCoverage.h"
+#include "src/ports/shaper/minikin/lib/FamilyVariant.h"
+#include "src/ports/shaper/minikin/lib/HbUtils.h"
+#include "src/ports/shaper/minikin/lib/MinikinFont.h"
 
 namespace minikin {
 

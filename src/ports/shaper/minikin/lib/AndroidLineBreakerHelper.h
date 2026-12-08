@@ -19,7 +19,7 @@
 
 #include <algorithm>
 
-#include "lib/LineBreaker.h"
+#include "src/ports/shaper/minikin/lib/LineBreaker.h"
 
 namespace minikin {
 namespace android {

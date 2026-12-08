@@ -4,11 +4,11 @@
 
 #include "examples/json_parser/json_parser.h"
 
-#include <textra/font_info.h>
-#include <textra/layout_definition.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph_style.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/font_descriptor_internal.h"
+#include "src/textlayout/layout_definition.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/style/paragraph_style.h"
+#include "src/textlayout/text_layout.h"
 
 #include <fstream>
 #include <memory>
@@ -118,7 +118,7 @@ void ParseTextShadowList(const Value& style_data, Style& style) {
 
       // Parse color
       auto color_str = GetRequiredField<std::string>(shadow_data, "color");
-      shadow.color_ = TTColor(ParseArgbColor(color_str));
+      shadow.color_ = textra_color_t(ParseArgbColor(color_str));
 
       // Parse offset
       if (HasOptionalField(shadow_data, "offset")) {
@@ -166,78 +166,78 @@ Style ParseStyle(const Value& style_data) {
       const auto& font_style_data = font_descriptor_data["font_style"];
 
       // Parse weight
-      auto font_weight = FontStyle::kNormal_Weight;
+      auto font_weight = 400;
       if (HasOptionalField(font_style_data, "weight")) {
         auto weight = GetRequiredField<std::string>(font_style_data, "weight");
         if (weight == "kInvisible")
-          font_weight = FontStyle::kInvisible_Weight;
+          font_weight = 0;
         else if (weight == "kThin")
-          font_weight = FontStyle::kThin_Weight;
+          font_weight = 100;
         else if (weight == "kExtraLight")
-          font_weight = FontStyle::kExtraLight_Weight;
+          font_weight = 200;
         else if (weight == "kLight")
-          font_weight = FontStyle::kLight_Weight;
+          font_weight = 300;
         else if (weight == "kNormal")
-          font_weight = FontStyle::kNormal_Weight;
+          font_weight = 400;
         else if (weight == "kMedium")
-          font_weight = FontStyle::kMedium_Weight;
+          font_weight = 500;
         else if (weight == "kSemiBold")
-          font_weight = FontStyle::kSemiBold_Weight;
+          font_weight = 600;
         else if (weight == "kBold")
-          font_weight = FontStyle::kBold_Weight;
+          font_weight = 700;
         else if (weight == "kExtraBold")
-          font_weight = FontStyle::kExtraBold_Weight;
+          font_weight = 800;
         else if (weight == "kBlack")
-          font_weight = FontStyle::kBlack_Weight;
+          font_weight = 900;
         else if (weight == "kExtraBlack")
-          font_weight = FontStyle::kExtraBlack_Weight;
+          font_weight = 1000;
         else
           throw std::runtime_error("Invalid font weight value: " + weight);
       }
 
       // Parse width
-      auto font_width = FontStyle::kNormal_Width;
+      auto font_width = 5;
       if (HasOptionalField(font_style_data, "width")) {
         auto width = GetRequiredField<std::string>(font_style_data, "width");
         if (width == "kUltraCondensed")
-          font_width = FontStyle::kUltraCondensed_Width;
+          font_width = 1;
         else if (width == "kExtraCondensed")
-          font_width = FontStyle::kExtraCondensed_Width;
+          font_width = 2;
         else if (width == "kCondensed")
-          font_width = FontStyle::kCondensed_Width;
+          font_width = 3;
         else if (width == "kSemiCondensed")
-          font_width = FontStyle::kSemiCondensed_Width;
+          font_width = 4;
         else if (width == "kNormal")
-          font_width = FontStyle::kNormal_Width;
+          font_width = 5;
         else if (width == "kSemiExpanded")
-          font_width = FontStyle::kSemiExpanded_Width;
+          font_width = 6;
         else if (width == "kExpanded")
-          font_width = FontStyle::kExpanded_Width;
+          font_width = 7;
         else if (width == "kExtraExpanded")
-          font_width = FontStyle::kExtraExpanded_Width;
+          font_width = 8;
         else if (width == "kUltraExpanded")
-          font_width = FontStyle::kUltraExpanded_Width;
+          font_width = 9;
         else
           throw std::runtime_error("Invalid font width value: " + width);
       }
 
       // Parse slant
-      auto font_slant = FontStyle::kUpright_Slant;
+      auto font_slant = 0;
       if (HasOptionalField(font_style_data, "slant")) {
         auto slant = GetRequiredField<std::string>(font_style_data, "slant");
         if (slant == "kUpright") {
-          font_slant = FontStyle::kUpright_Slant;
+          font_slant = 0;
         } else if (slant == "kItalic") {
-          font_slant = FontStyle::kItalic_Slant;
+          font_slant = 1;
         } else if (slant == "kOblique") {
-          font_slant = FontStyle::kOblique_Slant;
+          font_slant = 2;
         } else {
           throw std::runtime_error("Invalid font slant value: " + slant);
         }
       }
 
       font_descriptor.font_style_ =
-          FontStyle(font_weight, font_width, font_slant);
+          textra_font_style_t(font_weight, font_width, font_slant);
     }
 
     style.SetFontDescriptor(font_descriptor);
@@ -259,21 +259,21 @@ Style ParseStyle(const Value& style_data) {
   if (HasOptionalField(style_data, "foreground_color")) {
     auto fg_color =
         GetRequiredField<std::string>(style_data, "foreground_color");
-    style.SetForegroundColor(TTColor(ParseArgbColor(fg_color)));
+    style.SetForegroundColor(textra_color_t(ParseArgbColor(fg_color)));
   }
 
   // Parse BackgroundColor
   if (HasOptionalField(style_data, "background_color")) {
     auto bg_color =
         GetRequiredField<std::string>(style_data, "background_color");
-    style.SetBackgroundColor(TTColor(ParseArgbColor(bg_color)));
+    style.SetBackgroundColor(textra_color_t(ParseArgbColor(bg_color)));
   }
 
   // Parse DecorationColor
   if (HasOptionalField(style_data, "decoration_color")) {
     auto decoration_color =
         GetRequiredField<std::string>(style_data, "decoration_color");
-    style.SetDecorationColor(TTColor(ParseArgbColor(decoration_color)));
+    style.SetDecorationColor(textra_color_t(ParseArgbColor(decoration_color)));
   }
 
   // Parse DecorationType
@@ -736,9 +736,9 @@ std::unique_ptr<Paragraph> ParseParagraph(const Value& paragraph_data) {
   return paragraph;
 }
 
-// Parse JSON Value into TTTextContext object
-std::unique_ptr<TTTextContext> ParseContext(const Value& data) {
-  auto context = std::make_unique<TTTextContext>();
+// Parse JSON Value into textra_text_context_t object
+std::unique_ptr<textra_text_context_t> ParseContext(const Value& data) {
+  auto context = std::make_unique<textra_text_context_t>();
 
   // try to get paragraphs - layout_configuration
   if (HasOptionalField(data, "paragraphs")) {
@@ -942,7 +942,7 @@ std::unique_ptr<LayoutRegion> LayoutJsonDocument(
         std::make_unique<LayoutRegion>(width, height, width_mode, height_mode);
 
     // Layout with the new region
-    TTTextContext new_context;
+    textra_text_context_t new_context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     for (auto& paragraph : paragraphs) {
       layout.Layout(paragraph.get(), new_layout_region.get(), new_context);
       new_context.SetLayoutPosition(0, 0);

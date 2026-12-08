@@ -5,16 +5,16 @@
 #ifndef SRC_TEXTLAYOUT_UTILS_TT_RANGE_H_
 #define SRC_TEXTLAYOUT_UTILS_TT_RANGE_H_
 
-#include <textra/macro.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <limits>
 
+#include "src/textlayout/macro.h"
+
 namespace ttoffice {
 namespace tttext {
-class L_EXPORT Range {
+class Range {
  public:
   using RangeType = uint32_t;
 

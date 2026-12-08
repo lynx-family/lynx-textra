@@ -79,7 +79,7 @@ class SizeReportTest(unittest.TestCase):
     def test_windows_exports_follow_each_revisions_headers(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            headers = root / 'public/textra/capi'
+            headers = root / 'public/textra'
             headers.mkdir(parents=True)
             (headers / 'api.h').write_text('''
 /* TEXTRA_API void textra_not_exported(void); */

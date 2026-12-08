@@ -3,7 +3,7 @@
 This directory contains the C API unit tests, rendering comparison helpers,
 Android font checks and performance tooling. The demonstration renderers and
 application entry points remain in `demos/`; renderer adapters remain in
-`public/textra/capi/platform/`.
+`public/textra/platform/`.
 
 ## Unit tests
 
@@ -56,3 +56,8 @@ for general and single-line paragraphs. It alternates settings on the same
 engines to exercise cache isolation and verifies that the Baskerville `liga`
 switch actually changes output. Other tags remain backend/font dependent.
 The pure C test covers copying, clearing, bounds, invalid tags and style snapshots.
+
+## C++ test handle support
+
+`capi_handle_test_support.h` supplies movable C handle owners and checked-output
+construction for test fixtures. It is not installed or packaged as an SDK header.

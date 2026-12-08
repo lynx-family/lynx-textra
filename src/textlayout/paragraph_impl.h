@@ -4,11 +4,7 @@
 
 #ifndef SRC_TEXTLAYOUT_PARAGRAPH_IMPL_H_
 #define SRC_TEXTLAYOUT_PARAGRAPH_IMPL_H_
-
-#include <textra/paragraph.h>
-#include <textra/paragraph_style.h>
-#include <textra/run_delegate.h>
-#include <textra/style.h>
+#include "src/textlayout/backend_resources.h"
 
 #include <cstdint>
 #include <limits>
@@ -17,8 +13,11 @@
 #include <utility>
 #include <vector>
 
+#include "src/capi/textra_text_context_internal.h"
 #include "src/textlayout/layout_position.h"
-#include "src/textlayout/style/paragraph_style_impl.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/paragraph_style.h"
+#include "src/textlayout/style/style.h"
 #include "src/textlayout/utils/tt_string.h"
 #include "src/textlayout/utils/tt_string_piece.h"
 
@@ -26,7 +25,6 @@ class ParagraphTest;
 
 namespace ttoffice {
 namespace tttext {
-class RunDelegate;
 class TTShaper;
 class LayoutPosition;
 class BaseRu;
@@ -37,7 +35,7 @@ class LayoutDrawer;
 class TextLayoutImpl;
 class AttachmentManager;
 class StyleManager;
-class StyleImpl;
+class Style;
 class LayoutMetrics;
 class TextLine;
 class LayoutRegion;
@@ -46,7 +44,6 @@ class BoundaryAnalyst;
 class JustifyAnalyst;
 class ShaperSkShaper;
 class FontmgrCollection;
-class TTTextContext;
 class TextLineImpl;
 enum class LineBreakType : uint8_t;
 enum class RunType : uint8_t;
@@ -70,29 +67,29 @@ class ParagraphImpl : public Paragraph {
   ~ParagraphImpl() override;
 
  public:
-  ParagraphStyle& GetParagraphStyle() override {
-    return paragraph_style_wrapper_;
-  }
+  ParagraphStyle& GetParagraphStyle() override { return paragraph_style_; }
   uint32_t GetCharCount() const override { return content_.GetCharCount(); }
   std::string GetContentString(uint32_t start_char,
                                uint32_t char_count) const override {
     return GetContent(start_char, char_count).ToString();
   }
   void SetParagraphStyle(const ParagraphStyle* paragraph_style) override;
+  textra_status_t SetCParagraphStyle(const textra_paragraph_style_t& style);
   using Paragraph::AddTextRun;
   void AddTextRun(const Style* style, const char* content,
                   uint32_t length) override {
-    AddTextRun(style == nullptr ? GetDefaultStyleImpl() : style->GetImpl(),
-               content, length, false);
+    AddTextRun(style == nullptr ? GetDefaultStyleImpl() : *style, content,
+               length, false);
   }
-  void AddShapeRun(const Style* style, std::shared_ptr<RunDelegate> shape,
+  using Paragraph::AddGhostShapeRun;
+  using Paragraph::AddShapeRun;
+  void AddShapeRun(const Style* style, RunDelegateRef shape,
                    bool is_float) override {
-    AddShapeRun(style == nullptr ? GetDefaultStyleImpl() : style->GetImpl(),
+    AddShapeRun(style == nullptr ? GetDefaultStyleImpl() : *style,
                 std::move(shape), true, is_float, 0);
   }
-  void AddGhostShapeRun(const Style* style,
-                        std::shared_ptr<RunDelegate> shape) override {
-    AddShapeRun(style == nullptr ? GetDefaultStyleImpl() : style->GetImpl(),
+  void AddGhostShapeRun(const Style* style, RunDelegateRef shape) override {
+    AddShapeRun(style == nullptr ? GetDefaultStyleImpl() : *style,
                 std::move(shape), false, false, 0);
   }
   uint32_t GetRunCount() const override {
@@ -122,16 +119,13 @@ class ParagraphImpl : public Paragraph {
       char_count = GetCharCount() - start_char;
     return content_.SubStr(start_char, char_count);
   }
-  ParagraphStyleImpl& GetParagraphStyleImpl() { return paragraph_style_; }
-  const ParagraphStyleImpl& GetParagraphStyleImpl() const {
-    return paragraph_style_;
-  }
-  const StyleImpl& GetDefaultStyleImpl() const {
+  const ParagraphStyle& GetParagraphStyle() const { return paragraph_style_; }
+  const Style& GetDefaultStyleImpl() const {
     return paragraph_style_.GetDefaultStyleImpl();
   }
-  void AddTextRun(const StyleImpl& style, const char* content, uint32_t length,
+  void AddTextRun(const Style& style, const char* content, uint32_t length,
                   bool ghost_text = false);
-  void AddShapeRun(const StyleImpl& style, std::shared_ptr<RunDelegate> shape,
+  void AddShapeRun(const Style& style, RunDelegateRef shape,
                    bool need_placeholder = true, bool is_float = false,
                    float offset_y = 0);
   void FormatRunList();
@@ -159,9 +153,10 @@ class ParagraphImpl : public Paragraph {
   BoundaryType GetBoundaryTypeBefore(const LayoutPosition& position) const;
   BoundaryType GetBoundaryType(const LayoutPosition& position) const;
   void SetShaper(TTShaper* shaper) { shaper_ = shaper; }
+  FontManager* GetFontManager() const;
   float GetBaselineOffset(uint32_t char_pos) const;
   void ClearLayout() { formated_ = false; }
-  RunDelegate* GetRunDelegateForChar(uint32_t char_index) const;
+  textra_run_delegate_t* GetRunDelegateForChar(uint32_t char_index) const;
   void TransformLayoutStyleOnlyOnce();
 
  private:
@@ -192,11 +187,10 @@ class ParagraphImpl : public Paragraph {
 
  protected:
   // The caller must validate the nonempty UTF-8 input before appending.
-  void AppendValidatedTextRun(const StyleImpl& style, const char* content,
+  void AppendValidatedTextRun(const Style& style, const char* content,
                               uint32_t length);
 
-  ParagraphStyleImpl paragraph_style_;
-  ParagraphStyle paragraph_style_wrapper_;
+  ParagraphStyle paragraph_style_;
   bool style_transformed_;
   bool formated_;
   TTString content_;

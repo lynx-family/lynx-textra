@@ -17,11 +17,11 @@
 #ifndef MINIKIN_GREEDY_LINE_BREAKER_H
 #define MINIKIN_GREEDY_LINE_BREAKER_H
 
-#include "lib/LineBreaker.h"
-#include "lib/MeasuredText.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/LineBreaker.h"
+#include "src/ports/shaper/minikin/lib/MeasuredText.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
-#include "WordBreaker.h"
+#include "src/ports/shaper/minikin/lib/WordBreaker.h"
 
 namespace minikin {
 

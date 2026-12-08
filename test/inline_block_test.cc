@@ -3,7 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/run_delegate.h>
+#include "src/textlayout/backend_resources.h"
 
 #include "test_src.h"
 #include "test_utils.h"
