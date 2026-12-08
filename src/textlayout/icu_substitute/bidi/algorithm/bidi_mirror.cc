@@ -19,7 +19,7 @@
  *
  *************************************************************/
 
-#include "bidi_mirror.h"
+#include "src/textlayout/icu_substitute/bidi/algorithm/bidi_mirror.h"
 BidiMirror::DtMap BidiMirror::Create_mData() {
   BidiMirror::DtMap dtMap;
   dtMap[0x0028] = 0x0029;  // LEFT PARENTHESIS

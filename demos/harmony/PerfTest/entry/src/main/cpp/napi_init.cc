@@ -14,9 +14,9 @@
 #include <native_drawing/drawing_text_declaration.h>
 #include <native_drawing/drawing_text_typography.h>
 #include <native_drawing/drawing_types.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
 
 #include <cinttypes>
 #include <string>

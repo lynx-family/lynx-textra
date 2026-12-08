@@ -7,7 +7,7 @@
 
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreText/CoreText.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/text_layout.h"
 
 #include <cstddef>
 #include <list>
@@ -58,34 +58,22 @@ class ShaperCoreTextSelfRendering : public TTShaper {
                                            CFRange range);
 
   struct CachedSafeFontKey {
-    FontDescriptor font_descriptor_;
+    FontDescriptorRef font_descriptor_;
     float text_size_ = 0.0f;
 
     struct Hasher {
       size_t operator()(const CachedSafeFontKey& key) const {
-        size_t seed = 0;
+        size_t seed = FontDescriptorHasher()(key.font_descriptor_);
         const auto hash_combine = [&seed](size_t value) {
           seed ^= value + 0x9e3779b9 + (seed << 6) + (seed >> 2);
         };
-        for (const auto& family : key.font_descriptor_.font_family_list_) {
-          hash_combine(std::hash<std::string>()(family));
-        }
-        hash_combine(
-            std::hash<int32_t>()(key.font_descriptor_.font_style_.Value()));
-        hash_combine(
-            std::hash<uint64_t>()(key.font_descriptor_.platform_font_));
-        for (const auto& [tag, value] :
-             key.font_descriptor_.font_feature_settings_) {
-          hash_combine(std::hash<std::string_view>()(std::string_view(tag, 4)));
-          hash_combine(std::hash<int32_t>()(value));
-        }
         hash_combine(std::hash<float>()(key.text_size_));
         return seed;
       }
     };
 
     bool operator==(const CachedSafeFontKey& rhs) const {
-      return font_descriptor_ == rhs.font_descriptor_ &&
+      return FontDescriptorEqual()(font_descriptor_, rhs.font_descriptor_) &&
              text_size_ == rhs.text_size_;
     }
   };

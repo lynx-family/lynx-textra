@@ -4,23 +4,27 @@
 
 #include "textra_test.h"
 
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/platform_helper.h>
-#include <textra/style.h>
-#include <textra/tt_color.h>
+#include <textra/textra.h>
+
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/style/style.h"
+#include "src/textlayout/text_layout.h"
 
 void TextraBuildParagraph(void* ctx, const std::string& content) {
   auto context = (TextraContext*)ctx;
-  context->context_ = std::make_unique<tttext::TTTextContext>();
-  auto font_manager = tttext::PlatformHelper::CreateFontManager();
+  context->context_ = std::make_unique<textra_text_context_t>();
+  auto font_manager = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
   context->fonts_ = std::make_unique<tttext::FontmgrCollection>(font_manager);
   context->layout_ = std::make_unique<tttext::TextLayout>(
       context->fonts_.get(), tttext::RenderingBackend::kOHOS);
   context->paragraph_ = tttext::Paragraph::Create();
   tttext::Style style;
   style.SetTextSize(24);
-  style.SetForegroundColor(tttext::TTColor(0xFFFF0000));
+  style.SetForegroundColor(textra_color_t(0xFFFF0000));
   context->paragraph_->AddTextRun(&style, content.c_str());
 }
 void TextraLayoutParagraph(void* ctx, double width) {
@@ -34,8 +38,10 @@ void TextraDrawParagraph(void* ctx, OH_Drawing_Canvas* canvas) {
   auto context = (TextraContext*)ctx;
   if (context == nullptr || context->region_ == nullptr || canvas == nullptr)
     return;
-  auto textra_canvas = tttext::PlatformHelper::CreateCanvasHelper(canvas);
-  textra_canvas->Translate(0, 0);
+  auto textra_canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), canvas, nullptr),
+      DestroyPlatformCanvas);
+  ttoffice::tttext::CanvasTranslate(textra_canvas.get(), 0, 0);
   tttext::LayoutDrawer drawer(textra_canvas.get());
   drawer.DrawLayoutPage(context->region_.get());
 }

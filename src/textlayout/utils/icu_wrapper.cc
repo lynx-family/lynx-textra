@@ -2,7 +2,7 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/icu_wrapper.h>
+#include "src/textlayout/icu_wrapper.h"
 
 #ifdef __ANDROID__
 #include <dirent.h>
@@ -32,7 +32,7 @@
 #ifndef USE_LIBLINEBREAK
 #include "src/textlayout/utils/u_8_string.h"
 #else
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 
 #include "src/textlayout/icu_substitute/linebreak/libunibreak/src/graphemebreak.h"
 #include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreak.h"

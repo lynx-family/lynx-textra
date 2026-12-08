@@ -35,7 +35,7 @@ void OHNewBuildParagraph(void* ctx, const std::string& content) {
   //    families[k] = fd.font_family_list_[k].c_str();
   //  }
   OH_Drawing_SetTextStyleFontFamilies(text_style, 1, &family);
-  //  if (fd.font_style_.GetSlant() != FontStyle::kUpright_Slant)
+  //  if (fd.font_style_.slant != 0)
   //    OH_Drawing_SetTextStyleFontStyle(text_style, FONT_STYLE_ITALIC);
   OH_Drawing_SetTextStyleFontWeight(text_style, FONT_WEIGHT_400);
   OH_Drawing_TypographyHandlerPushTextStyle(typography_handler, text_style);

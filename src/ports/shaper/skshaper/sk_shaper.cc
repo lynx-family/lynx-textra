@@ -170,7 +170,7 @@ SkShaper::~SkShaper() {}
 //   size_t endOfCurrentRun() const override { return fCurrent - fBegin; }
 //   bool atEnd() const override { return fCurrent == fEnd; }
 //
-//   const ITypefaceHelper* currentFont() const override { return *fCurrentFont;
+//   const Typeface* currentFont() const override { return *fCurrentFont;
 //   }
 //
 //  private:

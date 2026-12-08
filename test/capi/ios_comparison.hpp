@@ -6,12 +6,14 @@
 
 #include <CoreText/CoreText.h>
 #include <ImageIO/ImageIO.h>
-#include <textra/platform_helper.h>
 
 #include <string>
 #include <vector>
 
 #include "demos/capi/textra_demo_cpp.hpp"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 namespace textra_demo {
 inline bool SaveIosPng(CGContextRef cg, const std::string& path) {
   auto image = CGBitmapContextCreateImage(cg);
@@ -39,7 +41,9 @@ inline bool RunIosComparison(const std::string& directory) {
   if (status) return false;
   auto native_font = CTFontCreateWithName(CFSTR("Helvetica"), 24, nullptr);
   textra_typeface_options_t face{sizeof(face), backend, 0, native_font};
-  auto cpp_manager = PlatformHelper::CreateFontManager();
+  auto cpp_manager = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+  FontmgrCollection cpp_fonts(std::move(cpp_manager));
   FILE* report = fopen((directory + "/results.json").c_str(), "w");
   bool all = !status && report;
   if (report) fputs("[\n", report);
@@ -63,8 +67,10 @@ inline bool RunIosComparison(const std::string& directory) {
     const void* font = i == TEXTRA_DEMO_CASE_COUNT - 1 ? nullptr : native_font;
     bool old_ok = false;
     if (a && b && r) {
-      auto old_canvas = PlatformHelper::CreateCanvasHelper(a);
-      old_ok = RenderCpp(static_cast<RenderingBackend>(backend), cpp_manager,
+      auto old_canvas = ttoffice::tttext::CanvasOwner(
+          CreatePlatformCanvas(GetDefaultRenderingBackend(), a, nullptr),
+          DestroyPlatformCanvas);
+      old_ok = RenderCpp(static_cast<RenderingBackend>(backend), cpp_fonts,
                          font, old_canvas.get(), i, 320, 200, &ma);
       for (int pass = 0; pass < 2; ++pass) {
         textra_canvas_options_t co{sizeof(co), backend, 0, pass ? r : b};

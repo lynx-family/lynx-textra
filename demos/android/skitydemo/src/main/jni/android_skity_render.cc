@@ -18,33 +18,20 @@ static const char* kTAG = "SkityGL";
 void Renderer::init(int w, int h, int d) {
   init_gl();
 
-  skity_context context = nullptr;
-  if (skity_context_create_gl(
-          [](const char* name) -> void* {
-            return reinterpret_cast<void*>(eglGetProcAddress(name));
-          },
-          &context) != SKITY_SUCCESS)
-    std::abort();
-  ctx_ = ttoffice::tttext::skity_c::Take(context, skity_context_destroy);
+  ctx_ = skity::GLContextCreate(reinterpret_cast<void*>(eglGetProcAddress));
+  if (!ctx_) std::abort();
 
-  skity_surface_create_info_gl gl{};
-  gl.s_type = SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO_GL;
-  gl.surface_type = SKITY_GL_SURFACE_TYPE_FRAMEBUFFER;
-  skity_surface_create_info desc{};
-  desc.s_type = SKITY_STRUCTURE_TYPE_SURFACE_CREATE_INFO;
-  desc.p_next = &gl;
+  skity::GPUSurfaceDescriptorGL desc{};
+  desc.backend = skity::GPUBackendType::kOpenGL;
   desc.width = w;
   desc.height = h;
   desc.content_scale = 1.f;
   desc.sample_count = 4;
-
-  gl.gl_id = 0;
-  gl.has_stencil = false;
-
-  skity_surface surface = nullptr;
-  if (skity_surface_create(ctx_.get(), &desc, &surface) != SKITY_SUCCESS)
-    std::abort();
-  m_surface = ttoffice::tttext::skity_c::Take(surface, skity_surface_destroy);
+  desc.surface_type = skity::GLSurfaceType::kFramebuffer;
+  desc.gl_id = 0;
+  desc.has_stencil_attachment = false;
+  m_surface = ctx_->CreateSurface(&desc);
+  if (!m_surface) std::abort();
 
   m_width = w;
   m_height = h;
@@ -53,15 +40,15 @@ void Renderer::init(int w, int h, int d) {
 void Renderer::draw() {
   glClear(GL_COLOR_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
 
-  m_canvas = skity_surface_lock_canvas(m_surface.get(), 0);
+  m_canvas = m_surface->LockCanvas();
 
-  skity_canvas_draw_color4f(m_canvas, m_clear_color, SKITY_BLEND_MODE_SRC);
+  m_canvas->DrawColor(m_clear_color, skity::BlendMode::kSrc);
 
   onDraw(m_canvas);
 
-  skity_canvas_flush(m_canvas);
+  m_canvas->Flush();
 
-  skity_surface_flush(m_surface.get());
+  m_surface->Flush();
 
   m_canvas = nullptr;
 }

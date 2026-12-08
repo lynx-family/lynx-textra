@@ -14,7 +14,7 @@
  * limitations under the License.
  */
 
-#include "FontUtils.h"
+#include "src/ports/shaper/minikin/lib/FontUtils.h"
 
 //#include <log/log_.h>
 

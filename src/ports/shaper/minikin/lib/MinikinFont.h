@@ -22,7 +22,7 @@
 #include <vector>
 
 #include "font_info.h"
-#include "lib/FontVariation.h"
+#include "src/ports/shaper/minikin/lib/FontVariation.h"
 
 namespace minikin {
 

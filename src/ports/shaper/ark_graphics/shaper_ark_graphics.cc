@@ -13,8 +13,8 @@
 #include <native_drawing/drawing_text_lineTypography.h>
 #include <native_drawing/drawing_text_run.h>
 #include <native_drawing/drawing_text_typography.h>
-#include <textra/i_typeface_helper.h>
-#include <textra/icu_wrapper.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/icu_wrapper.h"
 
 #include <cstdint>
 #include <memory>
@@ -131,7 +131,7 @@ class AGShapingResult : public PlatformShapingResultReader {
   uint32_t text_length_{0};
 };
 ShaperArkGraphics::ShaperArkGraphics(
-    const FontmgrCollection& font_collections) noexcept
+    FontmgrCollection& font_collections) noexcept
     : TTShaper(font_collections),
       shared_font_collection_(OH_Drawing_CreateSharedFontCollection()) {
   typography_style_ = OH_Drawing_CreateTypographyStyle();
@@ -198,7 +198,7 @@ void ShaperArkGraphics::OnShapeText(const ShapeKey& key,
       break;
     }
   }
-  if (!context_->IsHarmonyShaperForceLowAPI() &&
+  if (!context_->features.values[3] &&
       ohos_shaping_funcs_
               ->TypographyGetCharacterRangeForGlyphRangeWithBuffer_ !=
           nullptr &&
@@ -216,20 +216,21 @@ void ShaperArkGraphics::ShapingTextWithHighAPILevel(const ShapeKey& key,
   auto text_style = OH_Drawing_CreateTextStyle();
   OH_Drawing_SetTextStyleFontSize(text_style, key.style_.GetFontSize());
   auto& fd = key.style_.GetFontDescriptor();
-  const char** families = new const char*[fd.font_family_list_.size()];
-  for (int32_t k = 0; k < static_cast<int32_t>(fd.font_family_list_.size());
-       k++) {
-    families[k] = fd.font_family_list_[k].c_str();
+  const char** families = new const char*[fd.family_count];
+  for (int32_t k = 0; k < static_cast<int32_t>(fd.family_count); k++) {
+    families[k] = fd.families[k].name;
   }
   OH_Drawing_SetTextStyleFontFamilies(
-      text_style, static_cast<int32_t>(fd.font_family_list_.size()), families);
-  if (fd.font_style_.GetSlant() != FontStyle::kUpright_Slant)
+      text_style, static_cast<int32_t>(fd.family_count), families);
+  if (fd.font_style.slant != 0)
     OH_Drawing_SetTextStyleFontStyle(text_style, FONT_STYLE_ITALIC);
-  int weight = fd.font_style_.GetWeight() / 100 - 1;
+  int weight = fd.font_style.weight / 100 - 1;
   if (weight < 0) weight = 0;
   if (weight > 8) weight = 8;
   OH_Drawing_SetTextStyleFontWeight(text_style, weight);
-  for (const auto& [tag, value] : fd.font_feature_settings_) {
+  for (uint32_t feature_index = 0; feature_index < fd.feature_count;
+       ++feature_index) {
+    const auto& [tag, value] = fd.features[feature_index];
     const char terminated_tag[] = {tag[0], tag[1], tag[2], tag[3], '\0'};
     OH_Drawing_TextStyleAddFontFeature(text_style, terminated_tag, value);
   }
@@ -274,8 +275,10 @@ void ShaperArkGraphics::ShapingTextWithHighAPILevel(const ShapeKey& key,
     auto position_array =
         ohos_shaping_funcs_->GetRunPositions_(run, 0, glyph_cnt);
     auto font = ohos_shaping_funcs_->GetRunFont_(run);
-    auto tf_helper = font_collection_.GetDefaultFontManager()
-                         ->createTypefaceFromPlatformFont(font);
+    auto* manager = font_collection_.GetDefaultFontManager();
+    TypefaceRef tf_helper(
+        textra_font_manager_get_typeface_from_native(manager, font),
+        textra_typeface_unref);
 
     for (auto j = 0; j < static_cast<int32_t>(glyph_cnt); j++) {
       // ShapeKey contains one text direction. Reverse the full visual glyph
@@ -355,18 +358,26 @@ void ShaperArkGraphics::ShapingTextWithHighAPILevel(const ShapeKey& key,
   }
 
   shaping_result.text_length_ = text_length;
-  result->AppendPlatformShapingResult(shaping_result);
+  result->AppendPlatformShapingResult(shaping_result, key.style_.GetFontSize());
 }
 
 void ShaperArkGraphics::ShapingTextWithLowAPILevel(const ShapeKey& key,
                                                    ShapeResult* result) const {
   auto font_mgr = font_collection_.GetDefaultFontManager();
   auto& font_desc = key.style_.GetFontDescriptor();
-  auto font_family = font_desc.font_family_list_.empty()
-                         ? ""
-                         : font_desc.font_family_list_[0].c_str();
-  auto tf_typeface =
-      font_mgr->matchFamilyStyle(font_family, font_desc.font_style_);
+  auto font_family =
+      (font_desc.family_count == 0) ? "" : font_desc.families[0].name;
+  auto tf_typeface = ([&] {
+    auto* source = font_mgr;
+    const auto font_style = textra_font_style_t(font_desc.font_style);
+    const textra_font_style_t style{
+        font_style.weight, font_style.width, font_style.slant};
+    void* face = nullptr;
+    auto status = source->callbacks.match_family_style(
+        source->userdata, source->native_manager, font_family, &style, &face);
+    return ttoffice::tttext::AdoptTypefaceRef(
+        textra_font_manager_adopt_typeface(source, face, status));
+  }());
   auto default_typeface = tf_typeface;
   auto text_len = static_cast<uint32_t>(key.text_.length());
   AGShapingResult shaping_result;
@@ -380,11 +391,21 @@ void ShaperArkGraphics::ShapingTextWithLowAPILevel(const ShapeKey& key,
     OH_Drawing_Font* drawing_font = oh_font;
     auto piece_length = piece.length_;
     if (drawing_font == nullptr) {
-      tf_typeface = font_mgr->matchFamilyStyleCharacter(
-          font_family, font_desc.font_style_, nullptr, 0,
-          key.text_[piece.offset_]);
-      drawing_font = static_cast<OH_Drawing_Font*>(
-          font_mgr->getPlatformFontFromTypeface(tf_typeface));
+      tf_typeface = ([&] {
+        auto* source = font_mgr;
+        const auto font_style = textra_font_style_t(font_desc.font_style);
+        const textra_font_style_t style{font_style.weight,
+                                        font_style.width,
+                                        font_style.slant};
+        void* face = nullptr;
+        auto status = source->callbacks.match_family_style_character(
+            source->userdata, source->native_manager, font_family, &style,
+            nullptr, static_cast<uint32_t>(0), key.text_[piece.offset_], &face);
+        return ttoffice::tttext::AdoptTypefaceRef(
+            textra_font_manager_adopt_typeface(source, face, status));
+      }());
+      drawing_font = static_cast<OH_Drawing_Font*>(const_cast<void*>(
+          textra_font_manager_get_native_font(font_mgr, (tf_typeface).get())));
       OH_Drawing_FontSetTextSize(drawing_font, key.style_.GetFontSize());
       if (ohos_shaping_funcs_ &&
           ohos_shaping_funcs_->FontSetThemeFontFollowed_) {
@@ -433,8 +454,8 @@ void ShaperArkGraphics::ShapingTextWithLowAPILevel(const ShapeKey& key,
     run_pieces_.pop_front();
     OH_Drawing_Font* drawing_font = nullptr;
     if (tf_typeface) {
-      drawing_font = static_cast<OH_Drawing_Font*>(
-          font_mgr->getPlatformFontFromTypeface(tf_typeface));
+      drawing_font = static_cast<OH_Drawing_Font*>(const_cast<void*>(
+          textra_font_manager_get_native_font(font_mgr, (tf_typeface).get())));
       OH_Drawing_FontSetTextSize(drawing_font, key.style_.GetFontSize());
       if (ohos_shaping_funcs_ &&
           ohos_shaping_funcs_->FontSetThemeFontFollowed_) {
@@ -457,7 +478,7 @@ void ShaperArkGraphics::ShapingTextWithLowAPILevel(const ShapeKey& key,
   }
 
   shaping_result.text_length_ = text_len;
-  result->AppendPlatformShapingResult(shaping_result);
+  result->AppendPlatformShapingResult(shaping_result, key.style_.GetFontSize());
 }
 }  // namespace tttext
 }  // namespace ttoffice

@@ -4,7 +4,7 @@
 
 #include "src/textlayout/style/style_manager.h"
 
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 
 #include <algorithm>
 #include <limits>
@@ -97,28 +97,17 @@ AttributesRangeList::AttributeRange AttributesRangeList::GetAttributeRange(
   }
   return {Range{miss_start, miss_end}, Undefined()};
 }
-void StyleManager::ApplyStyleInRange(const StyleImpl& style,
+void StyleManager::ApplyStyleInRange(const textra_style_t& style,
                                      const uint32_t start, const uint32_t len) {
   for (auto id = kStyleManagerAttrStart; id < kStyleManagerAttrEnd;
        id = static_cast<AttributeType>(id + 1)) {
-    if (!style.HasStyleAttribute(1u << id)) continue;
+    if (!(style.flags & (1u << id))) continue;
     auto value = GetStyleValue(&style, id);
-    if (id == kTextShadowList) {
-      text_shadow_list_.push_back(style.GetTextShadowList());
+    if (id == kTextShadowList || id == kHostForegroundPaint ||
+        id == kForegroundGradient) {
+      resource_styles_.emplace_back(style);
       value = reinterpret_cast<AttributesRangeList::ValueType>(
-          &text_shadow_list_.back());
-    } else if (id == kHostForegroundPaint) {
-      auto paint = std::find(host_paints_.begin(), host_paints_.end(),
-                             style.GetHostForegroundPaint());
-      if (paint == host_paints_.end())
-        paint = host_paints_.insert(paint, style.GetHostForegroundPaint());
-      value = reinterpret_cast<AttributesRangeList::ValueType>(&*paint);
-    } else if (id == kForegroundGradient) {
-      auto gradient = std::find(gradients_.begin(), gradients_.end(),
-                                style.GetForegroundGradient());
-      if (gradient == gradients_.end())
-        gradient = gradients_.insert(gradient, style.GetForegroundGradient());
-      value = reinterpret_cast<AttributesRangeList::ValueType>(&*gradient);
+          &resource_styles_.back().GetImpl());
     }
     constexpr auto max_end = Range::MaxIndex();
     const auto end = len > max_end - start ? max_end : start + len;
@@ -143,32 +132,49 @@ void StyleManager::RestoreStyle() {
   }
   style_state_stack_.pop_back();
 }
-StyleImpl StyleManager::GetStyle(const uint32_t index) const {
-  StyleImpl ret(default_style_);
+Style StyleManager::GetStyle(const uint32_t index) const {
+  Style ret(default_style_);
   for (auto idk = kStyleManagerAttrStart; idk < kStyleManagerAttrEnd;
        idk = static_cast<AttributeType>(idk + 1)) {
     if (const auto var = GetTypeValue(idk, index);
         var != AttributesRangeList::Undefined()) {
-      SetStyle(&ret, var, idk);
+      SetStyle(&ret.GetImpl(), var, idk);
     }
   }
   return ret;
 }
+const textra_style_t* StyleManager::GetDefaultStyleIfUnstyled(
+    AttrType flag) const {
+  for (auto id = kStyleManagerAttrStart; id < kStyleManagerAttrEnd;
+       id = static_cast<AttributeType>(id + 1)) {
+    if ((flag & (1u << id)) && !style_list_[id].Empty()) return nullptr;
+  }
+  return &default_style_.GetImpl();
+}
 void StyleManager::GetStyleRange(StyleRange* style_range,
                                  const uint32_t start_char, const uint32_t flag,
                                  const Range::RangeType end_char) const {
-  auto* style = &style_range->style_;
+  auto* style = &style_range->style_.GetImpl();
+  const auto* default_style = &default_style_.GetImpl();
   const auto end = end_char;
   auto range_start = start_char;
   auto range_end = end;
   for (auto id = kStyleManagerAttrStart; id < kStyleManagerAttrEnd;
        id = static_cast<AttributeType>(id + 1)) {
     if (const auto style_flag = 1u << id; flag & style_flag) {
+      if (style_list_[id].Empty()) {
+        SetStyle(style, GetStyleValue(default_style, id), id);
+        style->flags =
+            (style->flags & ~style_flag) | (default_style->flags & style_flag);
+        continue;
+      }
       auto [fst, snd] = style_list_[id].GetAttributeRange(start_char);
       if (snd != AttributesRangeList::Undefined()) {
         SetStyle(style, snd, id);
       } else {
-        SetStyle(style, GetStyleValue(&default_style_, id), id);
+        SetStyle(style, GetStyleValue(default_style, id), id);
+        style->flags =
+            (style->flags & ~style_flag) | (default_style->flags & style_flag);
       }
       range_start = std::max(range_start, fst.GetStart());
       range_end = std::min(range_end, fst.GetEnd());
@@ -211,105 +217,134 @@ float StyleManager::GetExtraFloatAttributes(const AttributeType extra_attr,
   }
   return ret;
 }
-void StyleManager::SetStyle(StyleImpl* style, uint64_t value,
+void StyleManager::SetStyle(textra_style_t* target, uint64_t value,
                             const AttributeType type) const {
+  auto& style = *target;
   switch (type) {
-    case AttributeType::kForegroundColor:
-      return style->SetForegroundColor(static_cast<uint32_t>(value));
-    case AttributeType::kForegroundGradient:
-      return style->SetForegroundGradient(
-          *reinterpret_cast<const std::shared_ptr<const ResolvedGradient>*>(
-              value));
-    case AttributeType::kBackgroundColor:
-      return style->SetBackgroundColor(static_cast<uint32_t>(value));
-    case AttributeType::kDecorationColor:
-      return style->SetDecorationColor(static_cast<uint32_t>(value));
-    case AttributeType::kDecorationType:
-      return style->SetDecorationType(static_cast<DecorationType>(value));
-    case AttributeType::kDecorationStyle:
-      return style->SetDecorationStyle(static_cast<LineType>(value));
-    case AttributeType::kDecorationThicknessMultiplier:
-      return style->SetDecorationThicknessMultiplier(UnPackValue<float>(value));
-    case AttributeType::kDecorationElementLength:
-      return style->SetDecorationElementLength(UnPackValue<float>(value));
-    case AttributeType::kDecorationGapLength:
-      return style->SetDecorationGapLength(UnPackValue<float>(value));
-    case AttributeType::kDecorationSideMargin:
-      return style->SetDecorationSideMargin(UnPackValue<float>(value));
-    case AttributeType::kTextStrokeStyle:
-      return style->SetTextStrokeValue(value);
-    case AttributeType::kBold:
-      return style->SetBold(value);
-    case AttributeType::kItalic:
-      return style->SetItalic(value);
-    case AttributeType::kTextShadowList:
-      return style->SetTextShadowList(
-          *reinterpret_cast<const TextShadowList*>(value));
-    case AttributeType::kHostForegroundPaint:
-      return style->SetHostForegroundPaint(
-          *reinterpret_cast<const std::shared_ptr<const HostPaint>*>(value));
-    case AttributeType::kForegroundPainter:
-      return style->SetForegroundPainter(reinterpret_cast<Painter*>(value));
-    case AttributeType::kBackgroundPainter:
-      return style->SetBackgroundPainter(reinterpret_cast<Painter*>(value));
-    case AttributeType::kWordBreak:
-      return style->SetWordBreak(static_cast<WordBreakType>(value));
-    case AttributeType::kBaselineOffset:
-      return style->SetBaselineOffset(UnPackValue<float>(value));
-    case AttributeType::kTextSkew:
-      return style->SetTextSkew(UnPackValue<float>(value));
+    case kForegroundColor:
+      style.foreground_color = static_cast<uint32_t>(value);
+      break;
+    case kBackgroundColor:
+      style.background_color = static_cast<uint32_t>(value);
+      break;
+    case kDecorationColor:
+      style.decoration_color = static_cast<uint32_t>(value);
+      break;
+    case kDecorationType:
+      style.decoration_type = static_cast<textra_decoration_t>(value);
+      break;
+    case kDecorationStyle:
+      style.decoration_style = static_cast<textra_line_style_t>(value);
+      break;
+    case kDecorationThicknessMultiplier:
+      style.decoration_thickness_multiplier = UnPackValue<float>(value);
+      break;
+    case kDecorationElementLength:
+      style.decoration_element_length = UnPackValue<float>(value);
+      break;
+    case kDecorationGapLength:
+      style.decoration_gap_length = UnPackValue<float>(value);
+      break;
+    case kDecorationSideMargin:
+      style.decoration_side_margin = UnPackValue<float>(value);
+      break;
+    case kBold:
+      style.bold = static_cast<textra_bool_t>(value);
+      break;
+    case kItalic:
+      style.italic = static_cast<textra_bool_t>(value);
+      break;
+    case kWordBreak:
+      style.word_break = static_cast<textra_word_break_t>(value);
+      break;
+    case kBaselineOffset:
+      style.baseline_offset = UnPackValue<float>(value);
+      break;
+    case kTextSkew:
+      style.text_skew = UnPackValue<float>(value);
+      break;
+    case kTextStrokeStyle:
+      style.text_stroke = value;
+      break;
+    case kForegroundPainter:
+      style.foreground_painter = reinterpret_cast<textra_paint_t*>(value);
+      break;
+    case kBackgroundPainter:
+      style.background_painter = reinterpret_cast<textra_paint_t*>(value);
+      break;
+    case kForegroundGradient: {
+      const auto* source = reinterpret_cast<const textra_style_t*>(value);
+      if (style.foreground_gradient != source->foreground_gradient)
+        textra_style_set_foreground_gradient(&style,
+                                             source->foreground_gradient);
+      break;
+    }
+    case kHostForegroundPaint: {
+      const auto* source = reinterpret_cast<const textra_style_t*>(value);
+      if (style.foreground_paint != source->foreground_paint)
+        textra_style_set_foreground_paint(&style, source->foreground_paint);
+      break;
+    }
+    case kTextShadowList: {
+      const auto* source = reinterpret_cast<const textra_style_t*>(value);
+      if (style.shadows != source->shadows ||
+          style.shadow_count != source->shadow_count)
+        textra_style_set_text_shadows(&style, source->shadows,
+                                      source->shadow_count);
+      break;
+    }
     default:
       TTASSERT(false);
+      return;
   }
+  style.flags |= 1u << type;
 }
 AttributesRangeList::ValueType StyleManager::GetStyleValue(
-    const StyleImpl* style, const AttributeType type) {
+    const textra_style_t* source, const AttributeType type) {
+  const auto& style = *source;
   switch (type) {
-    case AttributeType::kForegroundColor:
-      return style->GetForegroundColor();
-    case AttributeType::kForegroundGradient:
-      return reinterpret_cast<uint64_t>(&style->GetForegroundGradient());
-    case AttributeType::kBackgroundColor:
-      return style->GetBackgroundColor();
-    case AttributeType::kDecorationColor:
-      return style->GetDecorationColor();
-    case AttributeType::kDecorationType:
-      return static_cast<uint64_t>(style->GetDecorationType());
-    case AttributeType::kDecorationStyle:
-      return static_cast<uint64_t>(style->GetDecorationStyle());
-    case AttributeType::kDecorationThicknessMultiplier:
-      return PackValue(style->GetDecorationThicknessMultiplier());
-    case AttributeType::kDecorationElementLength:
-      return PackValue(style->GetDecorationElementLength());
-    case AttributeType::kDecorationGapLength:
-      return PackValue(style->GetDecorationGapLength());
-    case AttributeType::kDecorationSideMargin:
-      return PackValue(style->GetDecorationSideMargin());
-    case AttributeType::kTextStrokeStyle:
-      return style->GetTextStrokeValue();
-    case AttributeType::kBold:
-      return (uint64_t)style->GetBold();
-    case AttributeType::kItalic:
-      return (uint64_t)style->GetItalic();
-    case AttributeType::kTextShadowList:
-      return reinterpret_cast<uint64_t>(&style->GetTextShadowList());
-    case AttributeType::kHostForegroundPaint:
-      return reinterpret_cast<uint64_t>(&style->GetHostForegroundPaint());
-    case AttributeType::kForegroundPainter:
-      return reinterpret_cast<uint64_t>(style->GetForegroundPainter());
-    case AttributeType::kBackgroundPainter:
-      return reinterpret_cast<uint64_t>(style->GetBackgroundPainter());
-    case AttributeType::kWordBreak:
-      return static_cast<uint64_t>(style->GetWordBreak());
-    case AttributeType::kBaselineOffset:
-      return PackValue(style->GetBaselineOffset());
-    case AttributeType::kTextSkew:
-      return PackValue(style->GetTextSkew());
+    case kForegroundColor:
+      return static_cast<uint64_t>(style.foreground_color);
+    case kBackgroundColor:
+      return static_cast<uint64_t>(style.background_color);
+    case kDecorationColor:
+      return static_cast<uint64_t>(style.decoration_color);
+    case kDecorationType:
+      return static_cast<uint64_t>(style.decoration_type);
+    case kDecorationStyle:
+      return static_cast<uint64_t>(style.decoration_style);
+    case kDecorationThicknessMultiplier:
+      return PackValue(style.decoration_thickness_multiplier);
+    case kDecorationElementLength:
+      return PackValue(style.decoration_element_length);
+    case kDecorationGapLength:
+      return PackValue(style.decoration_gap_length);
+    case kDecorationSideMargin:
+      return PackValue(style.decoration_side_margin);
+    case kBold:
+      return static_cast<uint64_t>(style.bold);
+    case kItalic:
+      return static_cast<uint64_t>(style.italic);
+    case kWordBreak:
+      return static_cast<uint64_t>(style.word_break);
+    case kBaselineOffset:
+      return PackValue(style.baseline_offset);
+    case kTextSkew:
+      return PackValue(style.text_skew);
+    case kTextStrokeStyle:
+      return style.text_stroke;
+    case kForegroundPainter:
+      return reinterpret_cast<uint64_t>(style.foreground_painter);
+    case kBackgroundPainter:
+      return reinterpret_cast<uint64_t>(style.background_painter);
+    case kForegroundGradient:
+    case kHostForegroundPaint:
+    case kTextShadowList:
+      return reinterpret_cast<uint64_t>(&style);
     default:
       TTASSERT(false);
-      AttributesRangeList::Undefined();
+      return AttributesRangeList::Undefined();
   }
-  return AttributesRangeList::Undefined();
 }
 }  // namespace tttext
 }  // namespace ttoffice

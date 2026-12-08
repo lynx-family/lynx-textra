@@ -33,7 +33,7 @@
 #ifndef EMOJIDEF_H
 #define EMOJIDEF_H
 
-#include "unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
 
 /**
  * Struct for entries of extended pictographic properties.  The array of

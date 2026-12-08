@@ -19,16 +19,16 @@
 
 #include <vector>
 
-#include "lib/Hyphenator.h"
-#include "lib/MeasuredText.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/Hyphenator.h"
+#include "src/ports/shaper/minikin/lib/MeasuredText.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
-#include "HyphenatorMap.h"
-#include "LayoutUtils.h"
-#include "Locale.h"
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
-#include "WordBreaker.h"
+#include "src/ports/shaper/minikin/lib/HyphenatorMap.h"
+#include "src/ports/shaper/minikin/lib/LayoutUtils.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/WordBreaker.h"
 
 namespace minikin {
 

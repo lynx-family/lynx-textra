@@ -34,9 +34,9 @@ class LayoutMetrics {
     UpdateMaxAscent(metrics.GetMaxAscent());
     UpdateMaxDescent(metrics.GetMaxDescent());
   }
-  void UpdateMax(const FontInfo& font_info) {
-    UpdateMaxAscent(font_info.GetAscent());
-    UpdateMaxDescent(font_info.GetDescent());
+  void UpdateMax(const textra_font_metrics_t& font_info) {
+    UpdateMaxAscent(font_info.ascent);
+    UpdateMaxDescent(font_info.descent);
   }
   float GetHeight() const { return GetMaxDescent() - GetMaxAscent(); }
   void Reset() {

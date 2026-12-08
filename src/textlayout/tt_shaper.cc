@@ -1,16 +1,16 @@
+#include "src/ports/platform_helper.h"
 // Copyright 2022 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include "src/ports/rendering_backend_internal.h"
 #include "src/textlayout/tt_shaper.h"
 
-#include "src/ports/rendering_backend_internal.h"
-
 #ifdef ENABLE_SKSHAPER
-#include "shaper/skshaper/shaper_skshaper.h"
+#include "src/ports/shaper/skshaper/shaper_skshaper.h"
 #endif
 #ifdef TEXTRA_ENABLE_ANDROID_BACKEND
-#include "shaper/java/java_shaper.h"
+#include "src/ports/shaper/java/java_shaper.h"
 #endif
 #if defined(ENABLE_CTSHAPER)
 #include "src/ports/shaper/coretext/shaper_core_text.h"
@@ -22,19 +22,20 @@
 #ifdef TEXTRA_ENABLE_LVGL_BACKEND
 #include "src/ports/shaper/lvgl/lvgl_shaper.h"
 #endif
-#include <textra/macro.h>
-
+#include "src/capi/textra_text_context_internal.h"
+#include "src/textlayout/macro.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/run/base_run.h"
 #include "src/textlayout/shape_cache.h"
 #include "src/textlayout/style/style_manager.h"
-#include "src/textlayout/tttext_context_impl.h"
 #include "src/textlayout/utils/log_util.h"
 namespace ttoffice {
 namespace tttext {
 std::unique_ptr<TTShaper> TTShaper::CreateShaper(
     FontmgrCollection* font_collection, RenderingBackend backend) {
-  if (!font_collection || !internal::IsBackendCompiled(backend)) return nullptr;
+  if (!font_collection ||
+      !IsRenderingBackendAvailable(static_cast<uint32_t>(backend)))
+    return nullptr;
   auto create = [&]() -> std::unique_ptr<TTShaper> {
     switch (backend) {
 #ifdef TEXTRA_ENABLE_ANDROID_BACKEND
@@ -76,7 +77,8 @@ std::unique_ptr<TTShaper> TTShaper::CreateShaper(
 }
 
 bool TTShaper::Preload(RenderingBackend backend) {
-  if (!internal::IsBackendCompiled(backend)) return false;
+  if (!IsRenderingBackendAvailable(static_cast<uint32_t>(backend)))
+    return false;
 #ifdef ENABLE_SKSHAPER
   if (backend == RenderingBackend::kSkia || backend == RenderingBackend::kSkity)
     return ShaperSkShaper::Preload();
@@ -90,7 +92,7 @@ void TTShaper::ClearFontCache() {
 #endif
 }
 
-TTShaper::TTShaper(FontmgrCollection font_collection) noexcept
+TTShaper::TTShaper(FontmgrCollection& font_collection) noexcept
     : font_collection_(font_collection), context_(nullptr) {}
 TTShaper::~TTShaper() = default;
 void TTShaper::ProcessBidirection(const char32_t* text, uint32_t length,
@@ -108,9 +110,9 @@ ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
                                    bool rtl) const {
   const ShapeKey key(text, length, shape_style, rtl, backend_,
                      font_collection_.typeface_cache_,
-                     context_ && context_->IsAndroidMetricsRound());
+                     context_ && context_->features.values[6]);
   const auto disable_shape_cache =
-      context_ != nullptr && context_->GetImpl().IsShapeCacheDisabled();
+      context_ != nullptr && context_->features.values[5];
   ShapeCache::Epoch cache_epoch = 0;
   auto result = disable_shape_cache
                     ? nullptr
@@ -138,7 +140,7 @@ ShapeResultRef TTShaper::ShapeText(const char32_t* text, uint32_t length,
   return result;
 }
 void ShapeResult::AppendPlatformShapingResult(
-    const PlatformShapingResultReader& reader) {
+    const PlatformShapingResultReader& reader, float font_size) {
   ReserveGlyphCount(reader.GlyphCount());
   auto index = 0u;
   auto glyph_count = reader.GlyphCount();
@@ -146,7 +148,26 @@ void ShapeResult::AppendPlatformShapingResult(
     auto idx = index;
     indices_[idx] = reader.ReadIndices(index);
     glyphs_[idx] = reader.ReadGlyphID(index);
-    font_[idx] = reader.ReadFontId(index);
+    font_[idx] = reader.ReadFont(index);
+    if (!font_[idx]) {
+      const auto typeface = reader.ReadFontId(index);
+      if (typeface) {
+        // Native shapers supply typefaces. Reuse the font already stored for
+        // this face instead of constructing a font for every glyph.
+        for (auto previous = idx; previous > 0; --previous) {
+          const auto& font = font_[previous - 1];
+          if (font && font->typeface == typeface.get() &&
+              font->font_size == font_size) {
+            font_[idx] = font;
+            break;
+          }
+        }
+        if (!font_[idx]) {
+          font_[idx] = FontRef(textra_font_create(typeface.get(), font_size),
+                               textra_font_unref);
+        }
+      }
+    }
     advances_[idx][0] = reader.ReadAdvanceX(index);
     advances_[idx][1] = reader.ReadAdvanceY(index);
     position_[idx][0] = reader.ReadPositionX(index);

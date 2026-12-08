@@ -5,15 +5,17 @@
 #ifndef SRC_TEXTLAYOUT_SHAPE_CACHE_H_
 #define SRC_TEXTLAYOUT_SHAPE_CACHE_H_
 
-#include <textra/font_info.h>
-
 #include <algorithm>
 #include <cstdint>
+#include <limits>
+#include <list>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
 #include <unordered_map>
+#include <vector>
 
+#include "src/textlayout/font_descriptor_internal.h"
 #include "src/textlayout/tt_shaper.h"
 namespace ttoffice {
 namespace tttext {
@@ -53,10 +55,10 @@ class ShapeResultPiece {
     return result_->Positions(result_->CharToGlyph(start_char_pos_) +
                               glyph_idx);
   }
-  const TypefaceRef& Font(const uint32_t& glyph_idx) const {
+  const FontRef& Font(const uint32_t& glyph_idx) const {
     return result_->Font(result_->CharToGlyph(start_char_pos_) + glyph_idx);
   }
-  const TypefaceRef& FontByCharId(const uint32_t& char_idx) const {
+  const FontRef& FontByCharId(const uint32_t& char_idx) const {
     return result_->FontByCharId(char_idx + start_char_pos_);
   }
   uint32_t CharToGlyph(const uint32_t& char_idx) const {
@@ -83,17 +85,6 @@ class ShapeResultPiece {
 }  // namespace tttext
 }  // namespace ttoffice
 using ShapeResultRef = std::shared_ptr<tttext::ShapeResult>;
-#ifdef USE_LRU_CACHE
-#include "src/textlayout/utils/lru_cache.h"
-namespace android {
-template <>
-inline uint32_t hash_type<tttext::ShapeKey>(const tttext::ShapeKey& key) {
-  return hash_type(static_cast<uint64_t>(key.hash_));
-}
-}  // namespace android
-
-#endif
-
 namespace std {
 template <>
 struct hash<const tttext::ShapeKey> {
@@ -113,6 +104,8 @@ struct hash<tttext::ShapeKey> {
 namespace ttoffice {
 namespace tttext {
 class ShapeCache final {
+  friend class ShapeCacheTestAccess;
+
  public:
   using Epoch = uint64_t;
 
@@ -129,60 +122,75 @@ class ShapeCache final {
   ~ShapeCache() = default;
 
  public:
-  void AddToCache(const ShapeKey& key, const ShapeResultRef& result) {
-    std::unique_lock lock(mutex_);
-    AddToCacheLocked(key, result);
-  }
-
   void AddToCache(const ShapeKey& key, const ShapeResultRef& result,
                   Epoch epoch) {
+    RetiredEntries retired;
     std::unique_lock lock(mutex_);
     // A font-manager update may clear the cache while shaping is in flight.
     // Do not let a result made with the old font set repopulate the cache.
     if (epoch != epoch_) {
       return;
     }
-    AddToCacheLocked(key, result);
+    if (result) {
+      auto [iter, inserted] = shape_cache_.try_emplace(key);
+      if (inserted) {
+        lru_.push_front(&iter->first);
+        iter->second = {result, lru_.begin()};
+      }
+    }
+    TrimLocked(&retired);
   }
 
   std::shared_ptr<ShapeResult> Find(const ShapeKey& key,
                                     Epoch* epoch = nullptr) {
-    std::shared_lock lock(mutex_);
-    if (epoch != nullptr) {
-      *epoch = epoch_;
-    }
-#ifdef USE_LRU_CACHE
-    auto iter = shape_cache_.get(key);
-    return iter == nullptr ? nullptr : *iter;
-#else
+    RetiredEntries retired;
+    std::unique_lock lock(mutex_);
+    if (epoch != nullptr) *epoch = epoch_;
     auto iter = shape_cache_.find(key);
-    return iter == shape_cache_.end() ? nullptr : iter->second;
-#endif
+    auto result = iter == shape_cache_.end() ? nullptr : iter->second.result;
+    if (iter != shape_cache_.end()) {
+      lru_.splice(lru_.begin(), lru_, iter->second.lru);
+    }
+    TrimLocked(&retired);
+    return result;
   }
 
   void Clear() {
+    Cache retired;
     std::unique_lock lock(mutex_);
-    shape_cache_.clear();
+    shape_cache_.swap(retired);
+    lru_.clear();
     ++epoch_;
   }
 
  private:
-  void AddToCacheLocked(const ShapeKey& key, const ShapeResultRef& result) {
-#ifdef USE_LRU_CACHE
-    TTASSERT(shape_cache_.get(key) == nullptr);
-    shape_cache_.put(key, result);
-#else
-    TTASSERT(shape_cache_.find(key) == shape_cache_.end());
-    shape_cache_.insert({key, result});
-#endif
+  struct Entry {
+    ShapeResultRef result;
+    std::list<const ShapeKey*>::iterator lru;
+  };
+  using Cache = std::unordered_map<ShapeKey, Entry>;
+  // Extracted nodes keep provider resources alive until after the lock exits.
+  using RetiredEntries = std::vector<Cache::node_type>;
+
+  void TrimLocked(RetiredEntries* retired) {
+    auto iter = lru_.end();
+    while (shape_cache_.size() > max_entries_ && iter != lru_.begin()) {
+      auto current = --iter;
+      auto entry = shape_cache_.find(**current);
+      if (entry->second.result.use_count() != 1) continue;
+      iter = lru_.erase(current);
+      retired->push_back(shape_cache_.extract(entry));
+    }
   }
 
+  Cache shape_cache_;
+  std::list<const ShapeKey*> lru_;
+// Soft limit: referenced results survive pressure and are reconsidered by
+// subsequent lookups or insertions after their external owners release them.
 #ifdef USE_LRU_CACHE
-  android::LruCache<const ShapeKey, ShapeResultRef> shape_cache_{
-      android::LruCache<const ShapeKey,
-                        ShapeResultRef>::Capacity::kDefaultCapacity};
+  size_t max_entries_ = 10000;
 #else
-  std::unordered_map<const ShapeKey, ShapeResultRef> shape_cache_;
+  size_t max_entries_ = std::numeric_limits<size_t>::max();
 #endif
   mutable std::shared_mutex mutex_{};
   Epoch epoch_ = 0;

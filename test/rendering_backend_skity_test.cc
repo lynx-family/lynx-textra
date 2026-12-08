@@ -1,7 +1,7 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
 // Standalone host test: link Skity and Textra with HarfBuzz shaping enabled.
-#include <textra/capi/platform/textra_capi_skity.h>
+#include <textra/platform/textra_capi_skity.h>
 
 #include "rendering_backend_skity_cases.hpp"
 

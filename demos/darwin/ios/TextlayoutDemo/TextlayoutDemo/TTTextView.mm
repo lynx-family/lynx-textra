@@ -4,15 +4,17 @@
 
 #import "TTTextView.h"
 
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
-#include <textra/tt_color.h>
+#include <textra/textra.h>
 
 #include <memory>
+
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
 
 using namespace ttoffice::tttext;
 
@@ -24,7 +26,7 @@ using namespace ttoffice::tttext;
   std::unique_ptr<tttext::LayoutRegion> region;
   std::unique_ptr<tttext::FontmgrCollection> font_collection;
   std::unique_ptr<tttext::TextLayout> layout;
-  std::unique_ptr<tttext::TTTextContext> context;
+  std::unique_ptr<textra_text_context_t> context;
   std::unique_ptr<tttext::Paragraph> paragraph;
   UIFont* font;
   CALayer* layer_;
@@ -82,12 +84,15 @@ using namespace ttoffice::tttext;
                         color:(uint32_t)color
                      fontSize:(uint32_t)size {
   tttext::Style r_style;
-  tttext::FontDescriptor fd;
-  fd.platform_font_ = (uint64_t)(__bridge void*)font;
+  tttext::FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<tttext::FontDescriptor,
+                  decltype(&textra_font_descriptor_reset)>
+      fd_cleanup(&fd, textra_font_descriptor_reset);
+  fd.platform_font = (uint64_t)(__bridge void*)font;
   r_style.SetFontDescriptor(fd);
   r_style.SetTextSize(size);
   //  r_style.SetLetterSpacing(5);
-  r_style.SetForegroundColor(tttext::TTColor{color});
+  r_style.SetForegroundColor(textra_color_t{color});
   paragraph->AddTextRun(&r_style, text);
 }
 
@@ -112,11 +117,12 @@ using namespace ttoffice::tttext;
           CGSizeMake(region->GetPageWidth(), region->GetPageHeight()))) {
     return;
   }
-  auto font_mgr = tttext::PlatformHelper::CreateFontManager();
+  auto font_mgr = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
   font_collection = std::make_unique<tttext::FontmgrCollection>(font_mgr);
   layout = std::make_unique<tttext::TextLayout>(font_collection.get(),
                                                 tttext::RenderingBackend::kIOS);
-  context = std::make_unique<tttext::TTTextContext>();
+  context = std::make_unique<textra_text_context_t>();
   region = std::make_unique<LayoutRegion>(self.bounds.size.width,
                                           self.bounds.size.height);
   font = [UIFont systemFontOfSize:24];
@@ -137,7 +143,9 @@ using namespace ttoffice::tttext;
   //  imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
   //    CGContextRef cgContext = context.CGContext;
   CGContextRef context = [self createBitmapContext];
-  auto ios_canvas = PlatformHelper::CreateCanvasHelper(context);
+  auto ios_canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), context, nullptr),
+      DestroyPlatformCanvas);
   tttext::LayoutDrawer layout_drawer(ios_canvas.get());
   layout_drawer.DrawLayoutPage(region.get());
   ios_canvas.reset();
@@ -149,8 +157,10 @@ using namespace ttoffice::tttext;
 - (void)drawRect:(CGRect)rect {
   [super drawRect:rect];
   if (region == nullptr) return;
-  auto ios_canvas =
-      PlatformHelper::CreateCanvasHelper(UIGraphicsGetCurrentContext());
+  auto ios_canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(),
+                           UIGraphicsGetCurrentContext(), nullptr),
+      DestroyPlatformCanvas);
   tttext::LayoutDrawer layout_drawer(ios_canvas.get());
   layout_drawer.DrawLayoutPage(region.get());
 }

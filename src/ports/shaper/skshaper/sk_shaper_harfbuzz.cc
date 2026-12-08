@@ -14,9 +14,9 @@
 #include <mutex>
 #include <vector>
 
-#include "src/ports/shaper/skshaper/font.h"
 #include "src/ports/shaper/skshaper/harfbuzz_lib.h"
 #include "src/ports/shaper/skshaper/sk_shaper.h"
+#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/utils/lru_cache.h"
 #include "src/textlayout/utils/mutex.h"
 #include "src/textlayout/utils/tt_rectf.h"
@@ -137,8 +137,16 @@ hb_position_t skhb_position(SkScalar value) {
 hb_bool_t skhb_glyph(hb_font_t* hb_font, void* font_data,
                      hb_codepoint_t unicode, hb_codepoint_t variation_selector,
                      hb_codepoint_t* glyph, void* user_data) {
-  Font& font = *reinterpret_cast<Font*>(font_data);
-  *glyph = font.UnicharToGlyph(unicode);
+  FontRef& font = *reinterpret_cast<FontRef*>(font_data);
+  *glyph = ([&] {
+    auto* callback_face = font->typeface;
+    uint16_t value = 0;
+    if (callback_face->callbacks.unichar_to_glyph)
+      callback_face->callbacks.unichar_to_glyph(callback_face->userdata,
+                                                callback_face->native_font,
+                                                unicode, 0, &value);
+    return value;
+  }());
   return *glyph != 0;
 }
 
@@ -153,7 +161,7 @@ unsigned skhb_nominal_glyphs(hb_font_t* hb_font, void* font_data,
                              unsigned int unicode_stride,
                              hb_codepoint_t* glyphs, unsigned int glyph_stride,
                              void* user_data) {
-  Font& font = *reinterpret_cast<Font*>(font_data);
+  FontRef& font = *reinterpret_cast<FontRef*>(font_data);
 
   // Batch call textToGlyphs since entry cost is not cheap.
   // Copy requred because textToGlyphs is dense and hb is strided.
@@ -164,7 +172,17 @@ unsigned skhb_nominal_glyphs(hb_font_t* hb_font, void* font_data,
         reinterpret_cast<const char*>(unicodes) + unicode_stride);
   }
   std::vector<GlyphID> glyph(count);
-  font.UnicharsToGlyphs(unicode.data(), count, glyph.data());
+  {
+    auto* callback_face = font->typeface;
+    auto* callback_output = glyph.data();
+    const auto callback_count = count;
+    if (callback_count)
+      std::fill(callback_output, callback_output + callback_count, 0);
+    if (callback_face->callbacks.unichars_to_glyphs)
+      callback_face->callbacks.unichars_to_glyphs(
+          callback_face->userdata, callback_face->native_font, unicode.data(),
+          callback_count, callback_output);
+  }
 
   // Copy the results back to the sparse array.
   unsigned int done;
@@ -180,13 +198,20 @@ unsigned skhb_nominal_glyphs(hb_font_t* hb_font, void* font_data,
 
 hb_position_t skhb_glyph_h_advance(hb_font_t* hb_font, void* font_data,
                                    hb_codepoint_t hbGlyph, void* user_data) {
-  Font& font = *reinterpret_cast<Font*>(font_data);
+  FontRef& font = *reinterpret_cast<FontRef*>(font_data);
 
   SkScalar advance;
   GlyphID skGlyph = static_cast<GlyphID>(hbGlyph);
 
-  advance = font.GetHorizontalAdvance(skGlyph);
-  if (!font.IsSubpixel()) {
+  advance = ([&] {
+    auto* callback_font = font.get();
+    float value = 0;
+    if (callback_font->callbacks.horizontal_advance)
+      callback_font->callbacks.horizontal_advance(
+          callback_font->userdata, callback_font, skGlyph, &value);
+    return std::isfinite(value) ? value : 0;
+  }());
+  if (!font->subpixel) {
     advance = SkScalarRoundToInt(advance);
   }
   return skhb_position(advance);
@@ -196,20 +221,30 @@ void skhb_glyph_h_advances(hb_font_t* hb_font, void* font_data, unsigned count,
                            const hb_codepoint_t* glyphs,
                            unsigned int glyph_stride, hb_position_t* advances,
                            unsigned int advance_stride, void* user_data) {
-  Font& font = *reinterpret_cast<Font*>(font_data);
+  FontRef& font = *reinterpret_cast<FontRef*>(font_data);
+  if (!count) return;
 
   // Batch call getWidths since entry cost is not cheap.
   // Copy requred because getWidths is dense and hb is strided.
   std::vector<GlyphID> glyph(count);
   std::vector<float> advance(count);
   for (unsigned i = 0; i < count; i++) {
-    advance[i] = font.GetHorizontalAdvance(*glyphs);
+    glyph[i] = static_cast<GlyphID>(*glyphs);
     glyphs = reinterpret_cast<const hb_codepoint_t*>(
         reinterpret_cast<const char*>(glyphs) + glyph_stride);
   }
-  //  font.getWidths(glyph.get(), count, advance.get());
+  if (font->callbacks.horizontal_advances) {
+    font->callbacks.horizontal_advances(font->userdata, font.get(),
+                                        glyph.data(), count, advance.data());
+  } else if (font->callbacks.horizontal_advance) {
+    for (unsigned i = 0; i < count; ++i)
+      font->callbacks.horizontal_advance(font->userdata, font.get(), glyph[i],
+                                         &advance[i]);
+  }
+  for (auto& value : advance)
+    if (!std::isfinite(value)) value = 0;
 
-  if (!font.IsSubpixel()) {
+  if (!font->subpixel) {
     for (unsigned i = 0; i < count; i++) {
       advance[i] = SkScalarRoundToInt(advance[i]);
     }
@@ -232,15 +267,29 @@ void skhb_glyph_h_advances(hb_font_t* hb_font, void* font_data, unsigned count,
 hb_bool_t skhb_glyph_extents(hb_font_t* hb_font, void* font_data,
                              hb_codepoint_t hbGlyph,
                              hb_glyph_extents_t* extents, void* user_data) {
-  Font& font = *reinterpret_cast<Font*>(font_data);
+  FontRef& font = *reinterpret_cast<FontRef*>(font_data);
   TTASSERT(extents);
 
   RectF sk_bounds;
   GlyphID skGlyph = static_cast<GlyphID>(hbGlyph);
 
   float rect_ltwh[4];
-  font.GetWidthBound(rect_ltwh, skGlyph);
-  if (!font.IsSubpixel()) {
+  {
+    auto* callback_font = font.get();
+    textra_rect_t bounds{};
+    if (callback_font->callbacks.width_bound)
+      callback_font->callbacks.width_bound(callback_font->userdata,
+                                           callback_font, skGlyph, &bounds);
+    if (!std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+        !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom))
+      bounds = {};
+    auto* callback_output = rect_ltwh;
+    callback_output[0] = bounds.left;
+    callback_output[1] = bounds.top;
+    callback_output[2] = bounds.right - bounds.left;
+    callback_output[3] = bounds.bottom - bounds.top;
+  }
+  if (!font->subpixel) {
     sk_bounds = RectF::MakeLTWH(SkIntToScalar(SkScalarFloorToInt(rect_ltwh[0])),
                                 SkIntToScalar(SkScalarFloorToInt(rect_ltwh[1])),
                                 SkIntToScalar(SkScalarCeilToInt(rect_ltwh[2])),
@@ -304,9 +353,9 @@ hb_blob_t* skhb_get_table(hb_face_t* /*face*/, hb_tag_t tag, void* user_data) {
     return nullptr;
   }
 
-  const size_t size =
-      typeface->GetTableData(static_cast<uint32_t>(tag), 0,
-                             std::numeric_limits<size_t>::max(), nullptr);
+  const size_t size = textra_typeface_get_table_data(
+      typeface.get(), static_cast<uint32_t>(tag), 0,
+      std::numeric_limits<size_t>::max(), nullptr);
   if (size == 0 || size > std::numeric_limits<unsigned int>::max()) {
     return nullptr;
   }
@@ -316,8 +365,8 @@ hb_blob_t* skhb_get_table(hb_face_t* /*face*/, hb_tag_t tag, void* user_data) {
     return nullptr;
   }
 
-  const size_t copied =
-      typeface->GetTableData(static_cast<uint32_t>(tag), 0, size, buffer);
+  const size_t copied = textra_typeface_get_table_data(
+      typeface.get(), static_cast<uint32_t>(tag), 0, size, buffer);
   if (copied == 0) {
     std::free(buffer);
     return nullptr;
@@ -335,9 +384,9 @@ hb_blob_t* skhb_get_table(hb_face_t* /*face*/, hb_tag_t tag, void* user_data) {
 }
 
 HBBlob stream_to_blob(const TypefaceRef typeface) {
-  size_t size = typeface->GetFontDataSize();
+  size_t size = textra_typeface_get_font_data_size(typeface.get());
   HBBlob blob;
-  if (const void* base = typeface->GetFontData()) {
+  if (const void* base = textra_typeface_get_font_data(typeface.get())) {
     // Cached HB fonts can outlive the caller that supplied this backing data.
     blob.reset(tt_hb_blob_create(
         (const char*)base, static_cast<uint32_t>(size), HB_MEMORY_MODE_READONLY,
@@ -361,12 +410,12 @@ HBBlob stream_to_blob(const TypefaceRef typeface) {
 HBFace create_hb_face(const TypefaceRef typeface) {
   int index = 0;
   HBFace face;
-  if (typeface->SupportsTableAccess()) {
+  if (textra_typeface_supports_table_access(typeface.get())) {
     // Cached HB fonts can outlive the caller that supplied this typeface.
     face.reset(tt_hb_face_create_for_tables(
         skhb_get_table, new TypefaceRef(typeface),
         [](void* owner) { delete static_cast<TypefaceRef*>(owner); }));
-  } else if (typeface->GetFontData() != nullptr) {
+  } else if (textra_typeface_get_font_data(typeface.get()) != nullptr) {
     HBBlob blob(stream_to_blob(typeface));
     face.reset(tt_hb_face_create(blob.get(), (unsigned)index));
   }
@@ -375,7 +424,15 @@ HBFace create_hb_face(const TypefaceRef typeface) {
     return nullptr;
   }
   tt_hb_face_set_index(face.get(), (unsigned)index);
-  tt_hb_face_set_upem(face.get(), typeface->GetUnitsPerEm());
+  tt_hb_face_set_upem(face.get(), ([&] {
+                        auto* callback_face = typeface.get();
+                        uint32_t value = 0;
+                        if (callback_face->callbacks.units_per_em)
+                          callback_face->callbacks.units_per_em(
+                              callback_face->userdata,
+                              callback_face->native_font, &value);
+                        return value;
+                      }()));
 
   //  SkDEBUGCODE(hb_face_set_user_data(face.get(), &gDataIdKey,
   //                                    const_cast<SkTypeface*>(&typeface),
@@ -393,15 +450,15 @@ HBFont create_typeface_hb_font(const TypefaceRef& typeface) {
   return font;
 }
 
-HBFont create_sub_hb_font(const Font& font, const HBFont& typefaceFont) {
+HBFont create_sub_hb_font(const FontRef& font, const HBFont& typefaceFont) {
   // Creating a sub font means that non-available functions
   // are found from the parent.
   HBFont skFont(tt_hb_font_create_sub_font(typefaceFont.get()));
   tt_hb_font_set_funcs(
       skFont.get(), skhb_get_font_funcs(),
-      reinterpret_cast<void*>(new Font(font)),
-      [](void* user_data) { delete reinterpret_cast<Font*>(user_data); });
-  int scale = skhb_position(font.GetSize());
+      reinterpret_cast<void*>(new FontRef(font)),
+      [](void* user_data) { delete reinterpret_cast<FontRef*>(user_data); });
+  int scale = skhb_position(font->font_size);
   tt_hb_font_set_scale(skFont.get(), scale, scale);
 
   return skFont;
@@ -419,8 +476,8 @@ struct ShapedGlyph {
   bool fUnsafeToBreak;
 };
 struct ShapedRun {
-  ShapedRun(SkShaper::RunHandler::Range utf8Range, const Font& font, bool level,
-            std::unique_ptr<ShapedGlyph[]> glyphs, size_t numGlyphs,
+  ShapedRun(SkShaper::RunHandler::Range utf8Range, const FontRef& font,
+            bool level, std::unique_ptr<ShapedGlyph[]> glyphs, size_t numGlyphs,
             SkVector advance = {0, 0})
       : fUtf8Range(utf8Range),
         fFont(font),
@@ -430,7 +487,7 @@ struct ShapedRun {
         fAdvance(advance) {}
 
   SkShaper::RunHandler::Range fUtf8Range;
-  Font fFont;
+  FontRef fFont;
   bool fLevel;
   std::unique_ptr<ShapedGlyph[]> fGlyphs;
   size_t fNumGlyphs;
@@ -633,6 +690,7 @@ ShapedRun ShaperHarfBuzz::shape(
   size_t utf8runLength = utf8End - utf8Start;
   ShapedRun run(RunHandler::Range(utf8Start - utf8, utf8runLength),
                 font.currentFont(), bidi, nullptr, 0);
+  if (!font.currentFont()) return run;
 
   hb_buffer_t* buffer = fBuffer.get();
   SkAutoTCallVProc<hb_buffer_t, tt_hb_buffer_clear_contents> autoClearBuffer(
@@ -683,14 +741,14 @@ ShapedRun ShaperHarfBuzz::shape(
 
   HBFont hbFont;
   {
-    // Cache the typeface-level OT font; only its sized callback subfont is
+    // Cache the typeface-level OT font; only its callback subfont is
     // per run. The subfont retains its parent if the cache evicts or purges it.
     HBLockedFontCache cache = get_hb_font_cache();
-    const auto& typeface = font.currentFont().GetTypeface();
-    SkFontID dataId = typeface->GetUniqueId();
+    auto* typeface = font.currentFont()->typeface;
+    SkFontID dataId = typeface->unique_id;
     HBFont* typefaceFont = cache.find(dataId);
     if (!typefaceFont) {
-      auto created = create_typeface_hb_font(typeface);
+      auto created = create_typeface_hb_font(RetainTypefaceRef(typeface));
       if (!created) return run;
       typefaceFont = cache.insert(dataId, std::move(created));
     }
@@ -719,7 +777,7 @@ ShapedRun ShaperHarfBuzz::shape(
                   std::unique_ptr<ShapedGlyph[]>(new ShapedGlyph[len]), len);
 
   // Undo skhb_position with (1.0/(1<<16)) and scale as needed.
-  double SkScalarFromHBPosX = +(1.52587890625e-5) * run.fFont.GetScaleX();
+  double SkScalarFromHBPosX = +(1.52587890625e-5) * run.fFont->scale_x;
   double SkScalarFromHBPosY =
       -(1.52587890625e-5);  // HarfBuzz y-up, Skia y-down
   SkVector runAdvance = {0, 0};

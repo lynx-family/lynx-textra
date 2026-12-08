@@ -10,56 +10,72 @@
 
 namespace ttoffice {
 namespace tttext {
-JavaShapingFontManager::JavaShapingFontManager(
-    std::shared_ptr<JavaFontManager> manager)
-    : manager_(std::move(manager)) {}
+JavaShapingFontManager::JavaShapingFontManager(FontManager* manager)
+    : font_manager_(manager), manager_(GetJavaFontManagerState(manager)) {}
 
 jobject JavaShapingFontManager::GetInstance() const {
-  return manager_->GetInstance();
+  return JavaFontManagerGetInstance(manager_.get());
 }
 
-JavaShapingFont JavaShapingFontManager::matchTypeface(const FontDescriptor& fd,
-                                                      bool rounded,
-                                                      uint32_t mask) {
-  auto font = manager_->matchTypeface(fd);
-  if (!font) {
+JavaShapingFont JavaShapingFontManager::MatchFont(const FontDescriptor& fd,
+                                                  float font_size, bool rounded,
+                                                  uint32_t mask) {
+  auto source_typeface = JavaFontManagermatchTypeface(manager_.get(), fd);
+  if (!source_typeface) {
     return {};
   }
+  auto* key = source_typeface.get();
+  auto [iter, inserted] = entries_.try_emplace(key);
+  auto& entry = iter->second;
+  if (inserted) entry.base = source_typeface;
   if (!rounded) {
-    font->SetStaticLayoutMetricsEnabled(false);
-    return {font, font->GetInstance()};
-  }
-  auto& entry = entries_[fd];
-  if (entry.base != font) {
-    entry = {};
-    entry.base = font;
+    JavaTypefaceSetStaticLayoutMetricsEnabled(source_typeface.get(), false);
+    if (!entry.typeface) entry.typeface = WrapJavaTypeface(source_typeface);
+    const auto font_key = MakeFontKey(entry.typeface.get(), font_size);
+    if (!textra_font_equal(entry.font.get(), &font_key)) {
+      entry.font =
+          FontRef(GetManagedFont(font_manager_, &font_key), textra_font_unref);
+    }
+    return {entry.font, JavaTypefaceGetInstance(source_typeface.get())};
   }
   auto& variant = entry.rounded[mask & 3];
   if (!variant) {
-    float ascent = font->GetAscentRatio(), descent = font->GetDescentRatio();
-    auto fallback = manager_->GetDefaultChineseTypeface(false);
+    float ascent = JavaTypefaceGetAscentRatio(source_typeface.get()),
+          descent = JavaTypefaceGetDescentRatio(source_typeface.get());
+    auto fallback =
+        JavaFontManagerGetDefaultChineseTypeface(manager_.get(), false);
     auto fallback_manager = manager_;
     if (!fallback) {
       // Legacy hosts may initialize fallback metrics on TTText's default
-      // manager before supplying a separate font collection.
+      // manager before supplying a separate source_typeface collection.
       fallback_manager = TTTextJNIProxy::GetInstance().GetDefaultFontManager();
       if (fallback_manager)
-        fallback = fallback_manager->GetDefaultChineseTypeface(false);
+        fallback = JavaFontManagerGetDefaultChineseTypeface(
+            fallback_manager.get(), false);
     }
-    auto merge = [&](const std::shared_ptr<JavaTypeface>& face) {
+    auto merge = [&](const std::shared_ptr<JavaTypefaceState>& face) {
       if (face) {
-        ascent = std::min(ascent, face->GetAscentRatio());
-        descent = std::max(descent, face->GetDescentRatio());
+        ascent = std::min(ascent, JavaTypefaceGetAscentRatio(face.get()));
+        descent = std::max(descent, JavaTypefaceGetDescentRatio(face.get()));
       }
     };
     if (mask & 1) merge(fallback);
     if ((mask & 2) && fallback_manager)
-      merge(fallback_manager->GetDefaultChineseTypeface(true));
-    auto copy = font->CopyWithFallbackMetrics(ascent, descent);
-    copy->SetStaticLayoutMetricsEnabled(true);
+      merge(JavaFontManagerGetDefaultChineseTypeface(fallback_manager.get(),
+                                                     true));
+    auto copy = JavaTypefaceCopyWithFallbackMetrics(source_typeface.get(),
+                                                    ascent, descent);
+    JavaTypefaceSetStaticLayoutMetricsEnabled(copy.get(), true);
     variant = std::move(copy);
   }
-  return {variant, variant->GetInstance()};
+  auto& typeface = entry.rounded_typefaces[mask & 3];
+  if (!typeface) typeface = WrapJavaTypeface(variant);
+  auto& font = entry.rounded_fonts[mask & 3];
+  const auto font_key = MakeFontKey(typeface.get(), font_size);
+  if (!textra_font_equal(font.get(), &font_key)) {
+    font = FontRef(GetManagedFont(font_manager_, &font_key), textra_font_unref);
+  }
+  return {font, JavaTypefaceGetInstance(variant.get())};
 }
 
 std::unique_ptr<JavaShapingFontManager> JavaShapingFontManager::Create(
@@ -68,8 +84,7 @@ std::unique_ptr<JavaShapingFontManager> JavaShapingFontManager::Create(
   if (!manager) {
     return nullptr;
   }
-  return std::make_unique<JavaShapingFontManager>(
-      std::static_pointer_cast<JavaFontManager>(manager));
+  return std::make_unique<JavaShapingFontManager>(manager);
 }
 }  // namespace tttext
 }  // namespace ttoffice

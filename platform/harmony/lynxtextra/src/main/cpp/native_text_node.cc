@@ -5,14 +5,13 @@
 #include "native_text_node.h"
 
 #include <native_drawing/drawing_canvas.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/platform_helper.h>
+#include <textra/textra.h>
 #include <window_manager/oh_display_manager.h>
+
+#include <cassert>
 
 #include "napi_init.h"
 #include "native_paragraph.h"
-#include "src/textlayout/layout_position.h"
 
 namespace ttoffice {
 namespace tttext {
@@ -34,6 +33,7 @@ napi_value NAPI_Global_createNativeTextNode(napi_env env,
   if (status != napi_ok) {
     // Manually release memory
     delete node;
+    return nullptr;
   }
 
   node->SetPercentWidth(1);
@@ -93,12 +93,15 @@ NativeTextNode::NativeTextNode()
 
   OH_NativeDisplayManager_GetDefaultDisplayScaledDensity(&density_);
 
-  font_manager_ = tttext::PlatformHelper::CreateFontManager();
-  tttext::FontmgrCollection fc(font_manager_);
-  layout_ = std::make_unique<tttext::TextLayout>(
-      &fc, tttext::RenderingBackend::kOHOS);
-  context_ = std::make_unique<tttext::TTTextContext>();
-  //  context_->SetHarmonyShaperForceLowAPI(true);
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_OHOS;
+  textra_text_layout_t* layout = nullptr;
+  textra_text_layout_create(&options, &layout);
+  layout_.reset(layout);
+  textra_text_context_t* context = nullptr;
+  textra_text_context_create(&context);
+  context_.reset(context);
 }
 NativeTextNode::~NativeTextNode() {
   // Unregister custom event listener.
@@ -121,7 +124,7 @@ void NativeTextNode::DetachFromNodeContent() {
 void NativeTextNode::AppendParagraph(NativeParagraph* native_paragraph) {
   paragraphs_list_.push_back(std::move(native_paragraph->paragraph_));
   for (auto& delegate : native_paragraph->run_delegate_list_) {
-    auto& arkui_node = delegate->ark_ui_node_;
+    auto& arkui_node = delegate->ark_ui_node;
     AddChild(arkui_node);
   }
   unmeasured_delegates_.insert(unmeasured_delegates_.end(),
@@ -134,10 +137,11 @@ void NativeTextNode::OnMeasure(ArkUI_NodeCustomEvent* event) {
       OH_ArkUI_NodeCustomEvent_GetLayoutConstraintInMeasure(event);
 
   auto max_width = OH_ArkUI_LayoutConstraint_GetMaxWidth(layoutConstrain);
-  auto min_width = OH_ArkUI_LayoutConstraint_GetMinWidth(layoutConstrain);
 
   auto max_height = OH_ArkUI_LayoutConstraint_GetMaxHeight(layoutConstrain);
-  auto min_height = OH_ArkUI_LayoutConstraint_GetMinHeight(layoutConstrain);
+
+  region_.reset();
+  if (!layout_ || !context_) return;
 
   auto childLayoutConstrain = OH_ArkUI_LayoutConstraint_Copy(layoutConstrain);
   OH_ArkUI_LayoutConstraint_SetMaxHeight(childLayoutConstrain, max_height);
@@ -146,27 +150,36 @@ void NativeTextNode::OnMeasure(ArkUI_NodeCustomEvent* event) {
   OH_ArkUI_LayoutConstraint_SetMinWidth(childLayoutConstrain, 0);
 
   for (auto& delegate : unmeasured_delegates_) {
-    auto node_handle = delegate->ark_ui_node_->GetHandle();
+    auto node_handle = delegate->ark_ui_node->GetHandle();
     nativeModule_->measureNode(node_handle, childLayoutConstrain);
     auto size = nativeModule_->getMeasuredSize(node_handle);
-    delegate->ascent_ = -size.height;
-    delegate->descent_ = 0;
-    delegate->width_ = size.width;
+    delegate->ascent = -size.height;
+    delegate->descent = 0;
+    delegate->width = size.width;
   }
-  context_->Reset();
-  region_ = std::make_unique<LayoutRegion>(
-      max_width, max_height, LayoutMode::kDefinite, LayoutMode::kDefinite);
-
+  textra_layout_region_options_t options{};
+  options.struct_size = sizeof(options);
+  options.width = max_width;
+  options.height = max_height;
+  options.width_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  options.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  textra_layout_region_t* region = nullptr;
+  if (textra_layout_region_create(&options, &region) != TEXTRA_STATUS_OK)
+    return;
+  region_.reset(region);
   for (auto& paragraph : paragraphs_list_) {
-    layout_->Layout(paragraph.get(), region_.get(), *context_);
-    context_->SetLayoutPosition(0, 0);
+    textra_text_context_reset(context_.get());
+    textra_layout_flow_t flow = TEXTRA_LAYOUT_FLOW_NORMAL;
+    if (textra_text_layout_layout(layout_.get(), paragraph.get(), region_.get(),
+                                  context_.get(), &flow) != TEXTRA_STATUS_OK)
+      return;
   }
 
   nativeModule_->setMeasuredSize(handle_, max_width, max_height);
 
   if (document_view_ != nullptr) {
-    document_view_->OnLayout(max_width, max_height, LayoutMode::kDefinite,
-                             LayoutMode::kDefinite);
+    document_view_->OnLayout(max_width, max_height, TEXTRA_LAYOUT_MODE_DEFINITE,
+                             TEXTRA_LAYOUT_MODE_DEFINITE);
   }
 }
 void NativeTextNode::OnLayout(ArkUI_NodeCustomEvent* event) {
@@ -174,11 +187,13 @@ void NativeTextNode::OnLayout(ArkUI_NodeCustomEvent* event) {
   // nativeModule_->setLayoutPosition(handle_, position.x, position.y);
 
   for (auto& delegate : unmeasured_delegates_) {
-    auto node_handle = delegate->ark_ui_node_->GetHandle();
-    auto result = nativeModule_->layoutNode(node_handle, delegate->GetXOffset(),
-                                            delegate->GetYOffset());
+    auto node_handle = delegate->ark_ui_node->GetHandle();
+    if (!delegate->resource) continue;
+    auto result =
+        nativeModule_->layoutNode(node_handle, delegate->resource->x_offset,
+                                  delegate->resource->y_offset);
     if (result != napi_ok) {
-      TTASSERT(false);
+      assert(false);
     }
   }
   unmeasured_delegates_.clear();
@@ -190,12 +205,24 @@ void NativeTextNode::OnDraw(ArkUI_NodeCustomEvent* event) {
   auto drawCanvas = reinterpret_cast<OH_Drawing_Canvas*>(
       OH_ArkUI_DrawContext_GetCanvas(drawContext));
   // Get the component size.
-  auto canvas = PlatformHelper::CreateCanvasHelper(drawCanvas);
-  if (document_view_ != nullptr) {
-    document_view_->OnDraw(*canvas);
+  if (!region_) return;
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_OHOS;
+  canvas.native_canvas = drawCanvas;
+  if (textra_native_canvas_callbacks_initialize(&canvas) != TEXTRA_STATUS_OK)
+    return;
+  if (document_view_) document_view_->OnDraw(canvas);
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = &canvas;
+  textra_layout_drawer_t* drawer = nullptr;
+  if (textra_layout_drawer_create(&options, &drawer) == TEXTRA_STATUS_OK) {
+    textra_layout_drawer_draw_region(drawer, region_.get());
+    textra_layout_drawer_destroy(drawer);
   }
-  LayoutDrawer drawer(canvas.get());
-  drawer.DrawLayoutPage(region_.get());
+  if (TEXTRA_CANVAS_CALLBACK(&canvas, destroy))
+    canvas.callbacks->destroy(canvas.userdata, canvas.native_canvas);
 }
 }  // namespace tttext
 }  // namespace ttoffice

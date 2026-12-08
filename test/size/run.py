@@ -24,7 +24,7 @@ from platform_build import checkout, cleanup, execute
 
 def windows_exports(tree):
     names = set()
-    for header in (tree / 'public/textra/capi').glob('*.h'):
+    for header in (tree / 'public/textra').glob('*.h'):
         text = re.sub(r'/\*.*?\*/|//[^\n]*', '', header.read_text(), flags=re.S)
         names.update(re.findall(r'TEXTRA_API\s+[^;{}]*?\b(textra_[a-z0-9_]+)\s*\(', text))
     if not names:

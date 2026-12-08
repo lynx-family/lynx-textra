@@ -3,7 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/tttext_context.h>
+#include "src/capi/textra_text_context_internal.h"
 
 #include "src/textlayout/layout_position.h"
 
@@ -14,41 +14,41 @@ namespace ttoffice {
 namespace tttext {
 
 /**
- * @brief Use friend relationship to access private functions of TTTextContext.
+ * @brief Use friend relationship to access private functions of textra_text_context_t.
  */
 class TTTextContextTest : public ::testing::Test {
  public:
   static std::pair<uint32_t, uint32_t> GetLayoutPosition(
-      TTTextContext& context) {
+      textra_text_context_t& context) {
     return context.GetLayoutPosition();
   }
-  static void Reset(TTTextContext& context) { context.Reset(); }
-  static void SetLayoutPosition(TTTextContext& context, uint32_t run_idx,
+  static void Reset(textra_text_context_t& context) { context.Reset(); }
+  static void SetLayoutPosition(textra_text_context_t& context, uint32_t run_idx,
                                 uint32_t char_idx_in_run) {
     context.SetLayoutPosition(run_idx, char_idx_in_run);
   }
-  static float GetLayoutBottom(TTTextContext& context) {
-    return context.GetLayoutBottom();
+  static float GetLayoutBottom(textra_text_context_t& context) {
+    return context.layout_bottom;
   }
-  static void SetLayoutBottom(TTTextContext& context, float layout_bottom) {
+  static void SetLayoutBottom(textra_text_context_t& context, float layout_bottom) {
     context.SetLayoutBottom(layout_bottom);
   }
 };
 
 TEST_F(TTTextContextTest, ConfigurationGettersAndSetters) {
-  TTTextContext context;
-  EXPECT_EQ(context.IsLastLineCanOverflow(), true);
-  EXPECT_EQ(context.IsSkipSpacingBeforeFirstLine(), false);
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+  EXPECT_EQ(context.features.values[0], true);
+  EXPECT_EQ(context.features.values[1], false);
 
   context.SetLastLineCanOverflow(false);
   context.SetSkipSpacingBeforeFirstLine(true);
 
-  EXPECT_EQ(context.IsLastLineCanOverflow(), false);
-  EXPECT_EQ(context.IsSkipSpacingBeforeFirstLine(), true);
+  EXPECT_EQ(context.features.values[0], false);
+  EXPECT_EQ(context.features.values[1], true);
 }
 
 TEST_F(TTTextContextTest, Reset) {
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
 
   const float new_layout_bottom = 20.f;
   TTTextContextTest::SetLayoutPosition(context, 5, 10);
@@ -66,7 +66,7 @@ TEST_F(TTTextContextTest, Reset) {
 }
 
 TEST_F(TTTextContextTest, ResetLayoutPosition) {
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto result = context.GetLayoutPosition();
   EXPECT_EQ(result.first, 0);
   EXPECT_EQ(result.second, 0);

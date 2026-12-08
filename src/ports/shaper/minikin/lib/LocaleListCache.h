@@ -20,9 +20,9 @@
 #include <mutex>
 #include <unordered_map>
 
-#include "lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
 
-#include "Locale.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
 
 namespace minikin {
 

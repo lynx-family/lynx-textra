@@ -2,24 +2,23 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
+#include "src/ports/shaper/minikin/font/font_manager.h"
 
-#include "font_manager.h"
-
-#include "font_helper.h"
-#include "shaper/minikin/lib/FontFamily.h"
+#include "src/ports/shaper/minikin/font/font_helper.h"
+#include "src/ports/shaper/minikin/lib/FontFamily.h"
 
 extern char* MAIN_FONT_PATH;
 
 namespace ttoffice {
 namespace tttext {
 
-std::shared_ptr<IFontManager> ttoffice::textlayout::IFontManager::RefDefault() {
+std::shared_ptr<FontManager> ttoffice::textlayout::FontManager::RefDefault() {
   static auto skity_font_manager = std::make_shared<FontManager>();
   return skity_font_manager;
 }
 
 FontManager::FontManager() {
-  typeface_ = ITypefaceHelper::MakeFromFile(MAIN_FONT_PATH);
+  typeface_ = Typeface::MakeFromFile(MAIN_FONT_PATH);
 }
 
 FontManager::~FontManager() = default;
@@ -47,8 +46,7 @@ std::shared_ptr<minikin::FontFamily> FontManager::makeFromFile(const char* path,
 }
 
 std::shared_ptr<minikin::FontFamily> FontManager::RegisterUniqueFont(
-    std::shared_ptr<ITypefaceHelper> typeface,
-    const minikin::FontStyle& style) {
+    std::shared_ptr<Typeface> typeface, const minikin::FontStyle& style) {
   auto minikinFont = std::make_shared<minikin::FontHelper>(typeface);
   std::vector<minikin::Font> fonts = {
       minikin::Font::Builder(minikinFont).setStyle(style).build()};

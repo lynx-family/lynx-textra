@@ -4,13 +4,14 @@
 
 #include "src/textlayout/paragraph_impl.h"
 
-#include <textra/run_delegate.h>
+#include "src/textlayout/backend_resources.h"
 
 #include <algorithm>
 #include <cstdint>
 #include <utility>
 #include <vector>
 
+#include "src/capi/textra_style_internal.h"
 #include "src/textlayout/internal/boundary_analyst.h"
 #include "src/textlayout/internal/justify_analyst.h"
 #include "src/textlayout/layout_position.h"
@@ -18,13 +19,13 @@
 #include "src/textlayout/run/object_run.h"
 #include "src/textlayout/shape_cache.h"
 #include "src/textlayout/single_line_paragraph_impl.h"
-#include "src/textlayout/style/paragraph_style_impl.h"
-#include "src/textlayout/style/style_impl.h"
+#include "src/textlayout/style/paragraph_style.h"
+#include "src/textlayout/style/style.h"
 #include "src/textlayout/tt_shaper.h"
 #include "src/textlayout/utils/float_comparison.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/u_8_string.h"
-#include "style/style_manager.h"
+#include "src/textlayout/style/style_manager.h"
 
 namespace ttoffice {
 namespace tttext {
@@ -42,7 +43,6 @@ std::unique_ptr<Paragraph> Paragraph::Create(ParagraphType type) {
 }
 ParagraphImpl::ParagraphImpl()
     : Paragraph(),
-      paragraph_style_wrapper_(&paragraph_style_),
       style_transformed_(false),
       formated_(false),
       style_manager_(std::make_unique<StyleManager>()),
@@ -52,8 +52,14 @@ ParagraphImpl::ParagraphImpl()
       shaper_(nullptr) {}
 ParagraphImpl::~ParagraphImpl() = default;
 void ParagraphImpl::SetParagraphStyle(const ParagraphStyle* paragraph_style) {
-  paragraph_style_ = paragraph_style->GetImpl();
-  style_manager_->SetParagraphStyle(GetDefaultStyleImpl());
+  SetCParagraphStyle(paragraph_style->GetCStyle());
+}
+textra_status_t ParagraphImpl::SetCParagraphStyle(
+    const textra_paragraph_style_t& style) {
+  const auto status = paragraph_style_.Assign(style);
+  if (status) return status;
+  style_manager_->SetParagraphStyle(GetDefaultStyleImpl().GetImpl());
+  return TEXTRA_STATUS_OK;
 }
 WriteDirection ParagraphImpl::ResolveWriteDirection(
     WriteDirection direction, const std::vector<uint8_t>& bidi_level) {
@@ -94,7 +100,7 @@ ParagraphHorizontalAlignment ParagraphImpl::ResolveHorizontalAlignment(
   return is_rtl ? ParagraphHorizontalAlignment::kLeft
                 : ParagraphHorizontalAlignment::kRight;
 }
-void ParagraphImpl::AddTextRun(const StyleImpl& style, const char* content,
+void ParagraphImpl::AddTextRun(const Style& style, const char* content,
                                uint32_t length, bool ghost_text) {
   if (length == 0) {
     LogUtil::W("textlayout AddTextRun discard content.empty()");
@@ -110,7 +116,7 @@ void ParagraphImpl::AddTextRun(const StyleImpl& style, const char* content,
     AppendValidatedTextRun(style, content, length);
   }
 }
-void ParagraphImpl::AppendValidatedTextRun(const StyleImpl& style,
+void ParagraphImpl::AppendValidatedTextRun(const Style& style,
                                            const char* content,
                                            uint32_t length) {
   auto start_char_pos = GetCharCount();
@@ -119,7 +125,7 @@ void ParagraphImpl::AppendValidatedTextRun(const StyleImpl& style,
   if (start_char_pos >= end_char_pos) {
     return;
   }
-  style_manager_->ApplyStyleInRange(style, start_char_pos,
+  style_manager_->ApplyStyleInRange(style.GetImpl(), start_char_pos,
                                     end_char_pos - start_char_pos);
   run_lst_.emplace_back(std::make_unique<BaseRun>(
       this, style, start_char_pos, end_char_pos, RunType::kTextRun));
@@ -134,10 +140,10 @@ void ParagraphImpl::AppendValidatedTextRun(const StyleImpl& style,
  * @param is_float unused
  * @param offset_y unused
  */
-void ParagraphImpl::AddShapeRun(const StyleImpl& style,
-                                std::shared_ptr<RunDelegate> shape,
+void ParagraphImpl::AddShapeRun(const Style& style, RunDelegateRef shape,
                                 bool need_placeholder, bool is_float,
                                 float offset_y) {
+  if (!shape) return;
   auto start_char_pos = GetCharCount();
   auto run = std::make_unique<ObjectRun>(
       this, std::move(shape), start_char_pos,
@@ -145,7 +151,7 @@ void ParagraphImpl::AddShapeRun(const StyleImpl& style,
                        : start_char_pos,
       RunType::kInlineObject);
   run->layout_style_ = style;
-  style_manager_->ApplyStyleInRange(style, start_char_pos, 1);
+  style_manager_->ApplyStyleInRange(style.GetImpl(), start_char_pos, 1);
   run_lst_.emplace_back(std::move(run));
 }
 bool ParagraphImpl::SplitRun(uint32_t idx, uint32_t char_pos_in_run) {
@@ -164,7 +170,8 @@ void ParagraphImpl::FormatRunList() {
   if (shaper_ == nullptr) return;
   auto u32_content = content_.ToUTF32();
   if (!formated_) {
-    style_manager_->SetParagraphStyle(paragraph_style_.GetDefaultStyleImpl());
+    style_manager_->SetParagraphStyle(
+        paragraph_style_.GetDefaultStyleImpl().GetImpl());
     FormatIndent();
     if (content_.Empty() && run_lst_.empty()) {
       AddTextRun(nullptr, "\n", 1);
@@ -173,7 +180,7 @@ void ParagraphImpl::FormatRunList() {
     TTASSERT(!content_.Empty() || !run_lst_.empty());
     boundary_analyst_ = std::make_unique<BoundaryAnalyst>(
         u32_content.data(), u32_content.length(),
-        paragraph_style_.line_break_strategy_, *style_manager_);
+        paragraph_style_.GetLineBreakStrategy(), *style_manager_);
     TTASSERT(u32_content.length() == GetCharCount());
 
     std::vector<bool> must_split_run_pos(GetCharCount(), false);
@@ -659,6 +666,11 @@ std::pair<uint32_t, uint32_t> ParagraphImpl::RefineGraphemeByGlyphs(
   return {cluster_start, cluster_end};
 }
 
+FontManager* ParagraphImpl::GetFontManager() const {
+  return shaper_ ? shaper_->GetFontCollection().GetDefaultFontManager()
+                 : nullptr;
+}
+
 void ParagraphImpl::QueryStyle(uint32_t char_idx, Style* style) {
   if (!style) return;
   for (const auto& run : run_lst_) {
@@ -668,21 +680,25 @@ void ParagraphImpl::QueryStyle(uint32_t char_idx, Style* style) {
     // Layout attributes belong to the appended run's snapshot; paint
     // attributes come from the current ranges, including edits and restores.
     const auto& layout = run->GetLayoutStyle();
-    result.font_descriptor_ = layout.font_descriptor_;
-    result.text_size_ = layout.text_size_;
-    result.text_scale_ = layout.text_scale_;
-    result.vertical_alignment_ = layout.vertical_alignment_;
-    result.word_spacing_ = layout.word_spacing_;
-    result.letter_spacing_ = layout.letter_spacing_;
+    result.ClearShapeStyle();
+    auto* previous_shape = result.GetImpl().shape_style;
+    result.GetImpl().shape_style = layout.GetImpl().shape_style;
+    RefShapeStyle(result.GetImpl().shape_style);
+    UnrefShapeStyle(previous_shape);
+    result.GetImpl().vertical_alignment = layout.GetImpl().vertical_alignment;
+    result.GetImpl().word_spacing = layout.GetImpl().word_spacing;
+    result.GetImpl().letter_spacing = layout.GetImpl().letter_spacing;
     constexpr AttrType layout_mask = (AttrType{1} << kLayoutAttrEnd) - 1;
-    result.flag_ = (result.flag_ & ~layout_mask) | (layout.flag_ & layout_mask);
+    result.GetImpl().flags = (result.GetImpl().flags & ~layout_mask) |
+                             (layout.GetImpl().flags & layout_mask);
     *style = result;
     return;
   }
   *style = Style();
 }
 
-RunDelegate* ParagraphImpl::GetRunDelegateForChar(uint32_t char_index) const {
+textra_run_delegate_t* ParagraphImpl::GetRunDelegateForChar(
+    uint32_t char_index) const {
   auto pos = CharPosToLayoutPosition(char_index);
   auto run = GetRun(pos.GetRunIdx());
   if (run == nullptr) return nullptr;
@@ -695,7 +711,8 @@ void ParagraphImpl::TransformLayoutStyleOnlyOnce() {
   if (style_transformed_) return;
   style_transformed_ = true;
   for (auto& run : run_lst_) {
-    shaper_->ProcessShapeStyleTransform(run->layout_style_);
+    shaper_->ProcessShapeStyleTransform(run->layout_style_.GetImpl());
+    run->layout_style_.ClearShapeStyle();
   }
 }
 

@@ -5,30 +5,28 @@
 #ifndef DEMOS_ANDROID_APP_SRC_MAIN_JNI_BUFFER_INPUT_STREAM_H_
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_BUFFER_INPUT_STREAM_H_
 
-#include <textra/macro.h>
-
 #include <cstdint>
 #include <memory>
 #include <string>
+
+#include "src/textlayout/macro.h"
 class BufferInputStream {
  public:
-  L_EXPORT BufferInputStream(const uint8_t* buff, size_t len,
-                             bool little_endian = false);
-  L_EXPORT ~BufferInputStream();
+  BufferInputStream(const uint8_t* buff, size_t len,
+                    bool little_endian = false);
+  ~BufferInputStream();
 
  public:
-  int32_t L_EXPORT ReadInt() { return ReadInt32(); }
+  int32_t ReadInt() { return ReadInt32(); }
   int8_t ReadInt8();
-  L_EXPORT int32_t ReadInt32();
+  int32_t ReadInt32();
   int64_t ReadInt64();
-  L_EXPORT float ReadFloat();
+  float ReadFloat();
   double ReadDouble();
-  L_EXPORT bool ReadBool();
+  bool ReadBool();
   const char* ReadString();
-  L_EXPORT std::string ReadStdString();
-  bool L_EXPORT Empty() {
-    return ((size_t)(current_ - buffer_) >= buffer_len_);
-  }
+  std::string ReadStdString();
+  bool Empty() { return ((size_t)(current_ - buffer_) >= buffer_len_); }
   void SetEndian(bool is_little) { little_endian_ = is_little; }
   bool IsLittleEndian() const { return little_endian_; }
 

@@ -5,13 +5,13 @@
 #ifndef SRC_TEXTLAYOUT_SINGLE_LINE_PARAGRAPH_IMPL_H_
 #define SRC_TEXTLAYOUT_SINGLE_LINE_PARAGRAPH_IMPL_H_
 
-#include <textra/paragraph.h>
-
 #include <memory>
 #include <string>
 #include <utility>
 
-#include "src/textlayout/style/style_impl.h"
+#include "src/capi/textra_style_internal.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/style.h"
 #include "src/textlayout/tt_shaper.h"
 
 namespace ttoffice {
@@ -19,7 +19,7 @@ namespace tttext {
 class BoundaryAnalyst;
 // One text/style snapshot and its shaped result. Never creates ParagraphImpl,
 // runs or line data, and never retains a shaper. Boundary analysis is lazy.
-class L_HIDDEN SingleLineParagraphImpl final : public Paragraph {
+class SingleLineParagraphImpl final : public Paragraph {
  public:
   SingleLineParagraphImpl();
   ~SingleLineParagraphImpl() override;
@@ -36,10 +36,11 @@ class L_HIDDEN SingleLineParagraphImpl final : public Paragraph {
   void SetParagraphStyle(const ParagraphStyle* style) override;
   void AddTextRun(const Style* style, const char* text,
                   uint32_t length) override;
-  void AddShapeRun(const Style* style, std::shared_ptr<RunDelegate> shape,
+  using Paragraph::AddGhostShapeRun;
+  using Paragraph::AddShapeRun;
+  void AddShapeRun(const Style* style, RunDelegateRef shape,
                    bool is_float) override;
-  void AddGhostShapeRun(const Style* style,
-                        std::shared_ptr<RunDelegate> shape) override;
+  void AddGhostShapeRun(const Style* style, RunDelegateRef shape) override;
   void ApplyStyleInRange(const Style& style, uint32_t start,
                          uint32_t length) const override;
   void SaveStyle() override;
@@ -54,8 +55,8 @@ class L_HIDDEN SingleLineParagraphImpl final : public Paragraph {
   bool HasUnsupportedOperations() const { return unsupported_; }
   void Invalidate() const;
 
-  StyleImpl style;
-  StyleImpl input_style;
+  Style style;
+  Style input_style;
   std::u32string text;
   mutable std::shared_ptr<const ShapeResult> shaped;
   mutable float width = 0;

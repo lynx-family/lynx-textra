@@ -6,7 +6,7 @@
 #define SRC_PORTS_NATIVE_JAVA_TTTEXT_JNI_PROXY_H_
 
 #include <jni.h>
-#include <textra/macro.h>
+#include "src/textlayout/macro.h"
 
 #include <memory>
 #include <string>
@@ -24,7 +24,7 @@ class TTTextJNIProxy {
 
  public:
   void Initial();
-  std::shared_ptr<JavaFontManager> GetDefaultFontManager();
+  std::shared_ptr<JavaFontManagerState> GetDefaultFontManager();
 
  public:
   static TTTextJNIProxy& GetInstance();
@@ -42,7 +42,7 @@ class TTTextJNIProxy {
   static std::string SystemDefaultFamilyName();
 
  private:
-  std::shared_ptr<JavaFontManager> font_manager_;
+  std::shared_ptr<JavaFontManagerState> font_manager_;
 
  public:
   static JavaVM* java_vm_;

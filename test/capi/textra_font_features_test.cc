@@ -3,21 +3,24 @@
 // LICENSE file in the root directory of this source tree.
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreText/CoreText.h>
-#include <textra/capi/textra.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/style.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include <textra/textra.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
 #include <vector>
+
+#include "src/capi/textra_text_context_internal.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/style/style.h"
+#include "src/textlayout/text_layout.h"
+#include "test/capi/canvas_operations_test_support.h"
 
 #define CHECK(condition)                                                   \
   do {                                                                     \
@@ -54,21 +57,24 @@ Output RenderCpp(tt::TextLayout& layout, tt::RenderingBackend backend,
                  bool single) {
   Output out;
   auto target = MakeCanvas(out);
-  auto canvas = tt::PlatformHelper::CreateCanvasHelper(backend, target);
+  auto canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(static_cast<textra_rendering_backend_t>(backend),
+                           target, nullptr),
+      DestroyPlatformCanvas);
   CHECK(canvas);
-  tt::FontDescriptor descriptor;
-  descriptor.platform_font_ = reinterpret_cast<uintptr_t>(font);
-  for (const auto& f : features)
-    descriptor.font_feature_settings_.push_back(
-        {{f.tag[0], f.tag[1], f.tag[2], f.tag[3]}, f.value});
+  tt::FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  descriptor.platform_font = reinterpret_cast<uintptr_t>(font);
+  OK(textra_font_descriptor_set_font_features(
+      &descriptor, features.data(), static_cast<uint32_t>(features.size())));
   tt::Style style;
   style.SetFontDescriptor(descriptor);
+  OK(textra_font_descriptor_reset(&descriptor));
   style.SetTextSize(32);
-  style.SetForegroundColor(tt::TTColor{0xff203040});
+  style.SetForegroundColor(textra_color_t{0xff203040});
   auto paragraph = tt::Paragraph::Create(single ? tt::ParagraphType::kSingleLine
                                                 : tt::ParagraphType::kGeneral);
   paragraph->AddTextRun(&style, kText, sizeof(kText) - 1);
-  tt::TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   tt::LayoutDrawer drawer(canvas.get());
   if (single) {
     CHECK(layout.LayoutSingleLine(paragraph.get(), context));
@@ -119,6 +125,7 @@ Output RenderC(textra_text_layout_t* layout, textra_rendering_backend_t backend,
   OK(textra_text_context_create(&context));
   textra_canvas_options_t co{sizeof(co), backend, 0, target};
   textra_layout_drawer_options_t draw{sizeof(draw), &co};
+  OK(InitializeTestCanvas(draw.canvas));
   OK(textra_layout_drawer_create(&draw, &drawer));
   if (single) {
     OK(textra_text_layout_layout_single_line(layout, paragraph, context));
@@ -182,8 +189,9 @@ int main() {
   uint32_t comparisons = 0;
   for (auto backend : {tt::RenderingBackend::kMacOS,
                        tt::RenderingBackend::kMacOSSelfRendering}) {
-    auto manager = tt::PlatformHelper::CreateFontManager(backend);
-    tt::FontmgrCollection fonts(manager);
+    auto manager = ttoffice::tttext::AdoptFontManager(CreatePlatformFontManager(
+        static_cast<textra_rendering_backend_t>(backend), nullptr));
+    tt::FontmgrCollection fonts(std::move(manager));
     tt::TextLayout cpp(&fonts, backend);
     textra_text_layout_options_t options{};
     options.struct_size = sizeof(options);

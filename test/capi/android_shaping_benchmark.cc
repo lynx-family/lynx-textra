@@ -4,9 +4,6 @@
 // can be measured. Not compiled into the production library or its C ABI.
 
 #include <jni.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
 
 #include <algorithm>
 #include <chrono>
@@ -17,6 +14,10 @@
 #include <vector>
 
 #include "src/capi/textra_internal.h"
+#include "src/capi/textra_text_context_internal.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 #include "src/textlayout/tt_shaper.h"
 
 namespace {
@@ -31,10 +32,10 @@ struct Case {
   bool rtl = false;
 };
 struct Slot {
-  FontManagerRef manager;
+  FontManagerOwner manager{nullptr, textra_font_manager_destroy};
   std::unique_ptr<FontmgrCollection> fonts;
   std::unique_ptr<TTShaper> shaper;
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   double setup = 0;
   bool Create(bool use_capi, bool rounded) {
     auto start = Clock::now();
@@ -43,12 +44,14 @@ struct Slot {
       options.struct_size = sizeof(options);
       // Match the manager factory used by C layout initialization; measure
       // shaping without constructing a second TextLayout.
-      manager = PlatformHelper::CreateFontManager(options);
+      manager = ttoffice::tttext::AdoptFontManager(
+          CreatePlatformFontManager(GetDefaultRenderingBackend(), &options));
     } else {
-      manager = PlatformHelper::CreateFontManager();
+      manager = ttoffice::tttext::AdoptFontManager(
+          CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
     }
     if (!manager) return false;
-    fonts = std::make_unique<FontmgrCollection>(manager);
+    fonts = std::make_unique<FontmgrCollection>(std::move(manager));
     shaper = TTShaper::CreateShaper(fonts.get(), RenderingBackend::kAndroid);
     if (!shaper) return false;
     context.SetAndroidMetricsRound(rounded);
@@ -64,7 +67,7 @@ struct Sample {
 };
 Sample Measure(Slot& slot, const Case& input, int count, int mode,
                bool inspect = true) {
-  ShapeStyle style(FontDescriptor{}, 24);
+  ShapeStyle style(DefaultFontDescriptor(), 24);
   const uint32_t length = static_cast<uint32_t>(input.text.size());
   const ShapeKey key(input.text.data(), length, &style, input.rtl,
                      RenderingBackend::kAndroid);
@@ -89,9 +92,10 @@ Sample Measure(Slot& slot, const Case& input, int count, int mode,
       sample.glyphs = result->GlyphCount();
       for (uint32_t g = 0; g < sample.glyphs; ++g)
         sample.advance += result->Advances(g)[0];
-      const auto& metrics = result->Font(0)->GetFontInfo(24);
-      sample.ascent = metrics.GetAscent();
-      sample.descent = metrics.GetDescent();
+      const auto& metrics = textra_font_metrics_t(
+          *textra_font_get_metrics(GetFontAtSize(result->Font(0), 24).get()));
+      sample.ascent = metrics.ascent;
+      sample.descent = metrics.descent;
     }
     auto cleanup = Clock::now();
     result.reset();
@@ -289,7 +293,7 @@ Java_com_lynx_textra_demo_CapiDemoActivity_nativeFontPolicyTest(JNIEnv* env,
     auto shape = [&](Slot& slot, const char32_t* text, uint32_t length,
                      float size, bool rounded) {
       slot.context.SetAndroidMetricsRound(rounded);
-      ShapeStyle style(FontDescriptor{}, size);
+      ShapeStyle style(DefaultFontDescriptor(), size);
       return slot.shaper->ShapeText(text, length, &style, false);
     };
     auto same = [](const std::shared_ptr<ShapeResult>& a,
@@ -299,10 +303,12 @@ Java_com_lynx_textra_demo_CapiDemoActivity_nativeFontPolicyTest(JNIEnv* env,
         if (a->Glyphs(i) != b->Glyphs(i) ||
             std::abs(a->Advances(i)[0] - b->Advances(i)[0]) > 0.001f)
           return false;
-        auto& x = a->Font(i)->GetFontInfo(size);
-        auto& y = b->Font(i)->GetFontInfo(size);
-        if (std::abs(x.GetAscent() - y.GetAscent()) > 0.001f ||
-            std::abs(x.GetDescent() - y.GetDescent()) > 0.001f)
+        const auto& x = textra_font_metrics_t(
+            *textra_font_get_metrics(GetFontAtSize(a->Font(i), size).get()));
+        const auto& y = textra_font_metrics_t(
+            *textra_font_get_metrics(GetFontAtSize(b->Font(i), size).get()));
+        if (std::abs(x.ascent - y.ascent) > 0.001f ||
+            std::abs(x.descent - y.descent) > 0.001f)
           return false;
       }
       return true;
@@ -348,11 +354,10 @@ Java_com_lynx_textra_demo_CapiDemoActivity_nativeFontPolicyTest(JNIEnv* env,
     textra_typeface_options_t fo{sizeof(fo), TEXTRA_RENDERING_BACKEND_ANDROID,
                                  0, font};
     if (!status) status = textra_font_descriptor_set_typeface(descriptor, &fo);
-    bool imported =
-        !status && descriptor && descriptor->impl.platform_font_ != 0;
+    bool imported = !status && descriptor && descriptor->platform_font != 0;
     record("native_typeface_import", imported);
     if (imported) {
-      ShapeStyle explicit_style(descriptor->impl, 24);
+      ShapeStyle explicit_style(*descriptor, 24);
       auto shaped =
           capi.shaper->ShapeText(U"native", 6, &explicit_style, false);
       record("native_typeface_shaping", shaped && shaped->GlyphCount() == 6);

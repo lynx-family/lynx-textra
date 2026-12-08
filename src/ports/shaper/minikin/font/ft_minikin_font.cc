@@ -19,7 +19,7 @@
 #include <fcntl.h>
 #include <ft2build.h>
 
-#include "ft_minikin_font.h"
+#include "src/ports/shaper/minikin/font/ft_minikin_font.h"
 //#include <log/log.h>
 #include <sys/mman.h>
 #include <sys/stat.h>

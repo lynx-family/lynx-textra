@@ -2,9 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/layout_region.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include <fstream>
 #include <iostream>
@@ -81,17 +81,17 @@ int main(int argc, char* argv[]) {
                        skity::AlphaType::kPremul_AlphaType,
                        skity::ColorType::kRGBA);
 
-  std::unique_ptr<skity::Canvas> canvas =
+  std::shared_ptr<skity::Canvas> canvas =
       skity::Canvas::MakeSoftwareCanvas(&bitmap);
   canvas->DrawColor(skity::Color_WHITE);
-  SkityCanvasHelper canvas_helper(canvas.get());
+  auto canvas_helper = CreateSkityCanvas(canvas.get());
 
   // Draw layout page
-  TestUtils::DrawLayoutRegionOnCanvas(canvas_helper, *region);
+  TestUtils::DrawLayoutRegionOnCanvas(*canvas_helper, *region);
 
   // Draw line rectangle
   if (debug_settings.draw_line_rectangle_) {
-    TestUtils::DrawLineRectOnCanvas(canvas_helper, *region);
+    TestUtils::DrawLineRectOnCanvas(*canvas_helper, *region);
   }
 
   // Save as PNG file

@@ -4,8 +4,14 @@
 
 #include <gtest/gtest.h>
 #include <textra/platform/skity/skity_canvas_helper.h>
+#include <textra/platform/skity/skity_typeface_helper.h>
 
 #include <skity/graphic/bitmap.hpp>
+#include <skity/render/canvas.hpp>
+#include <skity/text/typeface.hpp>
+
+#include "src/textlayout/backend_resources.h"
+#include "test/capi/backend_operations_test_support.h"
 
 using namespace ttoffice::tttext;
 
@@ -15,60 +21,68 @@ class GradientSkityTest : public testing::Test {
   GradientSkityTest()
       : bitmap_(160, 100),
         canvas_(skity::Canvas::MakeSoftwareCanvas(&bitmap_)),
-        helper_(canvas_.get()),
-        painter_(helper_.CreatePainter()) {
+        helper_(CreateSkityCanvas(canvas_.get())),
+        painter_(std::make_unique<textra_paint_t>()) {
     canvas_->DrawColor(0);
     gradient_.linear.angle = 90;
-    gradient_.stops = {{TTColor::RED, 0}, {TTColor::BLUE, 1}};
-    painter_->SetFillColor(TTColor::WHITE);
+    gradient_.stops = {{TEXTRA_COLOR_RED, 0}, {TEXTRA_COLOR_BLUE, 1}};
+    painter_->SetFillColor(TEXTRA_COLOR_WHITE);
   }
   void Fill() {
-    painter_->SetFillGradient(std::make_shared<const ResolvedGradient>(
-        gradient_.Resolve({0, 0, 160, 100})));
-    helper_.DrawRect(0, 0, 160, 100, painter_.get());
+    painter_->SetFillGradient(gradient_.Resolve({0, 0, 160, 100}));
+    ttoffice::tttext::TestCanvasDrawRect(helper_.get(), 0, 0, 160, 100,
+                                         painter_.get());
     canvas_->Flush();
   }
-  TTColor Pixel(uint32_t x, uint32_t y) { return bitmap_.GetPixel(x, y); }
+  textra_color_t Pixel(uint32_t x, uint32_t y) {
+    return bitmap_.GetPixel(x, y);
+  }
   skity::Bitmap bitmap_;
-  std::unique_ptr<skity::Canvas> canvas_;
-  SkityCanvasHelper helper_;
-  std::unique_ptr<Painter> painter_;
+  std::shared_ptr<skity::Canvas> canvas_;
+  CanvasOwner helper_{nullptr, DestroyPlatformCanvas};
+  std::unique_ptr<textra_paint_t> painter_;
   Gradient gradient_;
 };
 }  // namespace
 
 TEST_F(GradientSkityTest, LinearAndFollowingSolidDoNotShareShader) {
   Fill();
-  EXPECT_GT(Pixel(20, 50).GetRed(), Pixel(20, 50).GetBlue());
-  EXPECT_GT(Pixel(140, 50).GetBlue(), Pixel(140, 50).GetRed());
+  EXPECT_GT(textra_color_get_red(Pixel(20, 50)),
+            textra_color_get_blue(Pixel(20, 50)));
+  EXPECT_GT(textra_color_get_blue(Pixel(140, 50)),
+            textra_color_get_red(Pixel(140, 50)));
   painter_->SetFillGradient(nullptr);
-  painter_->SetFillColor(TTColor::GREEN);
-  helper_.DrawRect(0, 0, 40, 100, painter_.get());
+  painter_->SetFillColor(TEXTRA_COLOR_GREEN);
+  ttoffice::tttext::TestCanvasDrawRect(helper_.get(), 0, 0, 40, 100,
+                                       painter_.get());
   canvas_->Flush();
-  EXPECT_EQ(Pixel(20, 50), TTColor::GREEN);
+  EXPECT_EQ(Pixel(20, 50), TEXTRA_COLOR_GREEN);
 }
 
 TEST_F(GradientSkityTest, RectFillAndSolidStrokeUseIndependentPaints) {
-  painter_->SetFillGradient(std::make_shared<const ResolvedGradient>(
-      gradient_.Resolve({0, 0, 160, 100})));
-  painter_->SetStrokeColor(TTColor::GREEN);
+  painter_->SetFillGradient(gradient_.Resolve({0, 0, 160, 100}));
+  painter_->SetStrokeColor(TEXTRA_COLOR_GREEN);
   painter_->SetStrokeWidth(4);
-  helper_.DrawRect(10, 10, 150, 90, painter_.get());
+  ttoffice::tttext::TestCanvasDrawRect(helper_.get(), 10, 10, 150, 90,
+                                       painter_.get());
   canvas_->Flush();
-  EXPECT_EQ(Pixel(10, 50), TTColor::GREEN);
-  EXPECT_GT(Pixel(20, 50).GetRed(), Pixel(20, 50).GetBlue());
-  EXPECT_GT(Pixel(140, 50).GetBlue(), Pixel(140, 50).GetRed());
+  EXPECT_EQ(Pixel(10, 50), TEXTRA_COLOR_GREEN);
+  EXPECT_GT(textra_color_get_red(Pixel(20, 50)),
+            textra_color_get_blue(Pixel(20, 50)));
+  EXPECT_GT(textra_color_get_blue(Pixel(140, 50)),
+            textra_color_get_red(Pixel(140, 50)));
 }
 
 TEST_F(GradientSkityTest, FillGradientDoesNotAffectLineStroke) {
-  painter_->SetFillGradient(std::make_shared<const ResolvedGradient>(
-      gradient_.Resolve({0, 0, 160, 100})));
+  painter_->SetFillGradient(gradient_.Resolve({0, 0, 160, 100}));
   painter_->SetStrokeWidth(4);
-  for (uint32_t color : {TTColor::GREEN, 0x8000ff00u, TTColor::UNDEFINED}) {
+  for (uint32_t color :
+       {TEXTRA_COLOR_GREEN, 0x8000ff00u, TEXTRA_COLOR_TRANSPARENT}) {
     SCOPED_TRACE(color);
     canvas_->Clear(0);
     painter_->SetStrokeColor(color);
-    helper_.DrawLine(10, 50, 150, 50, painter_.get());
+    ttoffice::tttext::TestCanvasDrawLine(helper_.get(), 10, 50, 150, 50,
+                                         painter_.get());
     canvas_->Flush();
     EXPECT_EQ(Pixel(20, 50), color);
     EXPECT_EQ(Pixel(140, 50), color);
@@ -79,30 +93,50 @@ TEST_F(GradientSkityTest, CustomNativePaintKeepsPriority) {
   auto font = skity::Typeface::MakeFromFile(
       FONT_ROOT "Inter/Inter-VariableFont_opsz,wght.ttf");
   ASSERT_TRUE(font);
-  skity::textlayout::SkityTypefaceHelper typeface(font);
+  auto typeface = skity::textlayout::CreateSkityTypeface(font);
   uint16_t glyph = font->UnicharToGlyph('H');
   float x = 0, y = 0;
   painter_->SetTextSize(64);
-  painter_->SetStrokeColor(TTColor::GREEN);
+  painter_->SetStrokeColor(TEXTRA_COLOR_GREEN);
   painter_->SetStrokeWidth(4);
-  painter_->SetShadowList({{TTColor::GREEN, {0, 10}, 2}});
-  auto fill = std::make_shared<const ResolvedGradient>(
-      gradient_.Resolve({0, 0, 160, 100}));
-  auto* painter = static_cast<SkityPainter*>(painter_.get());
-  for (auto style : {skity::Paint::kFill_Style, skity::Paint::kStroke_Style}) {
+  painter_->SetShadowList({{TEXTRA_COLOR_GREEN, {0, 10}, 2}});
+  auto fill = gradient_.Resolve({0, 0, 160, 100});
+  auto* painter = painter_.get();
+  auto custom_canvas = CreateSkityCanvas(canvas_.get());
+  for (auto style : {SKITY_PAINT_STYLE_FILL, SKITY_PAINT_STYLE_STROKE}) {
     SCOPED_TRACE(style);
     for (bool shader : {false, true}) {
       SCOPED_TRACE(shader);
-      painter->platform_painter_ = std::make_unique<skity::Paint>();
-      painter->platform_painter_->SetColor(TTColor::BLUE);
-      painter->platform_painter_->SetStyle(style);
-      painter->platform_painter_->SetStrokeWidth(3);
-      if (shader)
-        painter->platform_painter_->SetShader(MakeSkityGradient(*fill));
+      auto native_paint = skity_paint_create();
+      ASSERT_NE(native_paint, nullptr);
+      textra_host_paint_options_t options{};
+      options.struct_size = sizeof(options);
+      options.paint = native_paint;
+      options.destroy = [](void*, void* p) {
+        skity_paint_destroy(static_cast<skity_paint>(p));
+      };
+      textra_host_paint_t* host = nullptr;
+      ASSERT_EQ(textra_host_paint_create(&options, &host), TEXTRA_STATUS_OK);
+      std::unique_ptr<textra_host_paint_t, decltype(&textra_host_paint_destroy)>
+          owner(host, textra_host_paint_destroy);
+      textra_paint_set_host_paint(painter, host);
+      skity_paint_set_color(native_paint, TEXTRA_COLOR_BLUE);
+      skity_paint_set_style(native_paint, style);
+      skity_paint_set_stroke_width(native_paint, 3);
+      if (shader) {
+        skity_point points[]{{{{0, 0, 0, 1}}}, {{{160, 0, 0, 1}}}};
+        skity_color4f colors[]{{1, 0, 0, 1}, {0, 0, 1, 1}};
+        float positions[]{0, 1};
+        auto effect = skity_shader_create_linear(points, colors, positions, 2,
+                                                 SKITY_TILE_MODE_CLAMP, 0);
+        skity_paint_set_shader(native_paint, effect);
+        skity_shader_destroy(effect);
+      }
       painter->SetFillGradient(nullptr);
       canvas_->Clear(0);
-      helper_.DrawGlyphs(&typeface, 1, &glyph, nullptr, 0, 15, 75, &x, &y,
-                         painter);
+      ttoffice::tttext::TestCanvasDrawGlyphs(custom_canvas.get(),
+                                             typeface.get(), 1, &glyph, nullptr,
+                                             0, 15, 75, &x, &y, painter);
       canvas_->Flush();
       auto* pixels = bitmap_.GetPixelAddr();
       const auto size = bitmap_.RowBytes() * bitmap_.Height();
@@ -111,11 +145,12 @@ TEST_F(GradientSkityTest, CustomNativePaintKeepsPriority) {
                               [](uint8_t value) { return value != 0; }));
       painter->SetFillGradient(fill);
       canvas_->Clear(0);
-      helper_.DrawGlyphs(&typeface, 1, &glyph, nullptr, 0, 15, 75, &x, &y,
-                         painter);
+      ttoffice::tttext::TestCanvasDrawGlyphs(custom_canvas.get(),
+                                             typeface.get(), 1, &glyph, nullptr,
+                                             0, 15, 75, &x, &y, painter);
       canvas_->Flush();
       EXPECT_TRUE(std::equal(reference.begin(), reference.end(), pixels));
-      EXPECT_EQ(painter->platform_painter_->GetStyle(), style);
+      EXPECT_EQ(skity_paint_get_style(native_paint), style);
     }
   }
 }
@@ -126,9 +161,9 @@ TEST_F(GradientSkityTest, RadialUsesEllipseMatrix) {
   gradient_.radial.radius_x = {60, GradientUnit::kLength};
   gradient_.radial.radius_y = {30, GradientUnit::kLength};
   Fill();
-  EXPECT_GT(Pixel(80, 50).GetRed(), 230);
-  EXPECT_GT(Pixel(139, 50).GetBlue(), 230);
-  EXPECT_GT(Pixel(80, 79).GetBlue(), 230);
+  EXPECT_GT(textra_color_get_red(Pixel(80, 50)), 230);
+  EXPECT_GT(textra_color_get_blue(Pixel(139, 50)), 230);
+  EXPECT_GT(textra_color_get_blue(Pixel(80, 79)), 230);
 }
 
 TEST_F(GradientSkityTest, RadialUsesNativeMinimumRadius) {
@@ -140,8 +175,8 @@ TEST_F(GradientSkityTest, RadialUsesNativeMinimumRadius) {
     gradient_.radial.radius_y = {radius, GradientUnit::kLength};
     canvas_->DrawColor(0);
     Fill();
-    EXPECT_NEAR(Pixel(80, 50).GetRed(), 128, 3);
-    EXPECT_NEAR(Pixel(80, 50).GetBlue(), 128, 3);
+    EXPECT_NEAR(textra_color_get_red(Pixel(80, 50)), 128, 3);
+    EXPECT_NEAR(textra_color_get_blue(Pixel(80, 50)), 128, 3);
   }
 }
 
@@ -150,9 +185,11 @@ TEST_F(GradientSkityTest, ConicUsesTopOriginAndStopAlpha) {
   gradient_.stops[0].color = 0x80ff0000;
   gradient_.stops[1].color = 0x800000ff;
   Fill();
-  EXPECT_GT(Pixel(81, 15).GetRed(), Pixel(81, 15).GetBlue());
-  EXPECT_GT(Pixel(30, 50).GetBlue(), Pixel(30, 50).GetRed());
-  EXPECT_NEAR(Pixel(81, 15).GetAlpha(), 128, 1);
+  EXPECT_GT(textra_color_get_red(Pixel(81, 15)),
+            textra_color_get_blue(Pixel(81, 15)));
+  EXPECT_GT(textra_color_get_blue(Pixel(30, 50)),
+            textra_color_get_red(Pixel(30, 50)));
+  EXPECT_NEAR(textra_color_get_alpha(Pixel(81, 15)), 128, 1);
 }
 
 TEST_F(GradientSkityTest, ConicInterpolatesColorBeforeApplyingAlpha) {
@@ -160,33 +197,33 @@ TEST_F(GradientSkityTest, ConicInterpolatesColorBeforeApplyingAlpha) {
   gradient_.stops[0].color = 0x40ff0000;
   Fill();
   auto color = Pixel(80, 80);
-  EXPECT_NEAR(color.GetRed(), color.GetBlue(), 3);
-  EXPECT_NEAR(color.GetAlpha(), 160, 2);
+  EXPECT_NEAR(textra_color_get_red(color), textra_color_get_blue(color), 3);
+  EXPECT_NEAR(textra_color_get_alpha(color), 160, 2);
 }
 
 TEST_F(GradientSkityTest, GlyphOriginDoesNotMoveGradientAndStrokeStaysSolid) {
   auto font = skity::Typeface::MakeFromFile(
       FONT_ROOT "Inter/Inter-VariableFont_opsz,wght.ttf");
   ASSERT_TRUE(font);
-  skity::textlayout::SkityTypefaceHelper typeface(font);
+  auto typeface = skity::textlayout::CreateSkityTypeface(font);
   uint16_t glyphs[2]{font->UnicharToGlyph('H'), font->UnicharToGlyph('H')};
   float x[2]{0, 90}, y[2]{0, 0};
   painter_->SetTextSize(64);
-  painter_->SetStrokeColor(TTColor::GREEN);
+  painter_->SetStrokeColor(TEXTRA_COLOR_GREEN);
   painter_->SetStrokeWidth(2);
-  painter_->SetFillGradient(std::make_shared<const ResolvedGradient>(
-      gradient_.Resolve({0, 0, 160, 100})));
-  helper_.DrawGlyphs(&typeface, 2, glyphs, nullptr, 0, 15, 75, x, y,
-                     painter_.get());
+  painter_->SetFillGradient(gradient_.Resolve({0, 0, 160, 100}));
+  ttoffice::tttext::TestCanvasDrawGlyphs(helper_.get(), typeface.get(), 2,
+                                         glyphs, nullptr, 0, 15, 75, x, y,
+                                         painter_.get());
   canvas_->Flush();
   int red = 0, blue = 0, green = 0;
   for (uint32_t y = 0; y < 100; ++y) {
     for (uint32_t x = 0; x < 160; ++x) {
       const auto c = Pixel(x, y);
-      if (c.GetAlpha() < 128) continue;
-      if (c.GetRed() > c.GetBlue() + 30) ++red;
-      if (c.GetBlue() > c.GetRed() + 30) ++blue;
-      if (c.GetGreen() > 200) ++green;
+      if (textra_color_get_alpha(c) < 128) continue;
+      if (textra_color_get_red(c) > textra_color_get_blue(c) + 30) ++red;
+      if (textra_color_get_blue(c) > textra_color_get_red(c) + 30) ++blue;
+      if (textra_color_get_green(c) > 200) ++green;
     }
   }
   EXPECT_GT(red, 100);

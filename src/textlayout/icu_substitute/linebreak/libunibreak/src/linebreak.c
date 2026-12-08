@@ -52,8 +52,8 @@
 #include <assert.h>
 #include <stddef.h>
 #include <string.h>
-#include "linebreak.h"
-#include "linebreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/linebreakdef.h"
 
 /**
  * Special value used internally to indicate an undefined break result.

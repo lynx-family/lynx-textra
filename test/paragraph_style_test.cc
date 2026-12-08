@@ -3,10 +3,10 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/layout_drawer.h>
-#include <textra/run_delegate.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
+#include "src/capi/textra_text_context_internal.h"
 
 #include "test_src.h"
 #include "test_utils.h"
@@ -47,7 +47,7 @@ TEST(ParagraphStyleTest, LineGapTest) {
 TEST(ParagraphStyleTest, LineHeightTest1) {
   auto paragraph = TestUtils::GenerateDefaultParagraphTestCase();
   paragraph->GetParagraphStyle().SetLineHeightInPxAtLeast(30);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto layout_page =
       std::make_unique<LayoutRegion>(CANVAS_WIDTH, CANVAS_HEIGHT);
   TextLayout layout(TestUtils::getRealShaper());

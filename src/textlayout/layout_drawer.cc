@@ -2,23 +2,28 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/layout_drawer.h>
+#include "src/textlayout/layout_drawer.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <optional>
+
+#include "src/capi/textra_internal.h"
+#include "src/capi/textra_paint_internal.h"
 
 // #include "block_region.h"
-#include <textra/i_canvas_helper.h>
-#include <textra/layout_region.h>
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/style/style.h"
 
+#include "src/capi/textra_style_internal.h"
 #include "src/textlayout/internal/line_range.h"
 #include "src/textlayout/internal/run_range.h"
 #include "src/textlayout/layout_measurer.h"
 #include "src/textlayout/run/ghost_run.h"
 #include "src/textlayout/run/object_run.h"
 #include "src/textlayout/single_line_paragraph_impl.h"
-#include "src/textlayout/style/style_impl.h"
 #include "src/textlayout/style/style_manager.h"
 #include "src/textlayout/text_line_impl.h"
 #include "src/textlayout/utils/tt_rectf.h"
@@ -31,7 +36,18 @@ constexpr float kUnderlineDefaultStrokeWidth = 1.f;
 }  // namespace
 namespace ttoffice {
 namespace tttext {
-LayoutDrawer::LayoutDrawer(ICanvasHelper* canvas)
+namespace {
+void PrepareDrawingPaint(textra_paint_t* paint, const textra_font_t& font,
+                         const textra_font_style_t& requested_style,
+                         const textra_style_t& style) {
+  paint->fake_bold |=
+      TypefaceNeedsFakeBold(font.typeface, &requested_style) || style.bold;
+  paint->fake_italic |=
+      TypefaceNeedsFakeItalic(font.typeface, &requested_style) || style.italic;
+}
+}  // namespace
+
+LayoutDrawer::LayoutDrawer(Canvas* canvas)
     : canvas_(canvas), listener_(LayoutDrawerListener::GetInstance()) {}
 LayoutDrawer::~LayoutDrawer() = default;
 void LayoutDrawer::DrawLayoutPage(LayoutRegion* layout_page) {
@@ -42,10 +58,17 @@ void LayoutDrawer::DrawLayoutPage(LayoutRegion* layout_page) {
 #if defined(DRAW_AUXILIARY_LINE)
   auto width = layout_page->GetLayoutedWidth();
   auto height = layout_page->GetLayoutedHeight();
-  auto painter = canvas_->CreatePainter();
-  painter->SetStrokeColor(TTColor::BLACK);
-  painter->SetStrokeWidth(3);
-  canvas_->DrawRect(0, 0, width, height, painter.get());
+  textra_paint_t* raw_painter = nullptr;
+  if (textra_canvas_create_paint(canvas_, &raw_painter) != TEXTRA_STATUS_OK)
+    return;
+  PaintOwner painter(raw_painter, textra_paint_destroy);
+  textra_paint_set_stroke_color(painter.get(), TEXTRA_COLOR_BLACK);
+  textra_paint_set_stroke_width(painter.get(), 3);
+  if ((!textra_capi::operation || !textra_capi::operation->error) &&
+      TEXTRA_CANVAS_CALLBACK(canvas_, draw_rect)) {
+    textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_rect)(
+        canvas_->native_canvas, 0, 0, width, height, painter.get()));
+  }
 #endif
 }
 bool LayoutDrawer::DrawSingleLine(const Paragraph& paragraph, float x,
@@ -55,8 +78,7 @@ bool LayoutDrawer::DrawSingleLine(const Paragraph& paragraph, float x,
   const auto& result = static_cast<const SingleLineParagraphImpl&>(paragraph);
   if (!result.shaped) return false;
   const auto& shaped = *result.shaped;
-  const auto& style = result.style;
-  HostPaintScope host_paint(style.GetHostForegroundPaint().get());
+  const auto& style = result.style.GetImpl();
   const auto count = shaped.GlyphCount();
   // Scratch coordinates are never shared with the immutable result: Android
   // canvas helpers are allowed to modify them. Short lines allocate no arrays.
@@ -83,52 +105,60 @@ bool LayoutDrawer::DrawSingleLine(const Paragraph& paragraph, float x,
     pos_y[i] = shaped.Positions(i)[1];
     pos_x[i] = advance < 0 ? advance_x - advance : advance_x;
     if (advance >= 0) advance_x += advance;
-    if (FloatsLarger(advance, 0)) advance_x += style.GetLetterSpacing();
+    if (FloatsLarger(advance, 0)) advance_x += style.letter_spacing;
   }
-  auto painter = canvas_->CreatePainter();
-  if (!painter) return false;
-  const auto& descriptor = style.GetFontDescriptor();
-  if (!descriptor.font_family_list_.empty())
-    painter->SetFontFamily(descriptor.font_family_list_.front());
-  painter->SetTextSize(style.GetScaledTextSize());
-  painter->SetFillColor(style.GetForegroundColor());
-  if (style.GetForegroundGradient()) {
-    painter->SetFillGradient(style.GetForegroundGradient());
-    painter->SetFillColor(TTColor::WHITE);
+  textra_status_t paint_status = TEXTRA_STATUS_OK;
+  textra_paint_t* raw_painter = nullptr;
+  paint_status = textra_canvas_create_paint(canvas_, &raw_painter);
+  PaintOwner painter(raw_painter, textra_paint_destroy);
+  if (paint_status != TEXTRA_STATUS_OK) return false;
+  const auto& descriptor = style.shape_style->font_descriptor;
+  if (!(descriptor.family_count == 0))
+    textra_paint_set_font_family(
+        painter.get(), descriptor.families[0].name,
+        static_cast<uint32_t>(descriptor.families[0].length));
+  textra_paint_set_fill_color(
+      painter.get(), static_cast<textra_color_t>(style.foreground_color));
+  if (style.foreground_gradient) {
+    textra_paint_set_fill_gradient(painter.get(), style.foreground_gradient);
+    textra_paint_set_fill_color(painter.get(), TEXTRA_COLOR_WHITE);
   }
-  painter->SetBold(style.GetBold());
-  painter->SetItalic(style.GetItalic());
-  painter->SetStrokeColor(style.GetTextStrokeColor());
-  painter->SetStrokeWidth(style.GetTextStrokeWidth());
-  painter->SetShadowList(style.GetTextShadowList());
-  painter->SetTextSkew(style.GetTextSkew());
-  const auto& desired = descriptor.font_style_;
+  if (style.flags & Style::TextStrokeStyleFlag)
+    textra_paint_set_stroke_color(
+        painter.get(), static_cast<textra_color_t>(style.text_stroke));
+  textra_paint_set_stroke_width(
+      painter.get(), static_cast<uint16_t>(style.text_stroke >> 32) / 10.f);
+  textra_paint_set_shadows(painter.get(), style.shadows, style.shadow_count);
+  textra_paint_set_text_skew(painter.get(), style.text_skew);
   for (uint32_t start = 0; start < count;) {
     auto end = start + 1;
     const auto& font = shaped.Font(start);
-    while (end < count && shaped.Font(end) == font) ++end;
+    while (end < count &&
+           (shaped.Font(end).get() == font.get() ||
+            textra_font_equal(shaped.Font(end).get(), font.get())))
+      ++end;
     const auto next = end;
-    const auto bold = painter->IsBold();
-    const auto italic = painter->IsItalic();
-    if (desired != font->FontStyle()) {
-      const auto weight = desired.GetWeight();
-      painter->SetBold(
-          weight >= FontStyle::kSemiBold_Weight &&
-          static_cast<int32_t>(weight) -
-                  static_cast<int32_t>(font->FontStyle().GetWeight()) >=
-              200);
-      painter->SetItalic(desired.GetSlant() == FontStyle::kItalic_Slant &&
-                         font->FontStyle().GetSlant() !=
-                             FontStyle::kItalic_Slant);
-    }
     while (end > start && glyphs[end - 1] == 0) --end;
     if (end > start) {
-      canvas_->DrawGlyphs(font.get(), end - start, glyphs + start, nullptr, 0,
-                          x, y + result.baseline + style.GetBaselineOffset(),
-                          pos_x + start, pos_y + start, painter.get());
+      if ((!textra_capi::operation || !textra_capi::operation->error) &&
+          TEXTRA_CANVAS_CALLBACK(canvas_, draw_glyphs)) {
+        auto drawing_paint = *painter;
+        if (style.foreground_paint) drawing_paint.host = style.foreground_paint;
+
+        if (!font) {
+          textra_capi::Fail(TEXTRA_STATUS_UNSUPPORTED);
+        } else {
+          PrepareDrawingPaint(&drawing_paint, *font,
+                              style.shape_style->font_descriptor.font_style,
+                              style);
+          textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_glyphs)(
+              canvas_->native_canvas, font.get(), end - start, glyphs + start,
+              TEXTRA_WRITE_DIRECTION_LTR, x,
+              y + result.baseline + style.baseline_offset, pos_x + start,
+              pos_y + start, &drawing_paint));
+        }
+      }
     }
-    painter->SetBold(bold);
-    painter->SetItalic(italic);
     start = next;
   }
   return true;
@@ -170,14 +200,25 @@ void LayoutDrawer::DrawTextLine(TextLine* i_line, uint32_t char_start_in_line,
   }
   DrawLineDecoration(line, char_start_in_para, char_end_in_para);
 #ifdef DRAW_AUXILIARY_LINE
-  auto painter = canvas_->CreatePainter();
-  painter->SetStrokeWidth(2);
-  painter->SetStrokeColor(TTColor::BLUE);
+  textra_paint_t* raw_painter = nullptr;
+  if (textra_canvas_create_paint(canvas_, &raw_painter) != TEXTRA_STATUS_OK)
+    return;
+  PaintOwner painter(raw_painter, textra_paint_destroy);
+  textra_paint_set_stroke_width(painter.get(), 2);
+  textra_paint_set_stroke_color(painter.get(), TEXTRA_COLOR_BLUE);
   auto oy = line->GetLineTop();
-  canvas_->DrawLine(0, oy + line->GetContentTop(), 100,
-                    oy + line->GetContentTop(), painter.get());
-  canvas_->DrawLine(0, oy + line->GetContentBottom(), 100,
-                    oy + line->GetContentBottom(), painter.get());
+  if ((!textra_capi::operation || !textra_capi::operation->error) &&
+      TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)) {
+    textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)(
+        canvas_->native_canvas, 0, oy + line->GetContentTop(), 100,
+        oy + line->GetContentTop(), painter.get()));
+  }
+  if ((!textra_capi::operation || !textra_capi::operation->error) &&
+      TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)) {
+    textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)(
+        canvas_->native_canvas, 0, oy + line->GetContentBottom(), 100,
+        oy + line->GetContentBottom(), painter.get()));
+  }
 #endif
 }
 /**
@@ -198,20 +239,29 @@ void LayoutDrawer::DrawLineBackground(TextLine* i_line,
     style_manager->GetStyleRange(
         &range, start_char,
         Style::BackgroundColorFlag | Style::BackgroundPainterFlag);
-    if ((range.GetStyle().GetBackgroundColor() & 0xFF000000) != 0 ||
-        range.GetStyle().GetBackgroundPainter() != nullptr) {
+    const auto& style = range.GetStyle().GetImpl();
+    if ((style.background_color & 0xFF000000) != 0 ||
+        style.background_painter != nullptr) {
       auto end_char = std::min(range.GetRange().GetEnd(), char_end_in_para);
       auto rects = line->GetCharRangeBounds(start_char, end_char, false);
-      auto& style = range.GetStyle();
-      auto default_painter = canvas_->CreatePainter();
-      auto painter = style.GetBackgroundPainter();
+      textra_paint_t* raw_default_painter = nullptr;
+      if (textra_canvas_create_paint(canvas_, &raw_default_painter) !=
+          TEXTRA_STATUS_OK)
+        return;
+      PaintOwner default_painter(raw_default_painter, textra_paint_destroy);
+      auto painter = style.background_painter;
       if (painter == nullptr) {
         painter = default_painter.get();
-        painter->SetFillColor(style.GetBackgroundColor());
+        textra_paint_set_fill_color(
+            painter, static_cast<textra_color_t>(style.background_color));
       }
       for (auto& rect : rects) {
-        canvas_->DrawRect(rect.GetLeft(), line->GetLineTop(), rect.GetRight(),
-                          line->GetLineBottom(), painter);
+        if ((!textra_capi::operation || !textra_capi::operation->error) &&
+            TEXTRA_CANVAS_CALLBACK(canvas_, draw_rect)) {
+          textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_rect)(
+              canvas_->native_canvas, rect.GetLeft(), line->GetLineTop(),
+              rect.GetRight(), line->GetLineBottom(), painter));
+        }
       }
     }
     start_char = range.GetRange().GetEnd();
@@ -230,11 +280,13 @@ void LayoutDrawer::DrawLineDecoration(TextLine* i_line,
   while (start_char < char_end_in_para) {
     style_manager->GetStyleRange(&range, start_char, Style::DecorationFlag);
     auto end_char = std::min(range.GetRange().GetEnd(), char_end_in_para);
-    auto& decorate_style = range.GetStyle();
-    auto& default_text_style = line->GetParagraph()->GetDefaultStyleImpl();
-    if (decorate_style.GetDecorationType() != DecorationType::kNone) {
+    const auto& decorate_style = range.GetStyle().GetImpl();
+    if (static_cast<DecorationType>(decorate_style.decoration_type) !=
+        DecorationType::kNone) {
+      const auto& default_text_style =
+          line->GetParagraph()->GetDefaultStyleImpl().GetImpl();
       rects = line->GetCharRangeBounds(start_char, end_char, false);
-      switch (decorate_style.GetDecorationType()) {
+      switch (static_cast<DecorationType>(decorate_style.decoration_type)) {
         case DecorationType::kNone:
           TTASSERT(false);
           break;
@@ -252,26 +304,32 @@ void LayoutDrawer::DrawLineDecoration(TextLine* i_line,
           line_y = (line->GetLineTop() + line->GetLineBottom()) / 2;
           break;
       }
-      auto painter = canvas_->CreatePainter();
-      painter->SetFillColor(decorate_style.GetDecorationColor());
-      painter->SetStrokeColor(decorate_style.GetDecorationColor());
-      painter->SetCap(Cap::kRound_Cap);
-      auto stroke_width = painter->GetStrokeWidth();
-      switch (decorate_style.GetDecorationStyle()) {
+      textra_paint_t* raw_painter = nullptr;
+      if (textra_canvas_create_paint(canvas_, &raw_painter) != TEXTRA_STATUS_OK)
+        return;
+      PaintOwner painter(raw_painter, textra_paint_destroy);
+      textra_paint_set_fill_color(painter.get(),
+                                  decorate_style.decoration_color);
+      textra_paint_set_stroke_color(painter.get(),
+                                    decorate_style.decoration_color);
+      textra_paint_set_cap(painter.get(),
+                           static_cast<textra_paint_cap_t>(TEXTRA_PAINT_CAP_ROUND));
+      auto stroke_width = painter->stroke_width;
+      switch (static_cast<LineType>(decorate_style.decoration_style)) {
         case LineType::kSolid: {
           float draw_stroke_width =
-              default_text_style.GetTextSize() *
-              default_text_style.GetTextScale() / 14.f *
-              decorate_style.GetDecorationThicknessMultiplier();
-          painter->SetStrokeWidth(draw_stroke_width);
+              default_text_style.shape_style->text_size *
+              default_text_style.shape_style->text_scale / 14.f *
+              decorate_style.decoration_thickness_multiplier;
+          textra_paint_set_stroke_width(painter.get(), draw_stroke_width);
           line_y -= draw_stroke_width / 2;
           break;
         }
         case LineType::kDashed: {
           float draw_stroke_width =
               kUnderlineDefaultStrokeWidth *
-              decorate_style.GetDecorationThicknessMultiplier();
-          painter->SetStrokeWidth(draw_stroke_width);
+              decorate_style.decoration_thickness_multiplier;
+          textra_paint_set_stroke_width(painter.get(), draw_stroke_width);
           line_y -= draw_stroke_width / 2;
           break;
         }
@@ -279,25 +337,29 @@ void LayoutDrawer::DrawLineDecoration(TextLine* i_line,
           break;
       }
       for (auto& rect : rects) {
-        switch (decorate_style.GetDecorationStyle()) {
+        switch (static_cast<LineType>(decorate_style.decoration_style)) {
           case LineType::kSolid: {
-            canvas_->DrawLine(rect.GetLeft(), line_y, rect.GetRight(), line_y,
-                              painter.get());
+            if ((!textra_capi::operation || !textra_capi::operation->error) &&
+                TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)) {
+              textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)(
+                  canvas_->native_canvas, rect.GetLeft(), line_y,
+                  rect.GetRight(), line_y, painter.get()));
+            }
             break;
           }
           case LineType::kDashed: {
-            const float dash_len = decorate_style.GetDecorationElementLength();
+            const float dash_len = decorate_style.decoration_element_length;
             if (!std::isfinite(dash_len) || dash_len <= 0.f) {
               break;
             }
-            float side_margin_limit = decorate_style.GetDecorationSideMargin();
+            float side_margin_limit = decorate_style.decoration_side_margin;
             if (!std::isfinite(side_margin_limit) || side_margin_limit < 0.f) {
               side_margin_limit = 0.f;
             }
             const float side_margin = std::clamp(
                 ((rect.GetWidth() - dash_len) / 2), 0.f, side_margin_limit);
             const float total_len = rect.GetWidth() - 2 * side_margin;
-            float gap_len = decorate_style.GetDecorationGapLength();
+            float gap_len = decorate_style.decoration_gap_length;
             if (!std::isfinite(gap_len) || gap_len < 0.f) {
               gap_len = 0.f;
             }
@@ -313,7 +375,12 @@ void LayoutDrawer::DrawLineDecoration(TextLine* i_line,
                   rect.GetLeft() + side_margin + i * (dash_len + gap_len);
               const float x_end =
                   std::min(x_start + dash_len, rect.GetRight() - side_margin);
-              canvas_->DrawLine(x_start, line_y, x_end, line_y, painter.get());
+              if ((!textra_capi::operation || !textra_capi::operation->error) &&
+                  TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)) {
+                textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)(
+                    canvas_->native_canvas, x_start, line_y, x_end, line_y,
+                    painter.get()));
+              }
             }
             break;
           }
@@ -321,7 +388,7 @@ void LayoutDrawer::DrawLineDecoration(TextLine* i_line,
             break;
         }
       }
-      painter->SetStrokeWidth(stroke_width);
+      textra_paint_set_stroke_width(painter.get(), stroke_width);
     }
     start_char = range.GetRange().GetEnd();
   }
@@ -345,7 +412,9 @@ void LayoutDrawer::DrawDrawerPiece(const TextLine* line,
                         run_range->GetXOffset() +
                             run_range->GetWidthInRange(0, char_end_in_piece),
                         line->GetLineBottom());
-    auto v_align = run->GetLayoutStyle().GetVerticalAlignment();
+    const auto& layout_style = run->GetLayoutStyle().GetImpl();
+    const auto v_align = static_cast<CharacterVerticalAlignment>(
+        layout_style.vertical_alignment);
     if (v_align == CharacterVerticalAlignment::kSubScript ||
         v_align == CharacterVerticalAlignment::kSuperScript) {
       background_rect.SetTop(y + metrics.GetMaxAscent());
@@ -381,7 +450,7 @@ void LayoutDrawer::DrawDrawerPiece(const TextLine* line,
         char_x_pos += adv;
       }
       if (FloatsLarger(adv, 0)) {
-        char_x_pos += run->GetLayoutStyle().GetLetterSpacing();
+        char_x_pos += layout_style.letter_spacing;
       }
     }
     auto draw_glyph_offset =
@@ -403,8 +472,20 @@ void LayoutDrawer::DrawDrawerPiece(const TextLine* line,
   if (run->GetType() == RunType::kInlineObject) {
     auto y_offset = run_range->GetYOffsetInLine();
     auto y = line->GetLineTop() + y_offset;
-    run->GetRunDelegate()->Draw(canvas_, run_range->GetXOffset(),
-                                y + metrics.GetMaxAscent());
+    auto* delegate = run->GetRunDelegate();
+    if (!(!textra_capi::operation || !textra_capi::operation->error)) return;
+    if (!delegate || !delegate->callbacks.draw) {
+      textra_capi::Fail(TEXTRA_STATUS_UNSUPPORTED);
+      return;
+    }
+    auto* operation = textra_capi::operation;
+    auto* previous = operation ? operation->delegate_canvas : nullptr;
+    if (operation) operation->delegate_canvas = canvas_;
+    auto status = delegate->callbacks.draw(delegate->userdata, canvas_,
+                                           run_range->GetXOffset(),
+                                           y + metrics.GetMaxAscent());
+    if (operation) operation->delegate_canvas = previous;
+    textra_capi::Fail(status);
   }
 }
 float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
@@ -413,62 +494,79 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
                                 float* background_rect) const {
   auto piece_start = start_char_in_run;
   auto char_end_pos = end_char_in_run;
-  auto& layout_style = run->GetLayoutStyle();
+  const auto& layout_style = run->GetLayoutStyle().GetImpl();
   const auto* paragraph = run->GetParagraph();
   StyleManager* style_manager = nullptr;
   if (paragraph != nullptr) {
     style_manager = paragraph->style_manager_.get();
   }
+  constexpr auto kDrawingStyleFlags =
+      Style::ForegroundColorFlag | Style::ForegroundGradientFlag |
+      Style::ForegroundPainterFlag | Style::HostForegroundPaintFlag |
+      Style::BaselineOffsetFlag | Style::TextStrokeStyleFlag |
+      Style::TextShadowListFlag | Style::TextSkewFlag | Style::BoldFlag |
+      Style::ItalicFlag;
   while (piece_start < char_end_pos) {
-    const StyleImpl* style = nullptr;
-    auto default_painter = canvas_->CreatePainter();
-    Painter* painter = nullptr;
+    const textra_style_t* style = nullptr;
+    textra_paint_t* raw_default_painter = nullptr;
+    if (textra_canvas_create_paint(canvas_, &raw_default_painter) !=
+        TEXTRA_STATUS_OK)
+      return x;
+    PaintOwner default_painter(raw_default_painter, textra_paint_destroy);
+    textra_paint_t* painter = nullptr;
     auto piece_end = char_end_pos;
-    StyleRange style_range;
+    std::optional<StyleRange> style_range;
+    textra_style_t default_style;
     if (style_manager != nullptr && run->GetType() != RunType::kGhostRun) {
-      style_manager->GetStyleRange(
-          &style_range, run->GetStartCharPos() + piece_start,
-          Style::ForegroundColorFlag | Style::ForegroundGradientFlag |
-              Style::ForegroundPainterFlag | Style::HostForegroundPaintFlag |
-              Style::BaselineOffsetFlag | Style::TextStrokeStyleFlag |
-              Style::TextShadowListFlag | Style::TextSkewFlag);
-      piece_end = std::min(char_end_pos, style_range.GetRange().GetEnd() -
-                                             run->GetStartCharPos());
-      style = &style_range.GetStyle();
-      painter = style->GetForegroundPainter();
+      const auto* defaults =
+          style_manager->GetDefaultStyleIfUnstyled(kDrawingStyleFlags);
+      if (defaults && !defaults->foreground_gradient &&
+          !defaults->foreground_paint && !defaults->shadows &&
+          !defaults->foreground_painter) {
+        // Snapshot scalars across callbacks. Resource-bearing styles retain
+        // the existing owned range snapshot below.
+        default_style = *defaults;
+        style = &default_style;
+      } else {
+        style_range.emplace();
+        style_manager->GetStyleRange(&*style_range,
+                                     run->GetStartCharPos() + piece_start,
+                                     kDrawingStyleFlags);
+        piece_end = std::min(char_end_pos, style_range->GetRange().GetEnd() -
+                                               run->GetStartCharPos());
+        style = &style_range->GetStyle().GetImpl();
+      }
+      painter = style->foreground_painter;
     } else {
-      style = &run->GetLayoutStyle();
+      style = &layout_style;
     }
-    HostPaintScope host_paint(style->GetHostForegroundPaint().get());
     if (painter == nullptr) {
       painter = default_painter.get();
-      auto& fd = layout_style.GetFontDescriptor();
-      if (!fd.font_family_list_.empty()) {
-        painter->SetFontFamily(fd.font_family_list_[0]);
+      auto& fd = layout_style.shape_style->font_descriptor;
+      if (!(fd.family_count == 0)) {
+        textra_paint_set_font_family(
+            painter, fd.families[0].name,
+            static_cast<uint32_t>(fd.families[0].length));
       }
-      painter->SetTextSize(layout_style.GetScaledTextSize());
-      painter->SetFillColor(style->GetForegroundColor());
-      if (style->HasStyleAttribute(Style::ForegroundGradientFlag) &&
-          style->GetForegroundGradient()) {
-        painter->SetFillGradient(style->GetForegroundGradient());
-        painter->SetFillColor(TTColor::WHITE);
+      textra_paint_set_fill_color(
+          painter, static_cast<textra_color_t>(style->foreground_color));
+      if ((style->flags & Style::ForegroundGradientFlag) &&
+          style->foreground_gradient) {
+        textra_paint_set_fill_gradient(painter, style->foreground_gradient);
+        textra_paint_set_fill_color(painter, TEXTRA_COLOR_WHITE);
       }
-      painter->SetBold(layout_style.GetBold());
-      painter->SetItalic(layout_style.GetItalic());
-      painter->SetStrokeColor(style->GetTextStrokeColor());
-      painter->SetStrokeWidth(style->GetTextStrokeWidth());
-      if (!style->GetTextShadowList().empty())
-        painter->SetShadowList(style->GetTextShadowList());
-    } else {
-      // prefer text size in style object
-      if (layout_style.HasStyleAttribute(Style::TextSizeFlag)) {
-        painter->SetTextSize(layout_style.GetScaledTextSize());
-      } else if (layout_style.HasStyleAttribute(Style::TextScaleFlag)) {
-        painter->SetTextSize(painter->GetTextSize() *
-                             layout_style.GetTextScale());
+      if (style->flags & Style::TextStrokeStyleFlag)
+        textra_paint_set_stroke_color(
+            painter, static_cast<textra_color_t>(style->text_stroke));
+      else
+        textra_paint_clear_stroke_color(painter);
+      textra_paint_set_stroke_width(
+          painter, static_cast<uint16_t>(style->text_stroke >> 32) / 10.f);
+      if (style->shadow_count) {
+        textra_paint_set_shadows(painter, style->shadows, style->shadow_count);
       }
     }
-    painter->SetTextSkew(style->GetTextSkew());
+    textra_paint_set_text_skew(painter, style->text_skew);
     auto& result = run->shape_result_;
     auto glyph_start = result.CharToGlyph(piece_start);
     auto glyph_end = result.CharToGlyph(piece_end);
@@ -478,10 +576,9 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
         piece_end++;
       }
     } else {
-      const auto piece_y = y + style->GetBaselineOffset();
+      const auto piece_y = y + style->baseline_offset;
       std::vector<uint16_t> glyphs(glyph_count);
-      std::vector<const ITypefaceHelper*> fonts(glyph_count);
-      std::vector<float> advance(glyph_count);
+      std::vector<const textra_font_t*> fonts(glyph_count);
       uint32_t prev_start = 0;
       uint32_t prev_glyph_id = run->IsRtl() ? glyph_count - 1 : 0;
       for (uint32_t k = 0; k < glyph_count; k++) {
@@ -489,19 +586,20 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
             glyph_start + (run->IsRtl() ? glyph_count - k - 1 : k);
         glyphs[k] = result.Glyphs(invert_glyph_id);
         fonts[k] = result.Font(invert_glyph_id).get();
-        if (k > 0 && fonts[k] != fonts[k - 1]) {
+        if (k > 0 && fonts[k] != fonts[k - 1] &&
+            !textra_font_equal(fonts[k], fonts[k - 1])) {
           DrawGlyphsOrText(run, glyphs.data() + prev_start, k - prev_start,
-                           prev_glyph_id + glyph_start, fonts[prev_start], x,
-                           piece_y, pos_x + prev_start, pos_y + prev_start,
-                           painter);
+                           result.Font(prev_glyph_id + glyph_start), x, piece_y,
+                           pos_x + prev_start, pos_y + prev_start, painter,
+                           *style);
           prev_start = k;
           prev_glyph_id = invert_glyph_id - glyph_start;
         }
       }
       DrawGlyphsOrText(run, glyphs.data() + prev_start,
-                       glyph_count - prev_start, prev_glyph_id + glyph_start,
-                       fonts[prev_start], x, piece_y, pos_x + prev_start,
-                       pos_y + prev_start, painter);
+                       glyph_count - prev_start,
+                       result.Font(prev_glyph_id + glyph_start), x, piece_y,
+                       pos_x + prev_start, pos_y + prev_start, painter, *style);
     }
     piece_start = piece_end;
     pos_x += glyph_count;
@@ -511,44 +609,55 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
 }
 
 void LayoutDrawer::DrawGlyphsOrText(const BaseRun* run, uint16_t* glyphs,
-                                    uint32_t glyph_count,
-                                    uint32_t glyph_start_index,
-                                    const ITypefaceHelper* font, float ox,
-                                    float oy, float* pos_x, float* pos_y,
-                                    Painter* p) const {
+                                    uint32_t glyph_count, const FontRef& font,
+                                    float ox, float oy, float* pos_x,
+                                    float* pos_y, textra_paint_t* p,
+                                    const textra_style_t& style) const {
   if (glyph_count == 0) return;
-  auto desired_font_style =
-      run->GetShapeStyle().GetFontDescriptor().font_style_;
-  auto orig_bold = p->IsBold();
-  auto orig_italic = p->IsItalic();
-  if (desired_font_style != font->FontStyle()) {
-    auto wantedWeight = desired_font_style.GetWeight();
-    const bool fakeBold =
-        wantedWeight >= FontStyle::kSemiBold_Weight &&
-        (int32_t)wantedWeight - (int32_t)font->FontStyle().GetWeight() >= 200;
-    auto need_italic =
-        desired_font_style.GetSlant() == FontStyle::kItalic_Slant;
-    const bool fakeItalic =
-        need_italic && font->FontStyle().GetSlant() != FontStyle::kItalic_Slant;
-    p->SetBold(fakeBold);
-    p->SetItalic(fakeItalic);
-  }
   while (glyph_count > 0 && glyphs[glyph_count - 1] == 0) glyph_count--;
   /* tricky rtl implemention */
-  canvas_->DrawGlyphs(font, glyph_count, glyphs, nullptr, run->IsRtl() ? 1 : 0,
-                      ox, oy, pos_x, pos_y, p);
-  p->SetBold(orig_bold);
-  p->SetItalic(orig_italic);
+  if ((!textra_capi::operation || !textra_capi::operation->error) &&
+      TEXTRA_CANVAS_CALLBACK(canvas_, draw_glyphs)) {
+    auto drawing_paint = *p;
+    if (style.foreground_paint) drawing_paint.host = style.foreground_paint;
+
+    if (!font) {
+      textra_capi::Fail(TEXTRA_STATUS_UNSUPPORTED);
+    } else {
+      PrepareDrawingPaint(&drawing_paint, *font,
+                          run->GetLayoutStyle()
+                              .GetImpl()
+                              .shape_style->font_descriptor.font_style,
+                          style);
+      textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_glyphs)(
+          canvas_->native_canvas, font.get(), glyph_count, glyphs,
+          run->IsRtl() ? TEXTRA_WRITE_DIRECTION_RTL
+                       : TEXTRA_WRITE_DIRECTION_LTR,
+          ox, oy, pos_x, pos_y, &drawing_paint));
+    }
+  }
 #if defined(DRAW_AUXILIARY_LINE)
-  auto painter = canvas_->CreatePainter();
-  painter->SetStrokeColor(TTColor::RED);
-  painter->SetStrokeWidth(1);
-  canvas_->DrawLine(ox, oy, ox + pos_x[glyph_count - 1], oy, painter.get());
-  painter->SetStrokeColor(TTColor::BLUE);
+  textra_paint_t* raw_painter = nullptr;
+  if (textra_canvas_create_paint(canvas_, &raw_painter) != TEXTRA_STATUS_OK)
+    return;
+  PaintOwner painter(raw_painter, textra_paint_destroy);
+  textra_paint_set_stroke_color(painter.get(), TEXTRA_COLOR_RED);
+  textra_paint_set_stroke_width(painter.get(), 1);
+  if ((!textra_capi::operation || !textra_capi::operation->error) &&
+      TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)) {
+    textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_line)(
+        canvas_->native_canvas, ox, oy, ox + pos_x[glyph_count - 1], oy,
+        painter.get()));
+  }
+  textra_paint_set_stroke_color(painter.get(), TEXTRA_COLOR_BLUE);
   auto metrics = run->GetMetrics();
-  canvas_->DrawRect(ox, oy + metrics.GetMaxAscent(),
-                    ox + pos_x[glyph_count - 1], oy + metrics.GetMaxDescent(),
-                    painter.get());
+  if ((!textra_capi::operation || !textra_capi::operation->error) &&
+      TEXTRA_CANVAS_CALLBACK(canvas_, draw_rect)) {
+    textra_capi::Fail(TEXTRA_CANVAS_CALLBACK(canvas_, draw_rect)(
+        canvas_->native_canvas, ox, oy + metrics.GetMaxAscent(),
+        ox + pos_x[glyph_count - 1], oy + metrics.GetMaxDescent(),
+        painter.get()));
+  }
 #endif
 }
 }  // namespace tttext

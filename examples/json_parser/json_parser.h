@@ -5,10 +5,10 @@
 #ifndef EXAMPLES_JSON_PARSER_JSON_PARSER_H_
 #define EXAMPLES_JSON_PARSER_JSON_PARSER_H_
 
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
 
 #include <memory>
 #include <string>
@@ -30,7 +30,7 @@ struct ModifyHAlignParams {
 struct JsonDocumentContent {
   std::vector<std::unique_ptr<Paragraph>> paragraphs_;
   std::vector<std::unique_ptr<LayoutRegion>> layout_regions_;
-  std::unique_ptr<TTTextContext> tttext_context_;
+  std::unique_ptr<textra_text_context_t> tttext_context_;
   std::vector<ModifyHAlignParams> modify_align_params_;
   DebugSettings debug_settings_;
 };

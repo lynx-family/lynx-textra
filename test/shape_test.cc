@@ -3,9 +3,9 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/layout_drawer.h>
-#include <textra/run_delegate.h>
-#include <textra/text_layout.h>
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 
 #include "src/textlayout/paragraph_impl.h"
 #include "test_src.h"
@@ -15,14 +15,14 @@ TEST(ShapeTest, SmallShapeTest) {
   float width = 500;
   float height = 1000;
   ParagraphImpl paragraph;
-  Style default_rpr;
+  ttoffice::tttext::Style default_rpr;
   default_rpr.SetTextSize(24);
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
   paragraph.AddTextRun(&default_rpr, "一二三");
   auto small_shape = std::make_unique<TestShape>(100, 50);
   paragraph.AddShapeRun({}, std::move(small_shape), true);
   paragraph.AddTextRun(&default_rpr, "四五六");
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto layout_page = std::make_unique<LayoutRegion>(width, height);
   TextLayout layout(TestUtils::getRealShaper());
   layout.Layout(&paragraph, layout_page.get(), context);
@@ -34,14 +34,14 @@ TEST(ShapeTest, LargeShapeTest) {
   float width = 500;
   float height = 1000;
   ParagraphImpl paragraph;
-  Style default_rpr;
+  ttoffice::tttext::Style default_rpr;
   default_rpr.SetTextSize(24);
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
   paragraph.AddTextRun(&default_rpr, "一二三");
   auto large_shape = std::make_unique<TestShape>(600, 300);
   paragraph.AddShapeRun({}, std::move(large_shape), true);
   paragraph.AddTextRun(&default_rpr, "四五六");
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto layout_page = std::make_unique<LayoutRegion>(width, height);
   TextLayout layout(TestUtils::getRealShaper());
   layout.Layout(&paragraph, layout_page.get(), context);

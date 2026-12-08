@@ -120,7 +120,6 @@ function(init_target target)
             ${TEXTLAYOUT_DIRECTORY}/include/skia
             ${TEXTLAYOUT_DIRECTORY}/include/skia/include
             ${TEXTLAYOUT_DIRECTORY}/include/freetype/include
-            ${TEXTLAYOUT_DIRECTORY}/public/textra/platform/skity/
             ${TEXTLAYOUT_DIRECTORY}/thirdparty/glfw-3.3.7/include
             )
     target_link_libraries(${target} PUBLIC

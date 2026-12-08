@@ -20,10 +20,10 @@
 #include <map>
 #include <mutex>
 
-#include "lib/Hyphenator.h"
-#include "lib/Macros.h"
+#include "src/ports/shaper/minikin/lib/Hyphenator.h"
+#include "src/ports/shaper/minikin/lib/Macros.h"
 
-#include "Locale.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
 
 namespace minikin {
 

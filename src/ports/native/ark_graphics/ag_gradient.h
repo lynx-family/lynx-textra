@@ -8,24 +8,25 @@
 #include <native_drawing/drawing_matrix.h>
 #include <native_drawing/drawing_point.h>
 #include <native_drawing/drawing_shader_effect.h>
-#include <textra/gradient.h>
+#include <textra/textra_gradient.h>
 
 #include <algorithm>
 
 namespace ttoffice {
 namespace tttext {
-inline OH_Drawing_ShaderEffect* MakeAGGradient(const ResolvedGradient& fill) {
-  const auto count = static_cast<uint32_t>(fill.colors.size());
-  if (fill.type == GradientType::kLinear) {
+inline OH_Drawing_ShaderEffect* MakeAGGradient(
+    const textra_resolved_gradient_t& fill) {
+  const auto count = static_cast<uint32_t>(fill.stop_count);
+  if (fill.type == TEXTRA_GRADIENT_TYPE_LINEAR) {
     auto* start = OH_Drawing_PointCreate(fill.start.x, fill.start.y);
     auto* end = OH_Drawing_PointCreate(fill.end.x, fill.end.y);
     auto* shader = OH_Drawing_ShaderEffectCreateLinearGradient(
-        start, end, fill.colors.data(), fill.positions.data(), count, CLAMP);
+        start, end, fill.colors, fill.positions, count, CLAMP);
     OH_Drawing_PointDestroy(start);
     OH_Drawing_PointDestroy(end);
     return shader;
   }
-  if (fill.type == GradientType::kRadial) {
+  if (fill.type == TEXTRA_GRADIENT_TYPE_RADIAL) {
     OH_Drawing_Point2D center{fill.center.x, fill.center.y};
     const bool has_zero = fill.radius_x == 0 || fill.radius_y == 0;
     const float aspect_ratio = has_zero ? 1 : fill.radius_x / fill.radius_y;
@@ -36,8 +37,8 @@ inline OH_Drawing_ShaderEffect* MakeAGGradient(const ResolvedGradient& fill) {
                              fill.center.y);
     }
     auto* shader = OH_Drawing_ShaderEffectCreateRadialGradientWithLocalMatrix(
-        &center, std::max(fill.radius_x, 1.f), fill.colors.data(),
-        fill.positions.data(), count, CLAMP, matrix);
+        &center, std::max(fill.radius_x, 1.f), fill.colors, fill.positions,
+        count, CLAMP, matrix);
     if (matrix) OH_Drawing_MatrixDestroy(matrix);
     return shader;
   }
@@ -53,16 +54,15 @@ inline OH_Drawing_ShaderEffect* MakeAGGradient(const ResolvedGradient& fill) {
     auto* matrix = OH_Drawing_MatrixCreate();
     OH_Drawing_MatrixPreRotate(matrix, fill.start_angle - 90, fill.center.x,
                                fill.center.y);
-    auto* shader =
-        sweep_with_matrix(center, fill.colors.data(), fill.positions.data(),
-                          count, CLAMP, matrix);
+    auto* shader = sweep_with_matrix(center, fill.colors, fill.positions, count,
+                                     CLAMP, matrix);
     OH_Drawing_MatrixDestroy(matrix);
     OH_Drawing_PointDestroy(center);
     return shader;
   }
   // Match Lynx text: use the original sweep when no local matrix is applied.
   auto* shader = OH_Drawing_ShaderEffectCreateSweepGradient(
-      center, fill.colors.data(), fill.positions.data(), count, CLAMP);
+      center, fill.colors, fill.positions, count, CLAMP);
   OH_Drawing_PointDestroy(center);
   return shader;
 }

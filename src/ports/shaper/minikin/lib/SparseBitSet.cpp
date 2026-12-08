@@ -14,9 +14,9 @@
  * limitations under the License.
  */
 
-#include "lib/SparseBitSet.h"
+#include "src/ports/shaper/minikin/lib/SparseBitSet.h"
 
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 namespace minikin {
 

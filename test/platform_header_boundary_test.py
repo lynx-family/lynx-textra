@@ -4,10 +4,33 @@ import unittest
 from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 class PlatformHeaderBoundaryTest(unittest.TestCase):
-    def test_host_examples(self):
-        self.assertTrue((ROOT / "public/textra/platform/skity/skity_canvas_helper.h").is_file())
-        self.assertFalse(list((ROOT / "src/ports/platform").rglob("*.h")))
-        self.assertIn("public/textra/platform/**/*.h", (ROOT / "LynxTextra.podspec").read_text())
+    def test_only_c_platform_adapters_are_published(self):
+        self.assertFalse((ROOT / "public/textra/capi").exists())
+        spec = (ROOT / "LynxTextra.podspec").read_text()
+        public = spec.split("sp.public_header_files", 1)[1].split("sp.private_header_files", 1)[0]
+        self.assertIn('"public/textra/*.h"', public)
+        self.assertNotIn('"public/textra/paragraph.h"', public)
+        self.assertNotIn("public/textra/capi/", spec)
+        self.assertTrue((ROOT / "public/textra/platform").is_dir())
+    def test_cpp_engine_headers_are_private(self):
+        headers = {
+            "platform_helper.h": "src/ports/platform_helper.h",
+            "backend_resources.h": "src/textlayout/backend_resources.h",
+            "layout_definition.h": "src/textlayout/layout_definition.h",
+            "layout_page_listener.h": "src/textlayout/layout_page_listener.h",
+            "layout_drawer_listener.h": "src/textlayout/layout_drawer_listener.h",
+            "macro.h": "src/textlayout/macro.h",
+            "fontmgr_collection.h": "src/textlayout/fontmgr_collection.h",
+        }
+        gn = (ROOT / "src/BUILD.gn").read_text()
+        public_headers = gn.split("textlayout_public_headers = [", 1)[1].split("]", 1)[0]
+        for name, internal_path in headers.items():
+            self.assertFalse((ROOT / "public/textra" / name).exists())
+            self.assertTrue((ROOT / internal_path).is_file())
+            self.assertNotIn(internal_path, public_headers)
+        for path in (ROOT / "public/textra").glob("*.h"):
+            self.assertNotIn('#include "src/', path.read_text(), str(path))
+
     def test_native_platforms_are_private(self):
         platforms = ("ios", "mac", "java", "ark_graphics", "lvgl")
         for platform in platforms:
@@ -28,34 +51,44 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
         self.assertIn('"src/ports/native/ios/*.h"', spec)
 
     def test_core_boundary(self):
-        paths = list((ROOT / "src/capi").glob("*.cc")) + [ROOT / "src/ports/platform_helper.cc"]
+        paths = list((ROOT / "src/capi").glob("*.cc")) + [ROOT / "src/ports/platform_helper.c"]
         for path in paths:
             self.assertNotIn("#include <textra/platform/", path.read_text(), str(path))
-            self.assertNotIn("#include <textra/capi/platform/", path.read_text(), str(path))
         cmake = (ROOT / "CMakeLists.txt").read_text()
         self.assertNotIn("TEXTRA_ENABLE_SKIA_BACKEND", cmake)
         self.assertNotIn("find_library", cmake)
+    def test_backend_records_do_not_restore_cpp_interfaces(self):
+        for name in ("i_canvas_helper.h", "i_font_manager.h", "i_typeface_helper.h"):
+            self.assertFalse((ROOT / "public/textra" / name).exists())
+            self.assertNotIn(name, (ROOT / "LynxTextra.podspec").read_text())
+        records = (ROOT / "src/textlayout/backend_resources.h").read_text()
+        self.assertNotRegex(records, r"\b(?:DrawGlyphs|DrawRect|matchFamilyStyle|GetHorizontalAdvance)\s*\(")
+        self.assertNotIn("ResourcePointer", records)
+        drawer = (ROOT / "src/textlayout/layout_drawer.cc").read_text()
+        self.assertIn("TEXTRA_CANVAS_CALLBACK(canvas_, draw_glyphs)(", drawer)
+        self.assertNotIn("CanvasDrawGlyphs(", drawer)
+        self.assertNotRegex(drawer, r"canvas_->[A-Z]\w*\s*\(")
+
     def test_native_c_backend_boundary(self):
-        self.assertTrue((ROOT / "public/textra/capi/platform").is_dir())
+        self.assertTrue((ROOT / "public/textra/platform").is_dir())
         self.assertFalse((ROOT / "examples/capi/platform").exists())
         spec = (ROOT / "LynxTextra.podspec").read_text()
         public = spec.split("sp.public_header_files", 1)[1].split("sp.private_header_files", 1)[0]
         private = spec.split("sp.private_header_files", 1)[1].split("sp.source_files", 1)[0]
-        self.assertNotIn("capi/platform", public)
-        self.assertIn('"public/textra/capi/platform/**/*.{h,hpp}"', private)
-        self.assertIn('"public/textra/capi/platform/**/*.{h,hpp}"',
+        self.assertNotIn("platform", public)
+        self.assertIn('"public/textra/platform/**/*.{h,hpp}"', private)
+        self.assertIn('"public/textra/platform/**/*.{h,hpp}"',
                       spec.split("sp.source_files", 1)[1])
-        root = ROOT / "public/textra/capi/platform"
+        root = ROOT / "public/textra/platform"
         self.assertFalse((ROOT / "public/textra/platform/capi").exists())
         for path in list(root.rglob("*.hpp")) + list(root.rglob("*.h")):
             text = path.read_text()
-            self.assertNotIn("#include <textra/platform/", text, str(path))
             self.assertNotIn("#include <textra/i_", text, str(path))
             for name in ("ICanvasHelper", "IFontManager", "ITypefaceHelper", "BackendFactories"):
                 self.assertNotIn(name, text, str(path))
 
     def test_independent_skity_platforms(self):
-        root = ROOT / "public/textra/capi/platform"
+        root = ROOT / "public/textra/platform"
         for platform in ("apple", "ios", "mac", "android", "ohos", "lvgl"):
             self.assertFalse((root / platform).exists())
         adapter = root / "skity_coretext/textra_skity_coretext_backend"
@@ -72,7 +105,7 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
                     self.assertNotIn("platform/" + other + "/", path.read_text())
 
     def test_header_only_backends(self):
-        root = ROOT / "public/textra/capi/platform"
+        root = ROOT / "public/textra/platform"
         self.assertFalse(list(root.rglob("*.cc")))
         for path in root.rglob("*_backend.h"):
             self.assertNotIn("BACKEND_IMPLEMENTATION", path.read_text())
@@ -81,7 +114,7 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
     def test_header_only_skia(self):
         import os
         import subprocess
-        root = ROOT / "public/textra/capi/platform"
+        root = ROOT / "public/textra/platform"
         sdk = os.environ.get("SKIA_INCLUDE_DIR")
         if not sdk:
             candidates = list((ROOT / "third_party/skia_release/linux-x64/headers").glob(
@@ -90,7 +123,7 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
                 sdk = str(candidates[0].parents[2])
         if not sdk:
             self.skipTest("Skia SDK unavailable; set SKIA_INCLUDE_DIR")
-        headers = ["textra/capi/platform/textra_capi_skia.h"]
+        headers = ["textra/platform/textra_capi_skia.h"]
         headers += [path.relative_to(ROOT / "public").as_posix()
                     for path in sorted((root / "skia").glob("*.hpp"))]
         for header in headers:
@@ -103,7 +136,7 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
     def test_header_only_skity(self):
         import os
         import subprocess
-        root = ROOT / "public/textra/capi/platform"
+        root = ROOT / "public/textra/platform"
         common = root / "skity_common"
         self.assertFalse((common / "textra_skity_backend_impl.h").exists())
         for folder in ("skity", "skity_coretext", "skity_common"):
@@ -124,7 +157,7 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
                     for backend in ("skity", "skity_coretext")]
         headers += ["textra_capi_skity.h", "textra_capi_skity_coretext.h"]
         for header in headers:
-            header = "textra/capi/platform/" + header
+            header = "textra/platform/" + header
             source = f'#include <{header}>\n#include <{header}>\n'
             for compiler, standard, language in (("clang", "c11", "c"),
                                                   ("clang++", "c++17", "c++")):
@@ -136,7 +169,7 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
 
     def test_pure_c_headers(self):
         import subprocess
-        for path in (ROOT / "public/textra/capi").glob("*.h"):
+        for path in (ROOT / "public/textra").glob("*.h"):
             subprocess.run(["clang", "-std=c11", "-Werror", "-fsyntax-only", "-x", "c", "-I"+str(ROOT / "public"), str(path)], check=True, capture_output=True)
 if __name__ == "__main__":
     unittest.main()

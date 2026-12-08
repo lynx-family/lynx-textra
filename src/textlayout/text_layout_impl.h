@@ -4,8 +4,9 @@
 
 #ifndef SRC_TEXTLAYOUT_TEXT_LAYOUT_IMPL_H_
 #define SRC_TEXTLAYOUT_TEXT_LAYOUT_IMPL_H_
+#include "src/capi/textra_text_context_internal.h"
 
-#include <textra/layout_definition.h>
+#include "src/textlayout/layout_definition.h"
 
 #include <memory>
 
@@ -17,7 +18,6 @@ namespace tttext {
 class Paragraph;
 class ParagraphImpl;
 class LayoutRegion;
-class TTTextContext;
 class TTShaper;
 class TextLine;
 class TextLineImpl;
@@ -25,30 +25,30 @@ class LayoutPosition;
 class TextLayoutImpl {
  public:
   static LayoutResult LayoutEx(Paragraph* para, LayoutRegion* page,
-                               TTTextContext& context, TTShaper* shaper);
+                               textra_text_context_t& context, TTShaper* shaper);
 
   static std::unique_ptr<TextLineImpl> ProcessNewLine(ParagraphImpl* para,
                                                       LayoutRegion* page,
-                                                      TTTextContext& context);
+                                                      textra_text_context_t& context);
 
   static float ProcessLineGap(LayoutRegion* page, TextLine* line,
-                              TTTextContext& context);
+                              textra_text_context_t& context);
 
   static void FinishLineLayout(LayoutRegion* page,
                                std::unique_ptr<TextLineImpl> line,
-                               TTTextContext& context, LayoutResult* result);
+                               textra_text_context_t& context, LayoutResult* result);
 
   static LayoutPosition ProcessSpecialRun(const ParagraphImpl& paragraph,
                                           const LayoutPosition& position,
                                           LayoutRegion* page, TextLine* line,
-                                          TTTextContext& context,
+                                          textra_text_context_t& context,
                                           LayoutResult* result);
 
   static LayoutPosition ProcessBreakableRunList(const ParagraphImpl& paragraph,
                                                 const LayoutPosition& position,
                                                 LayoutRegion* page,
                                                 TextLineImpl* line,
-                                                TTTextContext& context,
+                                                textra_text_context_t& context,
                                                 LayoutResult* result);
 
   static float CalculatePunctuationCompression(
@@ -67,7 +67,7 @@ class TextLayoutImpl {
                                                const LayoutPosition& position,
                                                TextLineImpl* line,
                                                LayoutRegion* region,
-                                               TTTextContext& context,
+                                               textra_text_context_t& context,
                                                LayoutResult* result);
 
   static float TryAddRun(LayoutMetrics line_metrics, const BaseRun* run);

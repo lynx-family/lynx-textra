@@ -5,9 +5,10 @@
 #ifndef PLATFORM_HARMONY_LYNXTEXTRA_SRC_MAIN_CPP_NATIVE_PARAGRAPH_H_
 #define PLATFORM_HARMONY_LYNXTEXTRA_SRC_MAIN_CPP_NATIVE_PARAGRAPH_H_
 
-#include <textra/paragraph.h>
+#include <textra/textra.h>
 
 #include <list>
+#include <memory>
 
 #include "harmony_run_delegate.h"
 
@@ -15,9 +16,16 @@ namespace ttoffice {
 namespace tttext {
 class NativeParagraph {
  public:
-  NativeParagraph() : paragraph_(Paragraph::Create()) {}
+  NativeParagraph() {
+    textra_paragraph_t* paragraph = nullptr;
+    textra_paragraph_options_t options{};
+    options.struct_size = sizeof(options);
+    textra_paragraph_create(&options, &paragraph);
+    paragraph_.reset(paragraph);
+  }
 
-  std::unique_ptr<Paragraph> paragraph_;
+  std::unique_ptr<textra_paragraph_t, decltype(&textra_paragraph_destroy)>
+      paragraph_{nullptr, textra_paragraph_destroy};
   std::list<std::shared_ptr<HarmonyRunDelegate>> run_delegate_list_;
 };
 }  // namespace tttext

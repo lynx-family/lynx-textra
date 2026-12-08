@@ -23,12 +23,13 @@ class JavaShapingResult final : public PlatformShapingResultReader {
   GlyphID ReadGlyphID(uint32_t idx) const override { return glyphs_[idx]; }
   float ReadAdvanceX(uint32_t idx) const override { return advances_[idx]; }
   uint32_t ReadIndices(uint32_t idx) const override { return indexes_[idx]; }
-  TypefaceRef ReadFontId(uint32_t idx) const override { return font_; }
+  TypefaceRef ReadFontId(uint32_t idx) const override { return nullptr; }
+  FontRef ReadFont(uint32_t idx) const override { return font_; }
   std::vector<float> advances_;
   std::vector<GlyphID> glyphs_;
   std::vector<uint32_t> indexes_;
   uint32_t text_count_;
-  TypefaceRef font_;
+  FontRef font_;
 };
 
 class JavaShapingResultNew final : public PlatformShapingResultReader {
@@ -59,8 +60,8 @@ class JavaShapingResultNew final : public PlatformShapingResultReader {
     env->GetLongArrayRegion(typeface_instance_array, 0, glyph_count,
                             long_array.get());
     for (auto k = 0; k < glyph_count; ++k) {
-      typeface_instance_.emplace_back(
-          reinterpret_cast<JavaTypeface*>(long_array[k])->shared_from_this());
+      typeface_instance_.emplace_back(WrapJavaTypeface(
+          reinterpret_cast<JavaTypefaceState*>(long_array[k])->self.lock()));
     }
   }
   ~JavaShapingResultNew() override = default;

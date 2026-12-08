@@ -3,7 +3,7 @@
 #ifndef DEMOS_CAPI_TEXTRA_DEMO_H_
 #define DEMOS_CAPI_TEXTRA_DEMO_H_
 #include <string.h>
-#include <textra/capi/textra.h>
+#include <textra/textra.h>
 
 /* Shared inputs for the Android, iOS and Skity demos and their pixel checks.
  * No SDK or C++ headers are required by this example. */
@@ -71,9 +71,10 @@ static inline textra_status_t textra_demo_render_config(
   }
   textra_backend_canvas_api_t canvas_api = {0};
   textra_canvas_options_t canvas_options = *canvas;
+  textra_bool_t owns_canvas_adapter = 0;
   if (canvas->callbacks) {
     canvas_api = *canvas->callbacks;
-    canvas_api.destroy = textra_demo_borrowed_destroy;
+    canvas_api.destroy = NULL;
     canvas_options.callbacks = &canvas_api;
   }
   textra_backend_typeface_api_t face_api = {0};
@@ -146,6 +147,10 @@ static inline textra_status_t textra_demo_render_config(
     metrics->height = m.height;
     metrics->lines = m.line_count;
   }
+  if (!canvas_options.callbacks) {
+    TEXTRA_DEMO_TRY(textra_native_canvas_callbacks_initialize(&canvas_options));
+    owns_canvas_adapter = 1;
+  }
   draw.struct_size = sizeof(draw);
   draw.canvas = &canvas_options;
   TEXTRA_DEMO_TRY(textra_layout_drawer_create(&draw, &drawer));
@@ -155,6 +160,8 @@ static inline textra_status_t textra_demo_render_config(
           : textra_layout_drawer_draw_region(drawer, region));
 cleanup:
   textra_layout_drawer_destroy(drawer);
+  if (owns_canvas_adapter && TEXTRA_CANVAS_CALLBACK(&canvas_options, destroy))
+    canvas_options.callbacks->destroy(canvas_options.native_canvas);
   textra_layout_region_destroy(region);
   textra_text_context_destroy(context);
   textra_paragraph_destroy(paragraph);

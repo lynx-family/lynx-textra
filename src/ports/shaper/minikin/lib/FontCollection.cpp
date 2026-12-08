@@ -16,18 +16,19 @@
 
 #define LOG_TAG "Minikin"
 
-#include "lib/FontCollection.h"
+#include "src/ports/shaper/minikin/lib/FontCollection.h"
 
 #include <algorithm>
 
-//#include <log/log.h>
-//#include "unicode/uchar.h"
-#include "Locale.h"
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
-#include "font/i_font_manager.h"
-#include "lib/Emoji.h"
-#include "icu_wrapper.h"
+// #include <log/log.h>
+// #include "unicode/uchar.h"
+#include "src/textlayout/backend_resources.h"
+
+#include "src/ports/shaper/minikin/lib/Locale.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
+#include "src/textlayout/icu_wrapper.h"
+#include "src/ports/shaper/minikin/lib/Emoji.h"
 
 using std::vector;
 
@@ -356,9 +357,8 @@ const std::shared_ptr<FontFamily> FontCollection::getFamilyForChar(
     }
   }
   if (bestFamilyIndex == -1) {
-    auto font_family =
-        TTFontManager::RefDefault()->matchFamilyStyleCharacter(
-            nullptr, style, nullptr, 0, ch);
+    auto font_family = TTFontManager::RefDefault()->matchFamilyStyleCharacter(
+        nullptr, style, nullptr, 0, ch);
     if (font_family != nullptr) mFamilies.emplace_back(font_family);
     return font_family == nullptr ? mFamilies[0] : font_family;
   }

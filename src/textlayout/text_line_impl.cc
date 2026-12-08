@@ -4,7 +4,7 @@
 
 #include "src/textlayout/text_line_impl.h"
 
-#include <textra/layout_region.h>
+#include "src/textlayout/layout_region.h"
 
 #include <algorithm>
 #include <cassert>
@@ -13,6 +13,8 @@
 #include <utility>
 #include <vector>
 
+#include "src/capi/textra_style_internal.h"
+#include "src/textlayout/backend_resources.h"
 #include "src/textlayout/dominate_baseline.h"
 #include "src/textlayout/internal/boundary_analyst.h"
 #include "src/textlayout/internal/line_range.h"
@@ -23,7 +25,7 @@
 #include "src/textlayout/style/style_manager.h"
 #include "src/textlayout/utils/log_util.h"
 #include "src/textlayout/utils/u_8_string.h"
-#include "utils/float_comparison.h"
+#include "src/textlayout/utils/float_comparison.h"
 namespace ttoffice {
 namespace tttext {
 namespace {
@@ -104,7 +106,7 @@ LayoutPosition TextLineImpl::UpdateLine(LayoutPosition pos, float max_ascent,
 }
 
 void TextLineImpl::AdjustInlineObjectLineBox() {
-  if (paragraph_->GetParagraphStyleImpl().GetInlineVerticalAlignmentMode() !=
+  if (paragraph_->GetParagraphStyle().GetInlineVerticalAlignmentMode() !=
       InlineVerticalAlignmentMode::kLineBox) {
     return;
   }
@@ -244,7 +246,7 @@ void TextLineImpl::SplitToWordDrawer(const LineRange& line_range) {
 }
 void TextLineImpl::CreateDrawerPiece() {
   if (!drawer_list_.empty()) drawer_list_.clear();
-  auto align = paragraph_->GetParagraphStyleImpl().GetHorizontalAlign();
+  auto align = paragraph_->GetParagraphStyle().GetHorizontalAlign();
   for (const auto& line_range : range_lst_) {
     if (align == ParagraphHorizontalAlignment::kJustify) {
       SplitToWordDrawer(*line_range);
@@ -399,7 +401,7 @@ void TextLineImpl::AppendGhostRun(std::unique_ptr<BaseRun> ghost_run) {
 void TextLineImpl::ModifyHorizontalAlignment(
     ParagraphHorizontalAlignment h_align) {
   if (h_align == ParagraphHorizontalAlignment::kJustify &&
-      paragraph_->GetParagraphStyleImpl().GetHorizontalAlign() !=
+      paragraph_->GetParagraphStyle().GetHorizontalAlign() !=
           ParagraphHorizontalAlignment::kJustify) {
     CreateDrawerPiece();
   }
@@ -452,7 +454,7 @@ void TextLineImpl::ApplyAlignment(ParagraphHorizontalAlignment h_align) {
       auto y_offset = GetContentBaseline();
       const bool use_line_box_vertical_alignment =
           run->IsObjectRun() && !run->IsGhostRun() &&
-          paragraph_->GetParagraphStyleImpl()
+          paragraph_->GetParagraphStyle()
                   .GetInlineVerticalAlignmentMode() ==
               InlineVerticalAlignmentMode::kLineBox;
       if (use_line_box_vertical_alignment) {
@@ -500,8 +502,9 @@ void TextLineImpl::ApplyAlignment(ParagraphHorizontalAlignment h_align) {
       if (drawer->GetRun()->GetType() == RunType::kInlineObject ||
           drawer->GetRun()->GetType() == RunType::kFloatObject) {
         auto y = GetLineTop() + y_offset;
-        drawer->GetRun()->GetRunDelegate()->SetOffset(
-            start_offset, y + metrics.GetMaxAscent());
+        auto* delegate = drawer->GetRun()->GetRunDelegate();
+        delegate->x_offset = start_offset;
+        delegate->y_offset = y + metrics.GetMaxAscent();
       }
       drawer->SetYOffsetInLine(y_offset);
       start_offset += drawer->GetWidthWithIndent() + word_spacing;
@@ -527,7 +530,7 @@ bool TextLineImpl::IsLastLineOfParagraph() const {
 }
 
 void TextLineImpl::StripByEllipsis(const char32_t* ellipsis) {
-  auto& para_style = paragraph_->GetParagraphStyleImpl();
+  auto& para_style = paragraph_->GetParagraphStyle();
   if (ellipsis == nullptr) {
     ellipsis = para_style.GetEllipsis().c_str();
   }
@@ -557,11 +560,12 @@ void TextLineImpl::StripByEllipsis(const char32_t* ellipsis) {
     if (run == nullptr || !run->shape_result_.Valid()) {
       return;
     }
-    auto font = run->shape_result_.FontByCharId(0);
-    StyleImpl run_style = run->GetLayoutStyle();
+    auto source_font = run->shape_result_.FontByCharId(0);
+    Style run_style = run->GetLayoutStyle();
     if (para_style.EllipsisUsesDefaultForeground()) {
       const auto& default_style = para_style.GetDefaultStyleImpl();
-      run_style.SetForegroundColor(default_style.GetForegroundColor());
+      run_style.SetForegroundColor(
+          static_cast<textra_color_t>(default_style.GetImpl().foreground_color));
     }
     std::unique_ptr<BaseRun> ellipsis_run;
     if (ellipsis != nullptr && ellipsis_len > 0) {
@@ -580,9 +584,11 @@ void TextLineImpl::StripByEllipsis(const char32_t* ellipsis) {
       auto ellipsis_content = ellipsis_run->GetGhostContent().ToUTF32();
       ShapeStyle shape_style = run->GetShapeStyle();
       auto fd = shape_style.GetFontDescriptor();
-      if (font_mgr != nullptr && font != nullptr) {
-        fd.platform_font_ = reinterpret_cast<uint64_t>(
-            font_mgr->getPlatformFontFromTypeface(font));
+      if (font_mgr != nullptr && source_font != nullptr) {
+        fd.typeface = source_font->typeface;
+        fd.platform_font = reinterpret_cast<uint64_t>(
+            const_cast<void*>(textra_font_manager_get_native_font(
+                font_mgr, source_font->typeface)));
       }
       shape_style.SetFontDescriptor(fd);
       auto result =
@@ -789,7 +795,7 @@ void TextLineImpl::GetDrawerPieceCharTightLeftAndRight(DrawerPiece* piece,
   auto* piece_run = piece->GetRun();
   if (piece_run->GetRunDelegate()) {
     *left = 0;
-    *right = piece_run->GetRunDelegate()->GetAdvance();
+    *right = piece_run->GetRunDelegate()->metrics.advance;
     return;
   }
 
@@ -808,12 +814,29 @@ void TextLineImpl::GetDrawerPieceCharTightLeftAndRight(DrawerPiece* piece,
   }
   float font_size = piece_run->GetLayoutStyle().GetScaledTextSize();
   GlyphID glyph = shape_result.Glyphs(glyph_index);
-  TypefaceRef font = shape_result.Font(glyph_index);
+  FontRef source_font = shape_result.Font(glyph_index);
   float ltwh[4];
-  font->GetWidthBound(ltwh, glyph, font_size);
-  auto info = font->GetFontInfo(font_size);
-  float skew_extra =
-      piece_run->GetSkewExtraWidth() * ltwh[1] / info.GetAscent();
+  auto* manager = piece_run->GetParagraph()
+                      ? piece_run->GetParagraph()->GetFontManager()
+                      : nullptr;
+  const auto font = GetFontAtSize(source_font, font_size, manager);
+  {
+    auto* callback_font = font.get();
+    textra_rect_t bounds{};
+    if (callback_font && callback_font->callbacks.width_bound)
+      callback_font->callbacks.width_bound(callback_font->userdata,
+                                           callback_font, glyph, &bounds);
+    if (!std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+        !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom))
+      bounds = {};
+    auto* callback_output = ltwh;
+    callback_output[0] = bounds.left;
+    callback_output[1] = bounds.top;
+    callback_output[2] = bounds.right - bounds.left;
+    callback_output[3] = bounds.bottom - bounds.top;
+  }
+  const auto* info = textra_font_get_metrics(font.get());
+  float skew_extra = piece_run->GetSkewExtraWidth() * ltwh[1] / info->ascent;
   *left = ltwh[0] - std::max(0.f, skew_extra);
   *right = ltwh[0] + ltwh[2] + std::max(0.f, -skew_extra);
 }
@@ -850,7 +873,7 @@ void TextLineImpl::GetDrawerPieceCharRangeTightAscentAndDescent(
     return;
   }
   float font_size = piece_run->GetLayoutStyle().GetScaledTextSize();
-  TypefaceRef last_font = shape_result.Font(glyph_start);
+  FontRef last_font = shape_result.Font(glyph_start);
   std::vector<GlyphID> glyphs;
   glyphs.emplace_back(shape_result.Glyphs(glyph_start));
   float current_ascent = std::numeric_limits<float>::max();
@@ -859,9 +882,27 @@ void TextLineImpl::GetDrawerPieceCharRangeTightAscentAndDescent(
   for (auto index = glyph_start + 1; index < glyph_end; index++) {
     auto& current_font = shape_result.Font(index);
     if (current_font != last_font) {
-      last_font->GetWidthBounds(content_bound, glyphs.data(),
-                                static_cast<uint32_t>(glyphs.size()),
-                                font_size);
+      {
+        auto font =
+            GetFontAtSize(last_font, font_size,
+                          piece_run->GetParagraph()
+                              ? piece_run->GetParagraph()->GetFontManager()
+                              : nullptr);
+        auto* callback_font = font.get();
+        textra_rect_t bounds{};
+        if (callback_font && callback_font->callbacks.width_bounds)
+          callback_font->callbacks.width_bounds(
+              callback_font->userdata, callback_font, glyphs.data(),
+              static_cast<uint32_t>(glyphs.size()), &bounds);
+        if (!std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+            !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom))
+          bounds = {};
+        auto* callback_output = content_bound;
+        callback_output[0] = bounds.left;
+        callback_output[1] = bounds.top;
+        callback_output[2] = bounds.right - bounds.left;
+        callback_output[3] = bounds.bottom - bounds.top;
+      }
       current_ascent = std::min(current_ascent, content_bound[1]);
       current_descent = std::max(current_descent, content_bound[3]);
       last_font = current_font;
@@ -870,8 +911,27 @@ void TextLineImpl::GetDrawerPieceCharRangeTightAscentAndDescent(
     glyphs.emplace_back(shape_result.Glyphs(index));
   }
   if (!glyphs.empty()) {
-    last_font->GetWidthBounds(content_bound, glyphs.data(),
-                              static_cast<uint32_t>(glyphs.size()), font_size);
+    {
+      auto font =
+          GetFontAtSize(last_font, font_size,
+                        piece_run->GetParagraph()
+                            ? piece_run->GetParagraph()->GetFontManager()
+                            : nullptr);
+      auto* callback_font = font.get();
+      textra_rect_t bounds{};
+      if (callback_font && callback_font->callbacks.width_bounds)
+        callback_font->callbacks.width_bounds(
+            callback_font->userdata, callback_font, glyphs.data(),
+            static_cast<uint32_t>(glyphs.size()), &bounds);
+      if (!std::isfinite(bounds.left) || !std::isfinite(bounds.top) ||
+          !std::isfinite(bounds.right) || !std::isfinite(bounds.bottom))
+        bounds = {};
+      auto* callback_output = content_bound;
+      callback_output[0] = bounds.left;
+      callback_output[1] = bounds.top;
+      callback_output[2] = bounds.right - bounds.left;
+      callback_output[3] = bounds.bottom - bounds.top;
+    }
     current_ascent = std::min(current_ascent, content_bound[1]);
     current_descent = std::max(current_descent, content_bound[3]);
   }
@@ -913,8 +973,8 @@ uint32_t TextLineImpl::GetCharPosByCoordinateX(float x) const {
   return GetCharCount();
 }
 
-bool TextLineImpl::GetDelegatePosition(const RunDelegate* delegate, float* x,
-                                       float* y) const {
+bool TextLineImpl::GetDelegatePosition(const textra_run_delegate_t* delegate,
+                                       float* x, float* y) const {
   for (const auto& piece : drawer_list_) {
     if (piece->GetRun()->GetRunDelegate() == delegate) {
       *x = piece->GetXOffset();

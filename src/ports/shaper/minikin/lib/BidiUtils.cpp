@@ -16,16 +16,16 @@
 
 #define LOG_TAG "Minikin"
 
-#include "BidiUtils.h"
+#include "src/ports/shaper/minikin/lib/BidiUtils.h"
 
 #include <algorithm>
 
 #include <unicode/ubidi.h>
 #include <unicode/utf16.h>
 
-#include "lib/Emoji.h"
+#include "src/ports/shaper/minikin/lib/Emoji.h"
 
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 namespace minikin {
 

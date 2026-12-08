@@ -46,10 +46,10 @@
  */
 
 #include <string.h>
-#include "graphemebreak.h"
-#include "graphemebreakdata.c"
-#include "unibreakdef.h"
-#include "emojidef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/graphemebreak.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/graphemebreakdata.c"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakdef.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/emojidef.h"
 
 /**
  * Initializes the wordbreak internals.  It currently does nothing, but

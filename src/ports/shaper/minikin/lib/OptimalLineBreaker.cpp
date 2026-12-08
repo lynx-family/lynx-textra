@@ -14,23 +14,23 @@
  * limitations under the License.
  */
 
-#include "OptimalLineBreaker.h"
+#include "src/ports/shaper/minikin/lib/OptimalLineBreaker.h"
 
 #include <algorithm>
 #include <limits>
 
-#include "lib/Characters.h"
-#include "lib/Layout.h"
-#include "lib/Range.h"
-#include "lib/U16StringPiece.h"
+#include "src/ports/shaper/minikin/lib/Characters.h"
+#include "src/ports/shaper/minikin/lib/Layout.h"
+#include "src/ports/shaper/minikin/lib/Range.h"
+#include "src/ports/shaper/minikin/lib/U16StringPiece.h"
 
-#include "HyphenatorMap.h"
-#include "LayoutUtils.h"
-#include "LineBreakerUtil.h"
-#include "Locale.h"
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
-#include "WordBreaker.h"
+#include "src/ports/shaper/minikin/lib/HyphenatorMap.h"
+#include "src/ports/shaper/minikin/lib/LayoutUtils.h"
+#include "src/ports/shaper/minikin/lib/LineBreakerUtil.h"
+#include "src/ports/shaper/minikin/lib/Locale.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/WordBreaker.h"
 
 namespace minikin {
 

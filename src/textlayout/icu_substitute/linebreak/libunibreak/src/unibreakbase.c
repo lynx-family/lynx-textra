@@ -32,7 +32,7 @@
  * @author  Wu Yongwei
  */
 
-#include "unibreakbase.h"
+#include "src/textlayout/icu_substitute/linebreak/libunibreak/src/unibreakbase.h"
 
 /**
  * Version number of the library.

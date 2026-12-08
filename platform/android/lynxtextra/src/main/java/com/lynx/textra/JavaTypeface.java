@@ -65,7 +65,7 @@ public class JavaTypeface {
     InitFontMetrics(24);
     if (nativeHandler != 0) {
       BindNativeHandler(nativeHandler, this, mIndex, mFontMetrics.ascent / mTextSize,
-          mFontMetrics.descent / mTextSize);
+          mFontMetrics.descent / mTextSize, getActualWeight(), getActualItalic());
     }
   }
 
@@ -77,7 +77,7 @@ public class JavaTypeface {
     InitFontMetrics(24);
     if (nativeHandler != 0) {
       BindNativeHandler(nativeHandler, this, mIndex, mFontMetrics.ascent / mTextSize,
-          mFontMetrics.descent / mTextSize);
+          mFontMetrics.descent / mTextSize, getActualWeight(), getActualItalic());
     }
   }
 
@@ -94,6 +94,23 @@ public class JavaTypeface {
   @Override
   public int hashCode() {
     return Objects.hash(mFontKey);
+  }
+
+  private int getActualWeight() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mFont != null) {
+      return mFont.getStyle().getWeight();
+    }
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && mTypeface != null) {
+      return mTypeface.getWeight();
+    }
+    return mTypeface != null && mTypeface.isBold() ? 700 : 400;
+  }
+
+  private boolean getActualItalic() {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && mFont != null) {
+      return mFont.getStyle().getSlant() == android.graphics.fonts.FontStyle.FONT_SLANT_ITALIC;
+    }
+    return mTypeface != null && mTypeface.isItalic();
   }
 
   private void InitFontMetrics(float text_size) {
@@ -131,6 +148,6 @@ public class JavaTypeface {
     }
   }
 
-  public native void BindNativeHandler(
-      long nativeHandler, JavaTypeface javaTypeface, int index, float ascent, float descent);
+  public native void BindNativeHandler(long nativeHandler, JavaTypeface javaTypeface, int index,
+      float ascent, float descent, int weight, boolean italic);
 }

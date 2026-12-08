@@ -2,33 +2,34 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-
 #ifndef TEXTLAYOUT_SRC_TEXTLAYOUT_SHAPER_FONT_SK_FONT_MANAGER_H_
 #define TEXTLAYOUT_SRC_TEXTLAYOUT_SHAPER_FONT_SK_FONT_MANAGER_H_
+
+#include "src/textlayout/backend_resources.h"
 
 #include <unordered_map>
 
 #include "core/SkFontStyle.h"
 #include "core/SkRefCnt.h"
-#include "i_font_manager.h"
 class SkFontMgr;
 class SkTypeface;
 namespace ttoffice {
 namespace tttext {
-class SkFontManager : public IFontManager {
+class SkFontManager {
  public:
   SkFontManager();
   ~SkFontManager();
 
  public:
-  int countFamilies() const override;
+  int countFamilies() const;
   std::shared_ptr<FontFamily> matchFamilyStyle(const char* familyName,
-                                               const FontStyle& style) override;
-  std::shared_ptr<FontFamily> matchFamilyStyleCharacter(
-      const char* familyName, const FontStyle& style, const char** bcp47,
-      int bcp47Count, uint32_t character) override;
-  std::shared_ptr<FontFamily> makeFromFile(const char* path,
-                                           int ttcIndex) override;
+                                               const FontStyle& style);
+  std::shared_ptr<FontFamily> matchFamilyStyleCharacter(const char* familyName,
+                                                        const FontStyle& style,
+                                                        const char** bcp47,
+                                                        int bcp47Count,
+                                                        uint32_t character);
+  std::shared_ptr<FontFamily> makeFromFile(const char* path, int ttcIndex);
 
  public:
   SkFontManager(const SkFontManager&) = delete;

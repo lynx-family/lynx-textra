@@ -14,10 +14,10 @@
  * limitations under the License.
  */
 
-#include "HyphenatorMap.h"
+#include "src/ports/shaper/minikin/lib/HyphenatorMap.h"
 
-#include "LocaleListCache.h"
-#include "MinikinInternal.h"
+#include "src/ports/shaper/minikin/lib/LocaleListCache.h"
+#include "src/ports/shaper/minikin/lib/MinikinInternal.h"
 
 namespace minikin {
 

@@ -16,7 +16,7 @@
 
 #define LOG_TAG "Minikin"
 
-#include "lib/SystemFonts.h"
+#include "src/ports/shaper/minikin/lib/SystemFonts.h"
 
 namespace minikin {
 

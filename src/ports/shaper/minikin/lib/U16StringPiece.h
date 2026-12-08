@@ -19,7 +19,7 @@
 
 #include <vector>
 
-#include "lib/Range.h"
+#include "src/ports/shaper/minikin/lib/Range.h"
 
 namespace minikin {
 

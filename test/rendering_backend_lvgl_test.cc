@@ -4,13 +4,7 @@
 // Link Textra's LVGL backend and the same LVGL configuration/library as the
 // host.
 #include <lvgl/lvgl.h>
-#include <textra/capi/textra.h>
-#include <textra/fontmgr_collection.h>
-#include <textra/layout_drawer.h>
-#include <textra/layout_region.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/tttext_context.h>
+#include <textra/textra.h>
 
 #include <algorithm>
 #include <cmath>
@@ -18,6 +12,18 @@
 #include <cstdlib>
 #include <cstring>
 #include <vector>
+
+#include "src/capi/textra_text_context_internal.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/fontmgr_collection.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
+#include "src/textlayout/paragraph.h"
+#include "src/textlayout/text_layout.h"
+#include "test/capi/backend_operations_test_support.h"
+#include "test/capi/canvas_operations_test_support.h"
+#include "test/capi/typeface_operations_test_support.h"
 
 #define CHECK(x)                                      \
   do {                                                \
@@ -64,38 +70,47 @@ struct Metrics {
   uint32_t lines;
 };
 Metrics RenderCpp(Bitmap& bitmap, const char* text, bool imported) {
-  auto manager = PlatformHelper::CreateFontManager();
+  auto manager = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
   CHECK(manager);
-  FontmgrCollection fonts(manager);
+  FontmgrCollection fonts(std::move(manager));
   auto layout =
-      PlatformHelper::CreateTextLayout(RenderingBackend::kLVGL, &fonts);
+      ttoffice::tttext::TextLayout::Create(RenderingBackend::kLVGL, &fonts);
   CHECK(layout);
   auto paragraph = Paragraph::Create();
-  Style style;
+  ttoffice::tttext::Style style;
   style.SetTextSize(16);
-  style.SetForegroundColor(TTColor(0xff202020));
+  style.SetForegroundColor(textra_color_t(0xff202020));
   TypefaceRef face;
   if (imported) {
-    face = PlatformHelper::CreateTypefaceHelper(LV_FONT_DEFAULT, manager);
+    face = ttoffice::tttext::AdoptTypefaceRef(ImportPlatformTypeface(
+        GetDefaultRenderingBackend(), LV_FONT_DEFAULT, manager.get()));
     CHECK(face);
-    FontDescriptor descriptor;
-    descriptor.platform_font_ =
-        reinterpret_cast<uintptr_t>(manager->getPlatformFontFromTypeface(face));
-    CHECK(manager->createTypefaceFromPlatformFont(
-              reinterpret_cast<void*>(descriptor.platform_font_)) == face);
+    FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+    std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+        descriptor_cleanup(&descriptor, textra_font_descriptor_reset);
+    descriptor.platform_font = reinterpret_cast<uintptr_t>(const_cast<void*>(
+        textra_font_manager_get_native_font(manager.get(), (face).get())));
+    CHECK(ttoffice::tttext::AdoptTypefaceRef(
+              textra_font_manager_get_typeface_from_native(
+                  manager.get(),
+                  reinterpret_cast<void*>(descriptor.platform_font))) == face);
     style.SetFontDescriptor(descriptor);
   }
   paragraph->AddTextRun(&style, text);
-  TTTextContext context;
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(64, 48, LayoutMode::kDefinite, LayoutMode::kDefinite);
   CHECK(layout->Layout(paragraph.get(), &region, context) ==
         LayoutResult::kNormal);
-  auto canvas = PlatformHelper::CreateCanvasHelper(&bitmap.layer, manager);
+  auto canvas = ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(), &bitmap.layer,
+                           manager.get()),
+      DestroyPlatformCanvas);
   CHECK(canvas);
-  canvas->StartPaint();
+  ttoffice::tttext::TestCanvasStartPaint(canvas.get());
   LayoutDrawer drawer(canvas.get());
   drawer.DrawLayoutPage(&region);
-  canvas->EndPaint();
+  ttoffice::tttext::TestCanvasEndPaint(canvas.get());
   bitmap.Drain();
   return {region.GetLayoutedWidth(), region.GetLayoutedHeight(),
           region.GetLineCount()};
@@ -150,6 +165,7 @@ Metrics RenderC(Bitmap& bitmap, const char* text, bool imported,
   co.native_canvas = &bitmap.layer;
   textra_layout_drawer_options_t draw{sizeof(draw), &co};
   textra_layout_drawer_t* drawer = nullptr;
+  OK(InitializeTestCanvas(draw.canvas));
   OK(textra_layout_drawer_create(&draw, &drawer));
   OK(textra_layout_drawer_draw_region(drawer, region));
   auto first = bitmap.Pixels();
@@ -172,34 +188,50 @@ Metrics RenderC(Bitmap& bitmap, const char* text, bool imported,
 }  // namespace
 int main() {
   lv_init();
-  CHECK(PlatformHelper::GetDefaultBackend() == RenderingBackend::kLVGL);
-  CHECK(PlatformHelper::IsBackendAvailable(RenderingBackend::kLVGL));
-  CHECK(!PlatformHelper::CreateFontManager(RenderingBackend::kInvalid));
-  CHECK(!PlatformHelper::CreateCanvasHelper(static_cast<void*>(nullptr)));
-  CHECK(
-      !PlatformHelper::CreateTypefaceHelper(static_cast<const void*>(nullptr)));
-  auto manager = PlatformHelper::CreateFontManager();
-  CHECK(manager && manager->countFamilies() > 0);
-  auto face = PlatformHelper::CreateTypefaceHelper(LV_FONT_DEFAULT, manager);
-  auto other = PlatformHelper::CreateTypefaceHelper(LV_FONT_DEFAULT, manager);
-  CHECK(face && other && face->GetUniqueId() != other->GetUniqueId());
+  CHECK(static_cast<ttoffice::tttext::RenderingBackend>(
+            GetDefaultRenderingBackend()) == RenderingBackend::kLVGL);
+  CHECK(IsRenderingBackendAvailable(
+      static_cast<textra_rendering_backend_t>(RenderingBackend::kLVGL)));
+  CHECK(!ttoffice::tttext::AdoptFontManager(CreatePlatformFontManager(
+      static_cast<textra_rendering_backend_t>(RenderingBackend::kInvalid),
+      nullptr)));
+  CHECK(!ttoffice::tttext::CanvasOwner(
+      CreatePlatformCanvas(GetDefaultRenderingBackend(),
+                           static_cast<void*>(nullptr), nullptr),
+      DestroyPlatformCanvas));
+  CHECK(!ttoffice::tttext::AdoptTypefaceRef(
+      ImportPlatformTypeface(GetDefaultRenderingBackend(),
+                             static_cast<const void*>(nullptr), nullptr)));
+  auto manager = ttoffice::tttext::AdoptFontManager(
+      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+  CHECK(manager &&
+        ttoffice::tttext::TestFontManagerCountFamilies(manager.get()) > 0);
+  auto face = ttoffice::tttext::AdoptTypefaceRef(ImportPlatformTypeface(
+      GetDefaultRenderingBackend(), LV_FONT_DEFAULT, manager.get()));
+  auto other = ttoffice::tttext::AdoptTypefaceRef(ImportPlatformTypeface(
+      GetDefaultRenderingBackend(), LV_FONT_DEFAULT, manager.get()));
+  CHECK(face && other && face->unique_id != other->unique_id);
   lv_font_glyph_dsc_t d{};
   CHECK(lv_font_get_glyph_dsc(LV_FONT_DEFAULT, &d, 'A', 0));
-  CHECK(face->UnicharToGlyph('A') == 'A');
-  CHECK(std::fabs(face->GetHorizontalAdvance('A', 16) - d.adv_w) < .001f);
+  CHECK(textra_typeface_unichar_to_glyph(face.get(), 'A', 0) == 'A');
+  CHECK(std::fabs(textra_typeface_get_horizontal_advance(face.get(), 'A', 16) -
+                  d.adv_w) < .001f);
   {
     Bitmap bitmap;
-    auto canvas = PlatformHelper::CreateCanvasHelper(&bitmap.layer);
+    auto canvas = ttoffice::tttext::CanvasOwner(
+        CreatePlatformCanvas(GetDefaultRenderingBackend(), &bitmap.layer,
+                             nullptr),
+        DestroyPlatformCanvas);
     CHECK(canvas);
     std::memset(bitmap.buffer->data, 0x7f, bitmap.buffer->data_size);
-    canvas->Clear();
+    ttoffice::tttext::TestCanvasClear(canvas.get());
     auto pixels = bitmap.Pixels();
     CHECK(std::all_of(pixels.begin(), pixels.end(),
                       [](uint8_t p) { return p == 0; }));
-    canvas->Save();
-    canvas->ClipRect(2, 3, 10, 12, false);
+    ttoffice::tttext::TestCanvasSave(canvas.get());
+    ttoffice::tttext::TestCanvasClipRect(canvas.get(), 2, 3, 10, 12, false);
     CHECK(bitmap.layer._clip_area.x1 == 2 && bitmap.layer._clip_area.y1 == 3);
-    canvas->Restore();
+    ttoffice::tttext::TestCanvasRestore(canvas.get());
     CHECK(bitmap.layer._clip_area.x1 == 0 && bitmap.layer._clip_area.y1 == 0);
   }
   int count = 0;

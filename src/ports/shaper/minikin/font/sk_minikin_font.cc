@@ -4,7 +4,7 @@
 
 
 
-#include "sk_minikin_font.h"
+#include "src/ports/shaper/minikin/font/sk_minikin_font.h"
 
 
 #include "core/SkFont.h"
@@ -12,9 +12,9 @@
 #include "core/SkPaint.h"
 #include "core/SkStream.h"
 #include "core/SkTypeface.h"
-#include "ports/shaper/minikin/lib/MinikinExtent.h"
-#include "ports/shaper/minikin/lib/MinikinPaint.h"
-#include "ports/shaper/minikin/lib/MinikinRect.h"
+#include "src/ports/shaper/minikin/lib/MinikinExtent.h"
+#include "src/ports/shaper/minikin/lib/MinikinPaint.h"
+#include "src/ports/shaper/minikin/lib/MinikinRect.h"
 
 namespace minikin {
 SkMinikinFont::SkMinikinFont(sk_sp<SkTypeface> &typeface)

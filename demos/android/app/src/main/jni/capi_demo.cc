@@ -2,9 +2,11 @@
 // Licensed under the Apache License Version 2.0.
 
 #include <jni.h>
-#include <textra/platform_helper.h>
 
 #include "demos/capi/textra_demo_cpp.hpp"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/text_layout.h"
 
 extern "C" JNIEXPORT jfloatArray JNICALL
 Java_com_lynx_textra_demo_CapiDemoActivity_nativeRender(JNIEnv* env, jclass,
@@ -30,15 +32,20 @@ Java_com_lynx_textra_demo_CapiDemoActivity_nativeRender(JNIEnv* env, jclass,
           320, 200, &metrics, rounded ? TEXTRA_TRUE : TEXTRA_FALSE, font_size);
     textra_text_layout_clear_shape_cache();
   } else {
-    auto manager = PlatformHelper::CreateFontManager();
-    auto canvas = PlatformHelper::CreateCanvasHelper(native_canvas, manager);
+    auto manager = ttoffice::tttext::AdoptFontManager(
+        CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
+    auto canvas = ttoffice::tttext::CanvasOwner(
+        CreatePlatformCanvas(GetDefaultRenderingBackend(), native_canvas,
+                             manager.get()),
+        DestroyPlatformCanvas);
     if (!manager || !canvas) return nullptr;
-    canvas->StartPaint();
-    if (!textra_demo::RenderCpp(RenderingBackend::kAndroid, manager, nullptr,
+    ttoffice::tttext::FontmgrCollection fonts(std::move(manager));
+    ttoffice::tttext::CanvasStartPaint(canvas.get());
+    if (!textra_demo::RenderCpp(RenderingBackend::kAndroid, fonts, nullptr,
                                 canvas.get(), case_id, 320, 200, &metrics,
                                 rounded, font_size))
       status = TEXTRA_STATUS_INTERNAL_ERROR;
-    canvas->EndPaint();
+    ttoffice::tttext::CanvasEndPaint(canvas.get());
     if (env->ExceptionCheck()) return nullptr;
   }
   if (status) {

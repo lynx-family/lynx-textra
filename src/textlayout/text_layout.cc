@@ -2,18 +2,20 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <textra/fontmgr_collection.h>
-#include <textra/macro.h>
-#include <textra/paragraph.h>
-#include <textra/platform_helper.h>
-#include <textra/text_layout.h>
-#include <textra/tttext_context.h>
+#include "src/textlayout/text_layout.h"
 
 #include <algorithm>
 #include <cmath>
 #include <utility>
 
+#include "src/capi/textra_style_internal.h"
+#include "src/capi/textra_text_context_internal.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/ports/platform_helper.h"
+#include "src/textlayout/fontmgr_collection.h"
 #include "src/textlayout/internal/boundary_analyst.h"
+#include "src/textlayout/macro.h"
+#include "src/textlayout/paragraph.h"
 #include "src/textlayout/shape_cache.h"
 #include "src/textlayout/single_line_paragraph_impl.h"
 #include "src/textlayout/style/style_manager.h"
@@ -26,8 +28,8 @@
 namespace ttoffice {
 namespace tttext {
 
-std::unique_ptr<TextLayout> PlatformHelper::CreateTextLayout(
-    RenderingBackend backend, FontmgrCollection* fonts) {
+std::unique_ptr<TextLayout> TextLayout::Create(RenderingBackend backend,
+                                               FontmgrCollection* fonts) {
   auto layout = std::make_unique<TextLayout>(fonts, backend);
   return layout->IsValid() ? std::move(layout) : nullptr;
 }
@@ -55,7 +57,7 @@ void TextLayout::ClearShapeCache() {
 }
 
 LayoutResult TextLayout::LayoutEx(Paragraph* para, LayoutRegion* page,
-                                  TTTextContext& context) const {
+                                  textra_text_context_t& context) const {
   if (!shaper_) return LayoutResult::kUnsupported;
   TTASSERT(para);
   TTASSERT(page);
@@ -81,7 +83,7 @@ LayoutResult TextLayout::LayoutEx(Paragraph* para, LayoutRegion* page,
 }
 
 bool TextLayout::LayoutSingleLine(Paragraph* paragraph,
-                                  TTTextContext& context) const {
+                                  textra_text_context_t& context) const {
   if (!shaper_) return false;
   if (!paragraph || paragraph->GetType() != ParagraphType::kSingleLine)
     return false;
@@ -92,15 +94,20 @@ bool TextLayout::LayoutSingleLine(Paragraph* paragraph,
   const auto length = static_cast<uint32_t>(result->text.size());
   const auto& style = result->input_style;
   if (!text || !length ||
-      style.GetVerticalAlignment() != CharacterVerticalAlignment::kBaseLine ||
-      style.GetWordSpacing() != 0 || style.GetBackgroundPainter() ||
-      style.GetBackgroundColor() != TTColor::UNDEFINED ||
-      style.GetDecorationType() != DecorationType::kNone ||
-      style.GetForegroundPainter() || !std::isfinite(style.GetTextSize()) ||
-      !std::isfinite(style.GetTextScale()) ||
-      !std::isfinite(style.GetLetterSpacing()) ||
-      !std::isfinite(style.GetBaselineOffset()) ||
-      !std::isfinite(style.GetTextSkew())) {
+      static_cast<CharacterVerticalAlignment>(
+          style.GetImpl().vertical_alignment) !=
+          CharacterVerticalAlignment::kBaseLine ||
+      style.GetImpl().word_spacing != 0 || style.GetBackgroundPainter() ||
+      static_cast<textra_color_t>(style.GetImpl().background_color) !=
+          TEXTRA_COLOR_TRANSPARENT ||
+      static_cast<DecorationType>(style.GetImpl().decoration_type) !=
+          DecorationType::kNone ||
+      style.GetForegroundPainter() ||
+      !std::isfinite(style.GetImpl().shape_style->text_size) ||
+      !std::isfinite(style.GetImpl().shape_style->text_scale) ||
+      !std::isfinite(style.GetImpl().letter_spacing) ||
+      !std::isfinite(style.GetImpl().baseline_offset) ||
+      !std::isfinite(style.GetImpl().text_skew)) {
     return false;
   }
   for (uint32_t index = 0; index < length; ++index) {
@@ -113,7 +120,8 @@ bool TextLayout::LayoutSingleLine(Paragraph* paragraph,
   shaper_->SetContext(context);
   result->style = result->input_style;
   auto& layout_style = result->style;
-  shaper_->ProcessShapeStyleTransform(layout_style);
+  shaper_->ProcessShapeStyleTransform(layout_style.GetImpl());
+  layout_style.ClearShapeStyle();
   if (!std::isfinite(layout_style.GetScaledTextSize()) ||
       layout_style.GetTextSize() <= 0 || layout_style.GetTextScale() <= 0) {
     return false;
@@ -126,30 +134,30 @@ bool TextLayout::LayoutSingleLine(Paragraph* paragraph,
   float max_ascent = 0;
   float max_descent = 0;
   float first_ascent = 0;
-  const ITypefaceHelper* previous = nullptr;
+  const Typeface* previous = nullptr;
+  auto* manager = shaper_->GetFontCollection().GetDefaultFontManager();
   for (uint32_t i = 0; i < shaped->GlyphCount(); ++i) {
-    const auto& font = shaped->Font(i);
-    if (!font) return false;
-    if (font.get() == previous) continue;
-    previous = font.get();
-    const auto& info = font->GetFontInfo(layout_style.GetTextSize());
-    max_ascent = std::min(max_ascent, info.GetAscent());
-    max_descent = std::max(max_descent, info.GetDescent());
-    if (i == 0) first_ascent = info.GetAscent();
+    const auto& source_font = shaped->Font(i);
+    if (!source_font) return false;
+    if (source_font->typeface == previous) continue;
+    previous = source_font->typeface;
+    const auto font =
+        GetFontAtSize(source_font, layout_style.GetTextSize(), manager);
+    const auto* info = textra_font_get_metrics(font.get());
+    max_ascent = std::min(max_ascent, info->ascent);
+    max_descent = std::max(max_descent, info->descent);
+    if (i == 0) first_ascent = info->ascent;
   }
   float skew = layout_style.GetTextSkew();
-  bool fake_italic = layout_style.GetItalic();
   const auto& first_font = shaped->Font(0);
-  const auto& desired = layout_style.GetFontDescriptor().font_style_;
-  if (desired != first_font->FontStyle()) {
-    fake_italic =
-        desired.GetSlant() == FontStyle::kItalic_Slant &&
-        first_font->FontStyle().GetSlant() != FontStyle::kItalic_Slant;
-  }
-  if (fake_italic) skew += FAKE_ITALIC_SKEW;
+  if (TypefaceNeedsFakeItalic(first_font->typeface,
+                              &layout_style.GetFontDescriptor().font_style) ||
+      layout_style.GetItalic())
+    skew += FAKE_ITALIC_SKEW;
   if (!FloatsEqual(skew, 0) && layout_style.GetTextScale() != 1.f) {
-    first_ascent =
-        first_font->GetFontInfo(layout_style.GetScaledTextSize()).GetAscent();
+    const auto font =
+        GetFontAtSize(first_font, layout_style.GetScaledTextSize(), manager);
+    first_ascent = textra_font_get_metrics(font.get())->ascent;
   }
   result->skew_extra = skew * std::abs(first_ascent);
   result->width =
@@ -171,7 +179,7 @@ bool TextLayout::LayoutSingleLine(Paragraph* paragraph,
 }
 
 SingleLineParagraphImpl::SingleLineParagraphImpl()
-    : input_style(StyleImpl::DefaultStyle()) {}
+    : input_style(Style::DefaultStyle()) {}
 SingleLineParagraphImpl::~SingleLineParagraphImpl() = default;
 uint32_t SingleLineParagraphImpl::GetCharCount() const {
   return static_cast<uint32_t>(text.size());
@@ -212,16 +220,14 @@ void SingleLineParagraphImpl::AddTextRun(const Style* value,
     RejectOperation("AddTextRun after the first run");
     return;
   }
-  input_style = value ? value->GetImpl() : StyleImpl::DefaultStyle();
+  input_style = value ? *value : Style::DefaultStyle();
   text = base::U8StringToU32(content, length);
   Invalidate();
 }
-void SingleLineParagraphImpl::AddShapeRun(const Style*,
-                                          std::shared_ptr<RunDelegate>, bool) {
+void SingleLineParagraphImpl::AddShapeRun(const Style*, RunDelegateRef, bool) {
   RejectOperation("AddShapeRun");
 }
-void SingleLineParagraphImpl::AddGhostShapeRun(const Style*,
-                                               std::shared_ptr<RunDelegate>) {
+void SingleLineParagraphImpl::AddGhostShapeRun(const Style*, RunDelegateRef) {
   RejectOperation("AddGhostShapeRun");
 }
 void SingleLineParagraphImpl::ApplyStyleInRange(const Style&, uint32_t,
@@ -235,7 +241,7 @@ void SingleLineParagraphImpl::RestoreStyle() {
 const BoundaryAnalyst& SingleLineParagraphImpl::GetBoundaries() const {
   if (!boundaries_) {
     StyleManager styles;
-    styles.SetParagraphStyle(input_style);
+    styles.SetParagraphStyle(input_style.GetImpl());
     boundaries_ = std::make_unique<BoundaryAnalyst>(
         text.data(), GetCharCount(), kLineBreakStrategyDefault, styles);
   }
@@ -252,15 +258,16 @@ float SingleLineParagraphImpl::GetMinIntrinsicWidth() const {
     const auto boundary = boundaries.GetBoundaryType(pos);
     if (pos + 1 != count && boundary < BoundaryType::kLineBreakable &&
         !(boundary >= BoundaryType::kGraphme &&
-          input_style.GetWordBreak() == WordBreakType::kBreakAll))
+          static_cast<WordBreakType>(input_style.GetImpl().word_break) ==
+              WordBreakType::kBreakAll))
       continue;
     auto end = pos + 1;
     while (end > start && base::IsSpaceChar(text[end - 1])) --end;
     if (end > start) {
-      minimum = std::max(
-          minimum,
-          shaped->MeasureWidth(start, end - start, style.GetLetterSpacing()) +
-              std::abs(skew_extra));
+      minimum = std::max(minimum,
+                         shaped->MeasureWidth(start, end - start,
+                                              style.GetImpl().letter_spacing) +
+                             std::abs(skew_extra));
     }
     start = pos + 1;
   }
