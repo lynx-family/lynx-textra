@@ -19,6 +19,20 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
                               for path in ROOT.glob(expanded) if path.is_file())
         return result
 
+    def test_podspec_capi_sources_survive_cleanup(self):
+        packaged = self.podspec_files("source_files", "pod_target_xcconfig")
+        required = {path.relative_to(ROOT).as_posix()
+                    for path in (ROOT / "src/capi").iterdir()
+                    if path.is_file() and path.suffix in (".h", ".hpp", ".c", ".cc")}
+        self.assertTrue(required <= packaged, required - packaged)
+
+    def test_podspec_source_paths_exist(self):
+        spec = (ROOT / "LynxTextra.podspec").read_text()
+        block = spec.split("sp.source_files", 1)[1].split("sp.pod_target_xcconfig", 1)[0]
+        for pattern in re.findall(r'"([^"\n]+)"', block):
+            with self.subTest(pattern=pattern):
+                self.assertTrue(any(path.is_file() for path in ROOT.glob(pattern)), pattern)
+
     def test_only_c_platform_adapters_are_published(self):
         self.assertFalse((ROOT / "public/textra/capi").exists())
         spec = (ROOT / "LynxTextra.podspec").read_text()
