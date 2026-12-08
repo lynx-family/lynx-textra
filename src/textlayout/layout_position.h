@@ -34,7 +34,7 @@ class LayoutPosition {
   uint32_t GetCharIdx() const { return char_idx_; }
   void SetCharIdx(uint32_t char_idx) { char_idx_ = char_idx; }
   const LayoutPosition& PrevRun(uint32_t run_count = 1) {
-    if (run_idx_ >= 0 && run_idx_ - run_count >= 0) {
+    if (run_idx_ >= run_count) {
       run_idx_ -= run_count;
       char_idx_ = 0;
     }

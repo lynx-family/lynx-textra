@@ -3,11 +3,11 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/text_layout.h"
 
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_drawer.h"
 #include "src/textlayout/paragraph_impl.h"
+#include "src/textlayout/text_layout.h"
 #include "test_src.h"
 #include "test_utils.h"
 
@@ -20,7 +20,7 @@ TEST(ShapeTest, SmallShapeTest) {
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
   paragraph.AddTextRun(&default_rpr, "一二三");
   auto small_shape = std::make_unique<TestShape>(100, 50);
-  paragraph.AddShapeRun({}, std::move(small_shape), true);
+  paragraph.AddShapeRun({}, MakeTestRunDelegate(std::move(small_shape)), true);
   paragraph.AddTextRun(&default_rpr, "四五六");
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto layout_page = std::make_unique<LayoutRegion>(width, height);
@@ -39,7 +39,7 @@ TEST(ShapeTest, LargeShapeTest) {
   paragraph.GetParagraphStyle().SetDefaultStyle(default_rpr);
   paragraph.AddTextRun(&default_rpr, "一二三");
   auto large_shape = std::make_unique<TestShape>(600, 300);
-  paragraph.AddShapeRun({}, std::move(large_shape), true);
+  paragraph.AddShapeRun({}, MakeTestRunDelegate(std::move(large_shape)), true);
   paragraph.AddTextRun(&default_rpr, "四五六");
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto layout_page = std::make_unique<LayoutRegion>(width, height);

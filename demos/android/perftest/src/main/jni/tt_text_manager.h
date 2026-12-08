@@ -5,40 +5,25 @@
 #ifndef DEMOS_ANDROID_PERFTEST_SRC_MAIN_JNI_TT_TEXT_MANAGER_H_
 #define DEMOS_ANDROID_PERFTEST_SRC_MAIN_JNI_TT_TEXT_MANAGER_H_
 
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/font_descriptor_internal.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/icu_wrapper.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/paragraph.h"
-#include "src/textlayout/style/paragraph_style.h"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/text_layout.h"
-#include "src/capi/textra_text_context_internal.h"
+#include <textra/textra.h>
 
 #include <memory>
-
-using namespace tttext;
 
 class TTTextManager {
  public:
   TTTextManager();
-  ~TTTextManager() = default;
+  ~TTTextManager();
 
   void CreateParagraph();
   void AddText(const char* content, float font_size, uint32_t color);
-  LayoutRegion* LayoutContent(float height);
-  FontManager* GetDefaultFontManager() {
-    return font_collection_.GetDefaultFontManager();
-  }
-  LayoutRegion* GetRetgion() { return region_.get(); }
+  textra_layout_region_t* LayoutContent(float height);
+  textra_layout_region_t* GetRetgion() { return region_; }
 
  private:
-  FontmgrCollection font_collection_;
-  std::unique_ptr<TextLayout> layout_;
-  std::unique_ptr<Paragraph> paragraph;
-  std::unique_ptr<textra_text_context_t> context_;
-  std::unique_ptr<LayoutRegion> region_;
+  textra_text_layout_t* layout_ = nullptr;
+  textra_paragraph_t* paragraph = nullptr;
+  textra_text_context_t* context_ = nullptr;
+  textra_layout_region_t* region_ = nullptr;
 };
 
 #endif  // DEMOS_ANDROID_PERFTEST_SRC_MAIN_JNI_TT_TEXT_MANAGER_H_

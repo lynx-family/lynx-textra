@@ -34,6 +34,11 @@ set_target_properties(skity PROPERTIES
         IMPORTED_LOCATION "${SKITY_CAPI_ROOT}/jni/${ANDROID_ABI}/libskity.so"
         INTERFACE_INCLUDE_DIRECTORIES "${SKITY_CAPI_ROOT}/prefab/modules/skity/include"
 )
+# Package the codec dependency through the same CMake imported-target path.
+add_library(skity_codec SHARED IMPORTED)
+set_target_properties(skity_codec PROPERTIES
+        IMPORTED_LOCATION "${SKITY_CAPI_ROOT}/jni/${ANDROID_ABI}/libskity-codec.so")
+target_link_libraries(skity_demo skity_codec)
 target_compile_definitions(skity_demo PRIVATE -DSKITY_JNI_PKG="com/lynx/textra/skitydemo")
 find_library( # Sets the name of the path variable.
         log-lib

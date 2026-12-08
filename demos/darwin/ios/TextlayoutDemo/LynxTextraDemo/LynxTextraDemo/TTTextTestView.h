@@ -6,12 +6,9 @@
 #define DEMOS_DARWIN_IOS_TEXTLAYOUTDEMO_LYNXTEXTRADEMO_LYNXTEXTRADEMO_TTTEXTTESTVIEW_H_
 
 #import <UIKit/UIKit.h>
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
+#include <textra/textra.h>
 
 NS_ASSUME_NONNULL_BEGIN
-
-using namespace tttext;
 
 @interface TTTextTestView : UIView
 

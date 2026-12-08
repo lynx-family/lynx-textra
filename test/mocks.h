@@ -18,6 +18,13 @@ class MockTTShaper : public TTShaper {
   explicit MockTTShaper(FontmgrCollection& font_collection) noexcept
       : TTShaper(font_collection) {}
 
+  explicit MockTTShaper(std::unique_ptr<FontmgrCollection> fonts)
+      : TTShaper(*fonts), owned_fonts_(std::move(fonts)) {}
+
+ private:
+  std::unique_ptr<FontmgrCollection> owned_fonts_;
+
+ public:
   MOCK_METHOD(void, OnShapeText, (const ShapeKey&, ShapeResult*), (const));
 };
 
@@ -47,8 +54,8 @@ class MockTypefaceHelper : public TypefaceProvider<MockTypefaceHelper> {
               (const Unichar* unichars, uint32_t count, GlyphID* glyphs),
               (const));
   MOCK_METHOD(uint32_t, GetUnitsPerEm, (), (const));
-  MOCK_METHOD(void, OnCreateFontInfo, (textra_font_metrics_t * info, float font_size),
-              (const));
+  MOCK_METHOD(void, OnCreateFontInfo,
+              (textra_font_metrics_t * info, float font_size), (const));
 };
 
 class MockCanvasHelper : public CanvasProvider<MockCanvasHelper> {
@@ -76,8 +83,7 @@ class MockCanvasHelper : public CanvasProvider<MockCanvasHelper> {
               ());
   MOCK_METHOD(void, DrawColor, (uint32_t color), ());
   MOCK_METHOD(void, DrawLine,
-              (float x1, float y1, float x2, float y2,
-               textra_paint_t* painter),
+              (float x1, float y1, float x2, float y2, textra_paint_t* painter),
               ());
   MOCK_METHOD(void, DrawRect,
               (float left, float top, float right, float bottom,
@@ -94,11 +100,11 @@ class MockCanvasHelper : public CanvasProvider<MockCanvasHelper> {
                float startAngle, float sweepAngle, bool useCenter,
                textra_paint_t* painter),
               ());
-  MOCK_METHOD(void, DrawPath, (const textra_path_t* path, textra_paint_t* painter), ());
+  MOCK_METHOD(void, DrawPath,
+              (const textra_path_t* path, textra_paint_t* painter), ());
   MOCK_METHOD(void, DrawArcTo,
               (float start_x, float start_y, float mid_x, float mid_y,
-               float end_x, float end_y, float radius,
-               textra_paint_t* painter),
+               float end_x, float end_y, float radius, textra_paint_t* painter),
               ());
   MOCK_METHOD(void, DrawText,
               (const tttext::Typeface* font, const char* text,

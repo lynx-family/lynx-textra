@@ -7,22 +7,12 @@
 #include <memory>
 
 #include "paragraph_test.h"
-#include "src/capi/textra_text_context_internal.h"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/paragraph.h"
-#include "src/textlayout/style/style.h"
-#include "src/textlayout/text_layout.h"
 
 @interface TTTextView () {
-  std::unique_ptr<TextLayout> layout_;
-  std::unique_ptr<textra_text_context_t> context_;
-  std::unique_ptr<Paragraph> paragraph_;
-  std::unique_ptr<LayoutRegion> layout_region_;
-  std::unique_ptr<FontmgrCollection> font_collection_;
+  textra_text_layout_t* layout_;
+  textra_text_context_t* context_;
+  textra_paragraph_t* paragraph_;
+  textra_layout_region_t* layout_region_;
 }
 @end
 
@@ -30,17 +20,19 @@
 
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
-  auto fontmgr = ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
-  font_collection_ = std::make_unique<FontmgrCollection>(std::move(fontmgr));
-  layout_ = std::make_unique<TextLayout>(font_collection_.get(),
-                                         RenderingBackend::kIOS);
-  context_ = std::make_unique<textra_text_context_t>();
-  paragraph_ = Paragraph::Create();
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  textra_text_layout_create(&options, &layout_);
+  textra_text_context_create(&context_);
   return self;
 }
 
 - (void)dealloc {
+  textra_layout_region_destroy(layout_region_);
+  textra_text_context_destroy(context_);
+  textra_paragraph_destroy(paragraph_);
+  textra_text_layout_destroy(layout_);
 }
 
 - (void)LayoutParagraphWithSize:(CGSize)size {
@@ -53,16 +45,35 @@
   auto str = "عربي";
   //  auto str = "میں بہت بڑا مداح ہوں!";
   //  auto str = "❄️ 冬日慵懒";
-  FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
-  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
-      fd_cleanup(&fd, textra_font_descriptor_reset);
-  fd.font_style = {500, 5, 0};
-  tttext::Style style;
-  style.SetFontDescriptor(fd);
-  style.SetTextSize(24);
-  paragraph_->AddTextRun(&style, str);
-  layout_region_ = std::make_unique<LayoutRegion>(size.width, size.height);
-  layout_->Layout(paragraph_.get(), layout_region_.get(), *context_);
+  textra_layout_region_destroy(layout_region_);
+  layout_region_ = nullptr;
+  textra_text_context_reset(context_);
+  textra_paragraph_destroy(paragraph_);
+  textra_paragraph_options_t paragraph_options{};
+  paragraph_options.struct_size = sizeof(paragraph_options);
+  textra_paragraph_create(&paragraph_options, &paragraph_);
+  textra_font_descriptor_t* descriptor = nullptr;
+  textra_font_descriptor_create(&descriptor);
+  textra_font_style_t font_style{500, 5, 0};
+  textra_font_descriptor_set_font_style(descriptor, &font_style);
+  textra_style_t* style = nullptr;
+  textra_style_create(&style);
+  textra_style_set_font_descriptor(style, descriptor);
+  textra_style_set_text_size(style, 24);
+  textra_paragraph_add_text_run(paragraph_, style, str,
+                                static_cast<uint32_t>(strlen(str)));
+  textra_style_destroy(style);
+  textra_font_descriptor_destroy(descriptor);
+  textra_layout_region_options_t options{};
+  options.struct_size = sizeof(options);
+  options.width = size.width;
+  options.height = size.height;
+  options.width_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  options.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  textra_layout_region_create(&options, &layout_region_);
+  textra_layout_flow_t flow;
+  textra_text_layout_layout(layout_, paragraph_, layout_region_, context_,
+                            &flow);
 }
 
 // Only override drawRect: if you perform custom drawing.
@@ -70,13 +81,22 @@
 - (void)drawRect:(CGRect)rect {
   [super drawRect:rect];
   UIGraphicsGetCurrentContext();
-  auto ios_canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(),
-                           UIGraphicsGetCurrentContext(), nullptr),
-      DestroyPlatformCanvas);
-  ttoffice::tttext::CanvasDrawColor(ios_canvas.get(), 0xFFFFFFFF);
-  LayoutDrawer layout_drawer(ios_canvas.get());
-  layout_drawer.DrawLayoutPage(layout_region_.get());
+  if (!layout_region_) return;
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  canvas.native_canvas = UIGraphicsGetCurrentContext();
+  if (textra_native_canvas_callbacks_initialize(&canvas)) return;
+  canvas.callbacks->draw_color(canvas.native_canvas, 0xFFFFFFFF);
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = &canvas;
+  textra_layout_drawer_t* drawer = nullptr;
+  if (!textra_layout_drawer_create(&options, &drawer)) {
+    textra_layout_drawer_draw_region(drawer, layout_region_);
+    textra_layout_drawer_destroy(drawer);
+  }
+  canvas.callbacks->destroy(canvas.native_canvas);
 }
 
 - (void)layoutSubviews {
@@ -85,10 +105,9 @@
 }
 
 + (void)TestWithId:(int32_t)id
-          onCanvas:(Canvas*)canvas
-    fontCollection:(FontmgrCollection*)font_collection {
-  ParagraphTest paragraph_test(RenderingBackend::kIOSSelfRendering,
-                               font_collection);
+          onCanvas:(textra_canvas_t*)canvas
+    fontCollection:(const textra_text_layout_options_t*)options {
+  ParagraphTest paragraph_test(*options);
   paragraph_test.TestWithId(canvas, 500, id);
 }
 @end

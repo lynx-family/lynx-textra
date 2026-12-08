@@ -93,16 +93,17 @@ TEST_F(SkityHostCanvasTest, FollowingSolidDrawHasNoPreviousGradient) {
   textra_paint_t view{};
 
   view.gradient = &gradient;
-  ASSERT_EQ(canvas_.callbacks->draw_rect(nullptr, canvas_.native_canvas, 0, 0,
-                                         64, 64, &view),
-            TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      canvas_.callbacks->draw_rect(canvas_.native_canvas, 0, 0, 64, 64, &view),
+      TEXTRA_STATUS_OK);
   native_->Flush();
   EXPECT_NE(bitmap_.GetPixel(32, 32), 0xff00ff00u);
   view.gradient = nullptr;
   view.fill_color = 0xff00ff00u;
-  ASSERT_EQ(canvas_.callbacks->draw_rect(nullptr, canvas_.native_canvas, 0, 0,
-                                         64, 64, &view),
-            TEXTRA_STATUS_OK);
+  view.has_fill_color = TEXTRA_TRUE;
+  ASSERT_EQ(
+      canvas_.callbacks->draw_rect(canvas_.native_canvas, 0, 0, 64, 64, &view),
+      TEXTRA_STATUS_OK);
   native_->Flush();
   EXPECT_EQ(bitmap_.GetPixel(32, 32), 0xff00ff00u);
 }
@@ -138,9 +139,9 @@ TEST_F(SkityHostCanvasTest, UndefinedFillKeepsSdkDefault) {
 
   view = *painter.get();
   EXPECT_EQ(view.fill_color, TEXTRA_COLOR_TRANSPARENT);
-  ASSERT_EQ(canvas_.callbacks->draw_rect(nullptr, canvas_.native_canvas, 0, 0,
-                                         64, 64, &view),
-            TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      canvas_.callbacks->draw_rect(canvas_.native_canvas, 0, 0, 64, 64, &view),
+      TEXTRA_STATUS_OK);
   native_->Flush();
   EXPECT_EQ(bitmap_.GetPixel(32, 32), 0xff000000u);
 }
@@ -149,6 +150,7 @@ TEST(SkityPaintTest, EachDrawPaintUsesItsOwnProperties) {
   textra_paint_t view{};
 
   view.fill_color = 0xff00ff00u;
+  view.has_fill_color = TEXTRA_TRUE;
   auto first = textra_skity_impl_build_resolved_paint(&view);
   ASSERT_NE(first, nullptr);
   std::unique_ptr<skity_paint_s, decltype(&skity_paint_destroy)> first_owner(

@@ -9,12 +9,10 @@
 
 #include <map>
 
-#include "src/textlayout/layout_drawer_listener.h"
-#include "src/textlayout/macro.h"
-class JavaDrawerCallback final : public tttext::LayoutDrawerListener {
+class JavaDrawerCallback final {
  public:
   JavaDrawerCallback(JNIEnv* env, jobject callback) {}
-  ~JavaDrawerCallback() override = default;
+  ~JavaDrawerCallback() = default;
 
  public:
   void SetJNIEnv(JNIEnv* env) {}
