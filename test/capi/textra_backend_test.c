@@ -109,30 +109,32 @@ static textra_status_t platform(void* u, void* p, void* f, const void** out) {
   *out = f;
   return 0;
 }
-static textra_status_t advance(void* u, void* p, uint16_t g, float z,
+static textra_status_t advance(void* u, const textra_font_t* p, uint16_t g,
                                float* out) {
   (void)u;
   (void)p;
-  *out = g + z;
+  *out = g + textra_font_get_size(p);
   return 0;
 }
-static textra_status_t advances(void* u, void* p, const uint16_t* g, uint32_t n,
-                                float z, float* out) {
-  for (uint32_t i = 0; i < n; ++i) advance(u, p, g[i], z, out + i);
+static textra_status_t advances(void* u, const textra_font_t* p,
+                                const uint16_t* g, uint32_t n, float* out) {
+  for (uint32_t i = 0; i < n; ++i) advance(u, p, g[i], out + i);
   return 0;
 }
-static textra_status_t bound(void* u, void* p, uint16_t g, float z,
+static textra_status_t bound(void* u, const textra_font_t* p, uint16_t g,
                              textra_rect_t* out) {
   (void)u;
   (void)p;
   (void)g;
+  const float z = textra_font_get_size(p);
   *out = (textra_rect_t){1, -z, 3, z};
   return 0;
 }
-static textra_status_t bounds(void* u, void* p, const uint16_t* g, uint32_t n,
-                              float z, textra_rect_t* out) {
+static textra_status_t bounds(void* u, const textra_font_t* p,
+                              const uint16_t* g, uint32_t n,
+                              textra_rect_t* out) {
   (void)n;
-  return bound(u, p, g ? *g : 0, z, out);
+  return bound(u, p, g ? *g : 0, out);
 }
 static unsigned data_calls, data_size_calls;
 static textra_status_t data(void* u, void* p, const void** out) {
@@ -174,11 +176,12 @@ static textra_status_t units(void* u, void* p, uint32_t* out) {
   *out = 1000;
   return 0;
 }
-static textra_status_t metrics(void* u, void* p, float z,
+static textra_status_t metrics(void* u, const textra_font_t* p,
                                textra_font_metrics_t* out) {
   (void)u;
   (void)p;
   if (fail_metrics) return TEXTRA_STATUS_INTERNAL_ERROR;
+  const float z = textra_font_get_size(p);
   out->top = -z;
   out->ascent = -z * .8f;
   out->descent = z * .2f;
@@ -223,38 +226,42 @@ int main(void) {
   canvas_api.struct_size = sizeof(canvas_api);
   canvas_api.version = TEXTRA_ABI_VERSION;
   canvas_api.destroy = destroy_canvas;
-  textra_backend_typeface_api_t face_api = {sizeof(face_api),
-                                            TEXTRA_ABI_VERSION,
-                                            destroy,
-                                            advance,
-                                            advances,
-                                            bound,
-                                            bounds,
-                                            data,
-                                            data_size,
-                                            font_index,
-                                            glyph,
-                                            glyphs,
-                                            units,
-                                            metrics,
-                                            NULL,
-                                            style,
-                                            native};
+  textra_backend_typeface_api_t face_api = {
+      .struct_size = sizeof(face_api),
+      .version = TEXTRA_ABI_VERSION,
+      .destroy = destroy,
+      .font_callbacks =
+          {
+              .horizontal_advance = advance,
+              .horizontal_advances = advances,
+              .width_bound = bound,
+              .width_bounds = bounds,
+              .get_metrics = metrics,
+          },
+      .font_data = data,
+      .font_data_size = data_size,
+      .font_index = font_index,
+      .unichar_to_glyph = glyph,
+      .unichars_to_glyphs = glyphs,
+      .units_per_em = units,
+      .font_style = style,
+      .get_native_font = native,
+  };
   textra_backend_font_manager_api_t manager_api = {
-      sizeof(manager_api),
-      TEXTRA_ABI_VERSION,
-      destroy,
-      count,
-      match_family_style,
-      match_generic_family,
-      match_family_style_literal,
-      match_family_style_character,
-      make_from_file,
-      legacy_make_typeface,
-      legacy_make_typeface_literal,
-      create_typeface_from_native_font,
-      platform,
-      NULL};
+      .struct_size = sizeof(manager_api),
+      .version = TEXTRA_ABI_VERSION,
+      .destroy = destroy,
+      .count_families = count,
+      .match_family_style = match_family_style,
+      .match_generic_family = match_generic_family,
+      .match_family_style_literal = match_family_style_literal,
+      .match_family_style_character = match_family_style_character,
+      .make_from_file = make_from_file,
+      .legacy_make_typeface = legacy_make_typeface,
+      .legacy_make_typeface_literal = legacy_make_typeface_literal,
+      .create_typeface_from_native_font = create_typeface_from_native_font,
+      .get_native_font = platform,
+  };
   textra_canvas_options_t co = {sizeof(co), TEXTRA_RENDERING_BACKEND_SKIA, 0,
                                 NULL, &canvas_api};
   textra_font_manager_options_t mo = {sizeof(mo), NULL, &manager_api, &face_api,
