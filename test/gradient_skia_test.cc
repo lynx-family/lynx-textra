@@ -3,8 +3,7 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include <textra/platform/skia/skia_canvas_helper.h>
-#include <textra/platform/skia/skia_typeface_helper.h>
+#include <textra/platform/textra_capi_skia.h>
 
 #include "include/core/SkBitmap.h"
 #include "include/core/SkFontMgr.h"
@@ -26,12 +25,12 @@ class GradientSkiaTest : public testing::Test {
     bitmap_.eraseColor(SK_ColorTRANSPARENT);
     canvas_ = std::make_unique<SkCanvas>(bitmap_);
     helper_ = CreateSkiaCanvas(canvas_.get());
-    painter_ = std::make_unique<textra_paint_t>();
+    painter_.reset(new textra_paint_t{});
     textra_paint_set_fill_color(painter_.get(), TEXTRA_COLOR_WHITE);
     gradient_.linear.angle = 90;
     gradient_.stops = {{TEXTRA_COLOR_RED, 0}, {TEXTRA_COLOR_BLUE, 1}};
   }
-  void Fill(const GradientBounds& bounds = {0, 0, 160, 100}) {
+  void Fill(const std::array<float, 4>& bounds = {0, 0, 160, 100}) {
     textra_paint_set_fill_gradient(painter_.get(),
                                    gradient_.Resolve(bounds).get());
     ttoffice::tttext::TestCanvasDrawRect(helper_.get(), 0, 0, 160, 100,
@@ -157,8 +156,8 @@ TEST_F(GradientSkiaTest, GlyphOriginDoesNotMoveGradientAndStrokeStaysSolid) {
   textra_paint_set_fill_gradient(painter_.get(),
                                  gradient_.Resolve({0, 0, 160, 100}).get());
   ttoffice::tttext::TestCanvasDrawGlyphs(helper_.get(), typeface.get(), 2,
-                                         glyphs, nullptr, 0, 15, 75, x, y,
-                                         painter_.get());
+                                         glyphs, TEXTRA_WRITE_DIRECTION_LTR, 15,
+                                         75, x, y, painter_.get());
   int red = 0, blue = 0, green = 0;
   for (int y = 0; y < 100; ++y) {
     for (int x = 0; x < 160; ++x) {
@@ -182,14 +181,14 @@ TEST_F(GradientSkiaTest, GradientPreservesSyntheticBoldCoverage) {
   textra_paint_set_fill_gradient(painter_.get(),
                                  gradient_.Resolve({0, 0, 160, 100}).get());
   ttoffice::tttext::TestCanvasDrawGlyphs(helper_.get(), typeface.get(), 1,
-                                         &glyph, nullptr, 0, 15, 75, &x, &y,
-                                         painter_.get());
+                                         &glyph, TEXTRA_WRITE_DIRECTION_LTR, 15,
+                                         75, &x, &y, painter_.get());
   const auto regular = Coverage();
   bitmap_.eraseColor(SK_ColorTRANSPARENT);
-  painter_->SetBold(true);
+  painter_->fake_bold = TEXTRA_TRUE;
   ttoffice::tttext::TestCanvasDrawGlyphs(helper_.get(), typeface.get(), 1,
-                                         &glyph, nullptr, 0, 15, 75, &x, &y,
-                                         painter_.get());
+                                         &glyph, TEXTRA_WRITE_DIRECTION_LTR, 15,
+                                         75, &x, &y, painter_.get());
   EXPECT_GT(Coverage(), regular * 1.05f);
 }
 
@@ -218,12 +217,13 @@ TEST_F(GradientSkiaTest, ShadowUsesItsOwnSolidColor) {
   uint16_t glyph = textra_typeface_unichar_to_glyph(typeface.get(), 'H', 0);
   float x = 0, y = 0;
   textra_paint_set_text_size(painter_.get(), 64);
-  painter_->SetShadowList({{TEXTRA_COLOR_GREEN, {0, 0}, 4}});
+  const textra_text_shadow_t shadow{TEXTRA_COLOR_GREEN, 0, 0, 4};
+  textra_paint_set_shadows(painter_.get(), &shadow, 1);
   textra_paint_set_fill_gradient(painter_.get(),
                                  gradient_.Resolve({0, 0, 160, 100}).get());
   ttoffice::tttext::TestCanvasDrawGlyphs(helper_.get(), typeface.get(), 1,
-                                         &glyph, nullptr, 0, 15, 75, &x, &y,
-                                         painter_.get());
+                                         &glyph, TEXTRA_WRITE_DIRECTION_LTR, 15,
+                                         75, &x, &y, painter_.get());
   int green = 0;
   for (int y = 0; y < 100; ++y) {
     for (int x = 0; x < 160; ++x) {
@@ -244,8 +244,14 @@ TEST_F(GradientSkiaTest, CustomNativePaintKeepsPriority) {
   ASSERT_EQ(textra_style_create(&style), TEXTRA_STATUS_OK);
   std::unique_ptr<textra_style_t, decltype(&textra_style_destroy)> style_owner(
       style, textra_style_destroy);
-  ASSERT_EQ(textra_host::SetSkiaForegroundPaint(style, native_paint),
-            TEXTRA_STATUS_OK);
+  textra_host_paint_options_t host_options{};
+  host_options.struct_size = sizeof(host_options);
+  host_options.paint = &native_paint;
+  textra_host_paint_t* host = nullptr;
+  ASSERT_EQ(textra_host_paint_create(&host_options, &host), TEXTRA_STATUS_OK);
+  std::unique_ptr<textra_host_paint_t, decltype(&textra_host_paint_destroy)>
+      host_owner(host, textra_host_paint_destroy);
+  ASSERT_EQ(textra_style_set_foreground_paint(style, host), TEXTRA_STATUS_OK);
   ASSERT_EQ(textra_style_set_text_stroke(style, TEXTRA_COLOR_RED, 4),
             TEXTRA_STATUS_OK);
   textra_gradient_stop_t stops[]{{TEXTRA_COLOR_RED, 0}, {TEXTRA_COLOR_BLUE, 1}};
@@ -267,7 +273,7 @@ TEST_F(GradientSkiaTest, CustomNativePaintKeepsPriority) {
   options.struct_size = sizeof(options);
   options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
   options.native_canvas = canvas_.get();
-  options.callbacks = &textra_host::SkiaCanvasCallbacks();
+  options.callbacks = &textra_native::skia_backend::CanvasApi();
   textra_canvas_t* canvas = nullptr;
   ASSERT_EQ(
       (canvas = &options,
@@ -308,7 +314,7 @@ TEST_F(GradientSkiaTest, HostPaintOverrideUsesCapWithoutMutatingSdkPaint) {
   textra_paint_t view{};
 
   view = *paint;
-  const auto resolved = textra_host::BuildSkiaPaint(view);
+  const auto resolved = textra_native::skia_backend::Paint(&view);
   EXPECT_EQ(resolved.getStrokeCap(), SkPaint::kRound_Cap);
   EXPECT_EQ(native_paint.getStrokeCap(), SkPaint::kButt_Cap);
   ASSERT_EQ(textra_paint_set_host_paint(paint, nullptr), TEXTRA_STATUS_OK);
@@ -321,9 +327,9 @@ TEST(SkiaPaintTest, EachDrawPaintUsesItsOwnProperties) {
 
   view.text_size = 14;
   view.fill_color = SK_ColorGREEN;
-  const auto first = textra_host::BuildSkiaPaint(view);
+  const auto first = textra_native::skia_backend::Paint(&view);
   view.fill_color = SK_ColorRED;
-  const auto second = textra_host::BuildSkiaPaint(view);
+  const auto second = textra_native::skia_backend::Paint(&view);
   EXPECT_EQ(first.getColor(), SK_ColorGREEN);
   EXPECT_EQ(second.getColor(), SK_ColorRED);
 }
