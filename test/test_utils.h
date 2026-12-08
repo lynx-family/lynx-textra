@@ -5,12 +5,6 @@
 #ifndef TEST_TEST_UTILS_H_
 #define TEST_TEST_UTILS_H_
 
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/layout_region.h"
-#include <textra/platform/skity/skity_canvas_helper.h>
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/text_layout.h"
-#include "src/textlayout/text_line.h"
 #include <textra/textra.h>
 
 #include <algorithm>
@@ -33,7 +27,12 @@
 #include "demos/darwin/macos/skity_png.h"
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
 #include "src/ports/shaper/skshaper/shaper_skshaper.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_drawer.h"
+#include "src/textlayout/layout_region.h"
 #include "src/textlayout/paragraph_impl.h"
+#include "src/textlayout/text_layout.h"
+#include "src/textlayout/text_line.h"
 #include "test/callback_providers.h"
 #include "test/capi/backend_operations_test_support.h"
 
@@ -63,12 +62,19 @@ class TestShapingResultReader final
   float ReadPositionY(uint32_t idx) const { return positions_.at(idx)[1]; }
   uint32_t ReadIndices(uint32_t idx) const { return indices_.at(idx); }
   TypefaceRef ReadFontId(uint32_t idx) const { return font_; }
+  FontRef ReadFont(uint32_t idx) const override {
+    if (!measurement_font_)
+      measurement_font_ = CreateTestFontRef(font_, font_size_);
+    return measurement_font_;
+  }
   std::vector<std::array<float, 2>> advances_;
   std::vector<std::array<float, 2>> positions_;
   std::vector<GlyphID> glyphs_;
   std::vector<uint32_t> indices_;
   uint32_t text_count_;
   TypefaceRef font_;
+  float font_size_ = 24;
+  mutable FontRef measurement_font_;
 };
 
 class TestShaper : public TTShaper {
@@ -88,6 +94,7 @@ class TestShaper : public TTShaper {
                              0};  // FIXME: hard-coded [x, y]
     }
     reader.font_ = font_collection_.defaultFallback();
+    reader.font_size_ = key.style_.GetFontSize();
     result->AppendPlatformShapingResult(reader);
   }
 };
@@ -98,27 +105,27 @@ class FixedMetricsTypefaceHelper
   explicit FixedMetricsTypefaceHelper(uint32_t unique_id = 1)
       : TypefaceProvider<FixedMetricsTypefaceHelper>(unique_id) {}
 
-  float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const {
+  virtual float GetHorizontalAdvance(GlyphID glyph_id, float font_size) const {
     return font_size;
   }
 
-  void GetHorizontalAdvances(GlyphID glyph_ids[], uint32_t count,
-                             float widths[], float font_size) const {
+  virtual void GetHorizontalAdvances(GlyphID glyph_ids[], uint32_t count,
+                                     float widths[], float font_size) const {
     for (uint32_t i = 0; i < count; ++i) {
       widths[i] = GetHorizontalAdvance(glyph_ids[i], font_size);
     }
   }
 
-  void GetWidthBound(float* rect_ltwh, GlyphID glyph_id,
-                     float font_size) const {
+  virtual void GetWidthBound(float* rect_ltwh, GlyphID glyph_id,
+                             float font_size) const {
     rect_ltwh[0] = 0.f;
     rect_ltwh[1] = -0.75f * font_size;
     rect_ltwh[2] = font_size;
     rect_ltwh[3] = font_size;
   }
 
-  void GetWidthBounds(float* rect_ltrb, GlyphID glyphs[], uint32_t glyph_count,
-                      float font_size) {
+  virtual void GetWidthBounds(float* rect_ltrb, GlyphID glyphs[],
+                              uint32_t glyph_count, float font_size) {
     if (glyph_count == 0) {
       rect_ltrb[0] = 0.f;
       rect_ltrb[1] = 0.f;
@@ -132,27 +139,29 @@ class FixedMetricsTypefaceHelper
     rect_ltrb[3] = 0.25f * font_size;
   }
 
-  const void* GetFontData() const { return nullptr; }
-  size_t GetFontDataSize() const { return 0; }
-  int GetFontIndex() const { return 0; }
+  virtual const void* GetFontData() const { return nullptr; }
+  virtual size_t GetFontDataSize() const { return 0; }
+  virtual int GetFontIndex() const { return 0; }
 
-  uint16_t UnicharToGlyph(Unichar codepoint,
-                          uint32_t variationSelector = 0) const {
+  virtual uint16_t UnicharToGlyph(Unichar codepoint,
+                                  uint32_t variationSelector = 0) const {
     return static_cast<uint16_t>(codepoint == 0 ? 0 : 1);
   }
 
-  void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
-                        GlyphID* glyphs) const {
+  virtual void UnicharsToGlyphs(const Unichar* unichars, uint32_t count,
+                                GlyphID* glyphs) const {
     for (uint32_t i = 0; i < count; ++i) {
       glyphs[i] = UnicharToGlyph(unichars[i]);
     }
   }
 
-  uint32_t GetUnitsPerEm() const { return 1000; }
+  virtual uint32_t GetUnitsPerEm() const { return 1000; }
 
  public:
-  void OnCreateFontInfo(textra_font_metrics_t* info, float font_size) const {
-    *info = textra_font_metrics_t(-0.75f * font_size, 0.25f * font_size, font_size);
+  virtual void OnCreateFontInfo(textra_font_metrics_t* info,
+                                float font_size) const {
+    *info = textra_font_metrics_make(-0.75f * font_size, 0.25f * font_size,
+                                     font_size);
   }
 };
 
@@ -192,6 +201,7 @@ class FixedBidiTestShaper : public TTShaper {
       reader.advances_[i] = {font_size, 0.f};
     }
     reader.font_ = typeface_;
+    reader.font_size_ = key.style_.GetFontSize();
     result->AppendPlatformShapingResult(reader);
   }
 
@@ -237,8 +247,9 @@ class TestUtils {
   }
   static FontmgrCollection& getFontmgrCollection() {
     static FontmgrCollection font_collection = []() {
-      auto font_manager = CreateSkityTestFontManager();
-      return FontmgrCollection(std::move(font_manager));
+      auto options = CreateSkityTestFontManager();
+      return FontmgrCollection(AdoptFontManager(
+          CreatePlatformFontManager(TEXTRA_RENDERING_BACKEND_SKITY, &options)));
     }();
     return font_collection;
   }
@@ -268,9 +279,9 @@ class TestUtils {
       TextLine* line = region.GetLine(i);
       float bounding_rect[4];
       line->GetBoundingRectForLine(bounding_rect);
-      auto painter = std::make_unique<textra_paint_t>();
-      painter->SetStrokeColor(TEXTRA_COLOR_GREEN);
-      painter->SetStrokeWidth(1);
+      auto painter = TestCreatePaint();
+      textra_paint_set_stroke_color(painter.get(), TEXTRA_COLOR_GREEN);
+      textra_paint_set_stroke_width(painter.get(), 1);
       ttoffice::tttext::TestCanvasDrawRect(
           &(canvas_helper), bounding_rect[0], bounding_rect[1],
           bounding_rect[0] + bounding_rect[2],

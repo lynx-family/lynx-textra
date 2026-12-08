@@ -5,10 +5,6 @@
 #include <jni.h>
 
 #include "paragraph_test.h"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/text_layout.h"
 
 extern "C" JNIEXPORT jobjectArray JNICALL
 Java_com_lynx_textra_demo_PageView_getCppTestList(JNIEnv* env, jclass clazz) {
@@ -37,16 +33,21 @@ Java_com_lynx_textra_demo_PageView_drawCppTestCase(JNIEnv* env, jobject thiz,
                                                    jobject native_canvas,
                                                    jint case_id,
                                                    float width_px) {
-  auto manager = ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
-  auto canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(), native_canvas,
-                           manager.get()),
-      DestroyPlatformCanvas);
-  if (!canvas) return;
-  tttext::FontmgrCollection font_collection(std::move(manager));
-  ParagraphTest paragraph_test(RenderingBackend::kAndroid, &font_collection);
-  ttoffice::tttext::CanvasStartPaint(canvas.get());
-  paragraph_test.TestWithId(canvas.get(), width_px, case_id);
-  ttoffice::tttext::CanvasEndPaint(canvas.get());
+  if (textra_android_runtime_initialize(env) != TEXTRA_STATUS_OK) return;
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_ANDROID;
+  canvas.native_canvas = native_canvas;
+  if (textra_native_canvas_callbacks_initialize(&canvas) != TEXTRA_STATUS_OK)
+    return;
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_ANDROID;
+  ParagraphTest paragraph_test(options);
+  if (canvas.callbacks->start_paint)
+    canvas.callbacks->start_paint(canvas.native_canvas);
+  paragraph_test.TestWithId(&canvas, width_px, case_id);
+  if (canvas.callbacks->end_paint)
+    canvas.callbacks->end_paint(canvas.native_canvas);
+  canvas.callbacks->destroy(canvas.native_canvas);
 }

@@ -11,9 +11,6 @@
 #include <vector>
 
 #include "demos/capi/textra_demo_cpp.hpp"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/text_layout.h"
 namespace textra_demo {
 inline bool SaveIosPng(CGContextRef cg, const std::string& path) {
   auto image = CGBitmapContextCreateImage(cg);
@@ -35,15 +32,10 @@ inline bool SaveIosPng(CGContextRef cg, const std::string& path) {
  * bitmaps. Compare raw pixels, geometry and a second C render. Save all images.
  */
 inline bool RunIosComparison(const std::string& directory) {
-  using namespace ttoffice::tttext;
   constexpr auto backend = TEXTRA_RENDERING_BACKEND_IOS;
   auto status = TEXTRA_STATUS_OK;
-  if (status) return false;
   auto native_font = CTFontCreateWithName(CFSTR("Helvetica"), 24, nullptr);
   textra_typeface_options_t face{sizeof(face), backend, 0, native_font};
-  auto cpp_manager = ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
-  FontmgrCollection cpp_fonts(std::move(cpp_manager));
   FILE* report = fopen((directory + "/results.json").c_str(), "w");
   bool all = !status && report;
   if (report) fputs("[\n", report);
@@ -64,20 +56,24 @@ inline bool RunIosComparison(const std::string& directory) {
     auto a = make(cpp), b = make(c), r = make(repeat);
     CGColorSpaceRelease(space);
     textra_demo_metrics_t ma{}, mb{}, mr{};
-    const void* font = i == TEXTRA_DEMO_CASE_COUNT - 1 ? nullptr : native_font;
+    const auto* font = i == TEXTRA_DEMO_CASE_COUNT - 1 ? nullptr : &face;
     bool old_ok = false;
     if (a && b && r) {
-      auto old_canvas = ttoffice::tttext::CanvasOwner(
-          CreatePlatformCanvas(GetDefaultRenderingBackend(), a, nullptr),
-          DestroyPlatformCanvas);
-      old_ok = RenderCpp(static_cast<RenderingBackend>(backend), cpp_fonts,
-                         font, old_canvas.get(), i, 320, 200, &ma);
+      textra_canvas_t old_canvas{};
+      old_canvas.struct_size = sizeof(old_canvas);
+      old_canvas.backend = backend;
+      old_canvas.native_canvas = a;
+      if (!textra_native_canvas_callbacks_initialize(&old_canvas)) {
+        old_ok =
+            RenderCpp(backend, &old_canvas, i, 320, 200, &ma, false, 24, font);
+        old_canvas.callbacks->destroy(old_canvas.native_canvas);
+      }
       for (int pass = 0; pass < 2; ++pass) {
         textra_canvas_options_t co{sizeof(co), backend, 0, pass ? r : b};
         textra_canvas_options_t canvas = co;
         if (!status)
-          status = textra_demo_render(backend, nullptr, font ? &face : nullptr,
-                                      &canvas, i, 320, 200, pass ? &mr : &mb);
+          status = textra_demo_render(backend, nullptr, font, &canvas, i, 320,
+                                      200, pass ? &mr : &mb);
         if (status) break;
       }
     } else
@@ -109,7 +105,7 @@ inline bool RunIosComparison(const std::string& directory) {
     fclose(report);
   }
   CFRelease(native_font);
-  TextLayout::ClearShapeCache();
+  textra_text_layout_clear_shape_cache();
   return all;
 }
 }  // namespace textra_demo

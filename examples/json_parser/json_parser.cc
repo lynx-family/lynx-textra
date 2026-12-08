@@ -4,12 +4,8 @@
 
 #include "examples/json_parser/json_parser.h"
 
-#include "src/textlayout/font_descriptor_internal.h"
-#include "src/textlayout/layout_definition.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/style/paragraph_style.h"
-#include "src/textlayout/text_layout.h"
-
+#include <cassert>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <optional>
@@ -21,24 +17,35 @@
 #include "rapidjson/document.h"
 #include "rapidjson/error/en.h"
 #include "rapidjson/rapidjson.h"
-#include "src/textlayout/paragraph_impl.h"
-#include "src/textlayout/tt_shaper.h"
 
 using namespace rapidjson;
 
 namespace {
 constexpr float kDefaultTextSize = 30.f;
 
-ttoffice::tttext::Style GetDefaultStyle() {
-  ttoffice::tttext::Style style;
-  style.SetTextSize(kDefaultTextSize);
-  return style;
+using StyleOwner =
+    std::unique_ptr<textra_style_t, decltype(&textra_style_destroy)>;
+using ParagraphStyleOwner =
+    std::unique_ptr<textra_paragraph_style_t,
+                    decltype(&textra_paragraph_style_destroy)>;
+void CheckStatus(textra_status_t status) {
+  if (status != TEXTRA_STATUS_OK)
+    throw std::runtime_error("Textra status: " + std::to_string(status));
 }
-
-ttoffice::tttext::ParagraphStyle GetDefaultParagraphStyle() {
-  ttoffice::tttext::ParagraphStyle para_style;
-  para_style.SetDefaultStyle(GetDefaultStyle());
-  return para_style;
+StyleOwner GetDefaultStyle() {
+  textra_style_t* style = nullptr;
+  CheckStatus(textra_style_create(&style));
+  StyleOwner owner(style, textra_style_destroy);
+  CheckStatus(textra_style_set_text_size(style, kDefaultTextSize));
+  return owner;
+}
+ParagraphStyleOwner GetDefaultParagraphStyle() {
+  textra_paragraph_style_t* style = nullptr;
+  CheckStatus(textra_paragraph_style_create(&style));
+  ParagraphStyleOwner owner(style, textra_paragraph_style_destroy);
+  auto defaults = GetDefaultStyle();
+  CheckStatus(textra_paragraph_style_set_default_style(style, defaults.get()));
+  return owner;
 }
 }  // namespace
 
@@ -100,7 +107,7 @@ uint32_t ParseArgbColor(const std::string& color_str) {
   return std::stoul(hex, nullptr, 16);
 }
 
-void ParseTextShadowList(const Value& style_data, Style& style) {
+void ParseTextShadowList(const Value& style_data, StyleOwner& style) {
   if (!HasOptionalField(style_data, "text_shadow_list")) {
     return;
   }
@@ -110,45 +117,45 @@ void ParseTextShadowList(const Value& style_data, Style& style) {
     return;
   }
 
-  std::vector<TextShadow> text_shadow_list;
+  std::vector<textra_text_shadow_t> text_shadow_list;
   for (size_t i = 0; i < shadow_list_data.Size(); i++) {
     const auto& shadow_data = shadow_list_data[i];
     if (shadow_data.IsObject()) {
-      TextShadow shadow;
+      textra_text_shadow_t shadow{};
 
       // Parse color
       auto color_str = GetRequiredField<std::string>(shadow_data, "color");
-      shadow.color_ = textra_color_t(ParseArgbColor(color_str));
+      shadow.argb = textra_color_t(ParseArgbColor(color_str));
 
       // Parse offset
       if (HasOptionalField(shadow_data, "offset")) {
         const auto& offset_data = shadow_data["offset"];
         if (offset_data.IsArray() && offset_data.Size() >= 2) {
-          shadow.offset_[0] = offset_data[0].GetFloat();
-          shadow.offset_[1] = offset_data[1].GetFloat();
+          shadow.offset_x = offset_data[0].GetFloat();
+          shadow.offset_y = offset_data[1].GetFloat();
         }
       }
 
       // Parse blur_radius
-      shadow.blur_radius_ =
-          GetRequiredField<double>(shadow_data, "blur_radius");
+      shadow.blur_radius = GetRequiredField<double>(shadow_data, "blur_radius");
 
       text_shadow_list.push_back(shadow);
     }
   }
-  style.SetTextShadowList(text_shadow_list);
+  CheckStatus(textra_style_set_text_shadows(
+      style.get(), text_shadow_list.data(),
+      static_cast<uint32_t>(text_shadow_list.size())));
 }
 
 // Parse JSON Value into Style object
-Style ParseStyle(const Value& style_data) {
-  if (!style_data.IsObject()) {
-    throw std::runtime_error("Style data must be an object");
-  }
-  Style style = GetDefaultStyle();
-
+void ParseFontDescriptor(const Value& style_data, textra_style_t* style) {
   if (HasOptionalField(style_data, "font_descriptor")) {
     const auto& font_descriptor_data = style_data["font_descriptor"];
-    FontDescriptor font_descriptor;
+    textra_font_descriptor_t* descriptor = nullptr;
+    CheckStatus(textra_font_descriptor_create(&descriptor));
+    std::unique_ptr<textra_font_descriptor_t,
+                    decltype(&textra_font_descriptor_destroy)>
+        font_descriptor(descriptor, textra_font_descriptor_destroy);
 
     // Parse font family list
     if (HasOptionalField(font_descriptor_data, "font_family_list")) {
@@ -156,7 +163,9 @@ Style ParseStyle(const Value& style_data) {
           font_descriptor_data["font_family_list"].GetArray();
       for (const auto& family : family_list) {
         if (family.IsString()) {
-          font_descriptor.font_family_list_.push_back(family.GetString());
+          CheckStatus(textra_font_descriptor_add_family(
+              font_descriptor.get(), family.GetString(),
+              family.GetStringLength(), TEXTRA_TRUE));
         }
       }
     }
@@ -236,44 +245,59 @@ Style ParseStyle(const Value& style_data) {
         }
       }
 
-      font_descriptor.font_style_ =
-          textra_font_style_t(font_weight, font_width, font_slant);
+      textra_font_style_t font_style{
+          font_weight, static_cast<uint32_t>(font_width),
+          static_cast<textra_font_slant_t>(font_slant)};
+      CheckStatus(textra_font_descriptor_set_font_style(font_descriptor.get(),
+                                                        &font_style));
     }
 
-    style.SetFontDescriptor(font_descriptor);
+    CheckStatus(textra_style_set_font_descriptor(style, font_descriptor.get()));
   }
+}
+
+StyleOwner ParseStyle(const Value& style_data) {
+  if (!style_data.IsObject()) {
+    throw std::runtime_error("Style data must be an object");
+  }
+  auto style = GetDefaultStyle();
+
+  ParseFontDescriptor(style_data, style.get());
 
   // Parse TextSize
   if (HasOptionalField(style_data, "text_size")) {
     auto text_size = GetRequiredField<float>(style_data, "text_size");
-    style.SetTextSize(text_size);
+    CheckStatus(textra_style_set_text_size(style.get(), text_size));
   }
 
   // Parse TextScale
   if (HasOptionalField(style_data, "text_scale")) {
     auto text_scale = GetRequiredField<float>(style_data, "text_scale");
-    style.SetTextScale(text_scale);
+    CheckStatus(textra_style_set_text_scale(style.get(), text_scale));
   }
 
   // Parse ForegroundColor
   if (HasOptionalField(style_data, "foreground_color")) {
     auto fg_color =
         GetRequiredField<std::string>(style_data, "foreground_color");
-    style.SetForegroundColor(textra_color_t(ParseArgbColor(fg_color)));
+    CheckStatus(textra_style_set_foreground_color(
+        style.get(), textra_color_t(ParseArgbColor(fg_color))));
   }
 
   // Parse BackgroundColor
   if (HasOptionalField(style_data, "background_color")) {
     auto bg_color =
         GetRequiredField<std::string>(style_data, "background_color");
-    style.SetBackgroundColor(textra_color_t(ParseArgbColor(bg_color)));
+    CheckStatus(textra_style_set_background_color(
+        style.get(), textra_color_t(ParseArgbColor(bg_color))));
   }
 
   // Parse DecorationColor
   if (HasOptionalField(style_data, "decoration_color")) {
     auto decoration_color =
         GetRequiredField<std::string>(style_data, "decoration_color");
-    style.SetDecorationColor(textra_color_t(ParseArgbColor(decoration_color)));
+    CheckStatus(textra_style_set_decoration_color(
+        style.get(), textra_color_t(ParseArgbColor(decoration_color))));
   }
 
   // Parse DecorationType
@@ -281,13 +305,17 @@ Style ParseStyle(const Value& style_data) {
     auto decoration_type =
         GetRequiredField<std::string>(style_data, "decoration_type");
     if (decoration_type == "kNone") {
-      style.SetDecorationType(DecorationType::kNone);
+      CheckStatus(textra_style_set_decoration_type(style.get(),
+                                                   TEXTRA_DECORATION_NONE));
     } else if (decoration_type == "kUnderLine") {
-      style.SetDecorationType(DecorationType::kUnderLine);
+      CheckStatus(textra_style_set_decoration_type(
+          style.get(), TEXTRA_DECORATION_UNDERLINE));
     } else if (decoration_type == "kOverline") {
-      style.SetDecorationType(DecorationType::kOverline);
+      CheckStatus(textra_style_set_decoration_type(style.get(),
+                                                   TEXTRA_DECORATION_OVERLINE));
     } else if (decoration_type == "kLineThrough") {
-      style.SetDecorationType(DecorationType::kLineThrough);
+      CheckStatus(textra_style_set_decoration_type(
+          style.get(), TEXTRA_DECORATION_LINE_THROUGH));
     } else {
       throw std::runtime_error("Invalid decoration_type value: " +
                                decoration_type);
@@ -299,15 +327,20 @@ Style ParseStyle(const Value& style_data) {
     auto decoration_style =
         GetRequiredField<std::string>(style_data, "decoration_style");
     if (decoration_style == "kSolid") {
-      style.SetDecorationStyle(LineType::kSolid);
+      CheckStatus(textra_style_set_decoration_style(style.get(),
+                                                    TEXTRA_LINE_STYLE_SOLID));
     } else if (decoration_style == "kDouble") {
-      style.SetDecorationStyle(LineType::kDouble);
+      CheckStatus(textra_style_set_decoration_style(style.get(),
+                                                    TEXTRA_LINE_STYLE_DOUBLE));
     } else if (decoration_style == "kDotted") {
-      style.SetDecorationStyle(LineType::kDotted);
+      CheckStatus(textra_style_set_decoration_style(style.get(),
+                                                    TEXTRA_LINE_STYLE_DOTTED));
     } else if (decoration_style == "kDashed") {
-      style.SetDecorationStyle(LineType::kDashed);
+      CheckStatus(textra_style_set_decoration_style(style.get(),
+                                                    TEXTRA_LINE_STYLE_DASHED));
     } else if (decoration_style == "kWavy") {
-      style.SetDecorationStyle(LineType::kWavy);
+      CheckStatus(textra_style_set_decoration_style(style.get(),
+                                                    TEXTRA_LINE_STYLE_WAVY));
     } else {
       throw std::runtime_error("Invalid decoration_style value: " +
                                decoration_style);
@@ -318,40 +351,44 @@ Style ParseStyle(const Value& style_data) {
   if (HasOptionalField(style_data, "decoration_thickness_multiplier")) {
     auto thickness =
         GetRequiredField<float>(style_data, "decoration_thickness_multiplier");
-    style.SetDecorationThicknessMultiplier(thickness);
+    CheckStatus(textra_style_set_decoration_thickness_multiplier(style.get(),
+                                                                 thickness));
   }
 
   // Parse DecorationElementLength
   if (HasOptionalField(style_data, "decoration_element_length")) {
     auto element_length =
         GetRequiredField<float>(style_data, "decoration_element_length");
-    style.SetDecorationElementLength(element_length);
+    CheckStatus(textra_style_set_decoration_element_length(style.get(),
+                                                           element_length));
   }
 
   // Parse DecorationGapLength
   if (HasOptionalField(style_data, "decoration_gap_length")) {
     auto gap_length =
         GetRequiredField<float>(style_data, "decoration_gap_length");
-    style.SetDecorationGapLength(gap_length);
+    CheckStatus(
+        textra_style_set_decoration_gap_length(style.get(), gap_length));
   }
 
   // Parse DecorationSideMargin
   if (HasOptionalField(style_data, "decoration_side_margin")) {
     auto side_margin =
         GetRequiredField<float>(style_data, "decoration_side_margin");
-    style.SetDecorationSideMargin(side_margin);
+    CheckStatus(
+        textra_style_set_decoration_side_margin(style.get(), side_margin));
   }
 
   // Parse Bold
   if (HasOptionalField(style_data, "bold")) {
     auto bold = GetRequiredField<bool>(style_data, "bold");
-    style.SetBold(bold);
+    CheckStatus(textra_style_set_bold(style.get(), bold));
   }
 
   // Parse Italic
   if (HasOptionalField(style_data, "italic")) {
     auto italic = GetRequiredField<bool>(style_data, "italic");
-    style.SetItalic(italic);
+    CheckStatus(textra_style_set_italic(style.get(), italic));
   }
 
   // Parse VerticalAlignment
@@ -359,21 +396,29 @@ Style ParseStyle(const Value& style_data) {
     auto alignment =
         GetRequiredField<std::string>(style_data, "vertical_alignment");
     if (alignment == "kTop") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kTop);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_TOP));
     } else if (alignment == "kTextTop") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kTextTop);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_TEXT_TOP));
     } else if (alignment == "kMiddle") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kMiddle);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_MIDDLE));
     } else if (alignment == "kBaseLine") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kBaseLine);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_BASELINE));
     } else if (alignment == "kBottom") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kBottom);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_BOTTOM));
     } else if (alignment == "kTextBottom") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kTextBottom);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_TEXT_BOTTOM));
     } else if (alignment == "kSuperScript") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kSuperScript);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_SUPER_SCRIPT));
     } else if (alignment == "kSubScript") {
-      style.SetVerticalAlignment(CharacterVerticalAlignment::kSubScript);
+      CheckStatus(textra_style_set_vertical_alignment(
+          style.get(), TEXTRA_CHARACTER_ALIGNMENT_SUB_SCRIPT));
     } else {
       throw std::runtime_error("Invalid vertical_alignment value: " +
                                alignment);
@@ -383,13 +428,13 @@ Style ParseStyle(const Value& style_data) {
   // Parse WordSpacing
   if (HasOptionalField(style_data, "word_spacing")) {
     auto spacing = GetRequiredField<float>(style_data, "word_spacing");
-    style.SetWordSpacing(spacing);
+    CheckStatus(textra_style_set_word_spacing(style.get(), spacing));
   }
 
   // Parse LetterSpacing
   if (HasOptionalField(style_data, "letter_spacing")) {
     auto spacing = GetRequiredField<float>(style_data, "letter_spacing");
-    style.SetLetterSpacing(spacing);
+    CheckStatus(textra_style_set_letter_spacing(style.get(), spacing));
   }
 
   // Parse ForegroundPainter
@@ -406,11 +451,14 @@ Style ParseStyle(const Value& style_data) {
   if (HasOptionalField(style_data, "word_break")) {
     auto word_break = GetRequiredField<std::string>(style_data, "word_break");
     if (word_break == "kNormal") {
-      style.SetWordBreak(WordBreakType::kNormal);
+      CheckStatus(
+          textra_style_set_word_break(style.get(), TEXTRA_WORD_BREAK_NORMAL));
     } else if (word_break == "kBreakAll") {
-      style.SetWordBreak(WordBreakType::kBreakAll);
+      CheckStatus(textra_style_set_word_break(style.get(),
+                                              TEXTRA_WORD_BREAK_BREAK_ALL));
     } else if (word_break == "kKeepAll") {
-      style.SetWordBreak(WordBreakType::kKeepAll);
+      CheckStatus(
+          textra_style_set_word_break(style.get(), TEXTRA_WORD_BREAK_KEEP_ALL));
     } else {
       throw std::runtime_error("Invalid word_break value: " + word_break);
     }
@@ -419,7 +467,7 @@ Style ParseStyle(const Value& style_data) {
   // Parse BaselineOffset
   if (HasOptionalField(style_data, "baseline_offset")) {
     auto offset = GetRequiredField<float>(style_data, "baseline_offset");
-    style.SetBaselineOffset(offset);
+    CheckStatus(textra_style_set_baseline_offset(style.get(), offset));
   }
 
   ParseTextShadowList(style_data, style);
@@ -428,43 +476,56 @@ Style ParseStyle(const Value& style_data) {
 }
 
 // Parse JSON Value into ParagraphStyle object
-ParagraphStyle ParseParagraphStyle(const Value& style_data) {
-  if (!style_data.IsObject()) {
-    throw std::runtime_error("Paragraph style data must be an object");
-  }
-
-  ParagraphStyle para_style = GetDefaultParagraphStyle();
-
-  // Parse horizontal_alignment
+void ParseParagraphAlignment(const Value& style_data,
+                             textra_paragraph_style_t* para_style) {
   if (HasOptionalField(style_data, "horizontal_alignment")) {
     auto alignment =
         GetRequiredField<std::string>(style_data, "horizontal_alignment");
     if (alignment == "kLeft") {
-      para_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kLeft);
+      CheckStatus(textra_paragraph_style_set_horizontal_alignment(
+          para_style, TEXTRA_HORIZONTAL_ALIGNMENT_LEFT));
     } else if (alignment == "kCenter") {
-      para_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kCenter);
+      CheckStatus(textra_paragraph_style_set_horizontal_alignment(
+          para_style, TEXTRA_HORIZONTAL_ALIGNMENT_CENTER));
     } else if (alignment == "kRight") {
-      para_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kRight);
+      CheckStatus(textra_paragraph_style_set_horizontal_alignment(
+          para_style, TEXTRA_HORIZONTAL_ALIGNMENT_RIGHT));
     } else if (alignment == "kJustify") {
-      para_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kJustify);
+      CheckStatus(textra_paragraph_style_set_horizontal_alignment(
+          para_style, TEXTRA_HORIZONTAL_ALIGNMENT_JUSTIFY));
     } else if (alignment == "kDistributed") {
-      para_style.SetHorizontalAlign(ParagraphHorizontalAlignment::kDistributed);
+      CheckStatus(textra_paragraph_style_set_horizontal_alignment(
+          para_style, TEXTRA_HORIZONTAL_ALIGNMENT_DISTRIBUTED));
     } else {
       throw std::runtime_error("Invalid horizontal_alignment value: " +
                                alignment);
     }
   }
+}
+
+ParagraphStyleOwner ParseParagraphStyle(const Value& style_data) {
+  if (!style_data.IsObject()) {
+    throw std::runtime_error("Paragraph style data must be an object");
+  }
+
+  auto para_style = GetDefaultParagraphStyle();
+
+  // Parse horizontal_alignment
+  ParseParagraphAlignment(style_data, para_style.get());
 
   // Parse vertical_alignment
   if (HasOptionalField(style_data, "vertical_alignment")) {
     auto alignment =
         GetRequiredField<std::string>(style_data, "vertical_alignment");
     if (alignment == "kTop") {
-      para_style.SetVerticalAlign(ParagraphVerticalAlignment::kTop);
+      CheckStatus(textra_paragraph_style_set_vertical_alignment(
+          para_style.get(), TEXTRA_VERTICAL_ALIGNMENT_TOP));
     } else if (alignment == "kCenter") {
-      para_style.SetVerticalAlign(ParagraphVerticalAlignment::kCenter);
+      CheckStatus(textra_paragraph_style_set_vertical_alignment(
+          para_style.get(), TEXTRA_VERTICAL_ALIGNMENT_CENTER));
     } else if (alignment == "kBottom") {
-      para_style.SetVerticalAlign(ParagraphVerticalAlignment::kBottom);
+      CheckStatus(textra_paragraph_style_set_vertical_alignment(
+          para_style.get(), TEXTRA_VERTICAL_ALIGNMENT_BOTTOM));
     } else {
       throw std::runtime_error("Invalid vertical_alignment value: " +
                                alignment);
@@ -475,17 +536,23 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
     auto baseline =
         GetRequiredField<std::string>(style_data, "dominant_baseline");
     if (baseline == "kAlphabetic") {
-      para_style.SetDominantBaseline(DominantBaseline::kAlphabetic);
+      CheckStatus(textra_paragraph_style_set_dominant_baseline(
+          para_style.get(), TEXTRA_DOMINANT_BASELINE_ALPHABETIC));
     } else if (baseline == "kTop") {
-      para_style.SetDominantBaseline(DominantBaseline::kTop);
+      CheckStatus(textra_paragraph_style_set_dominant_baseline(
+          para_style.get(), TEXTRA_DOMINANT_BASELINE_TOP));
     } else if (baseline == "kMiddle") {
-      para_style.SetDominantBaseline(DominantBaseline::kMiddle);
+      CheckStatus(textra_paragraph_style_set_dominant_baseline(
+          para_style.get(), TEXTRA_DOMINANT_BASELINE_MIDDLE));
     } else if (baseline == "kBottom") {
-      para_style.SetDominantBaseline(DominantBaseline::kBottom);
+      CheckStatus(textra_paragraph_style_set_dominant_baseline(
+          para_style.get(), TEXTRA_DOMINANT_BASELINE_BOTTOM));
     } else if (baseline == "kHanging") {
-      para_style.SetDominantBaseline(DominantBaseline::kHanging);
+      CheckStatus(textra_paragraph_style_set_dominant_baseline(
+          para_style.get(), TEXTRA_DOMINANT_BASELINE_HANGING));
     } else if (baseline == "kIdeographic") {
-      para_style.SetDominantBaseline(DominantBaseline::kIdeographic);
+      CheckStatus(textra_paragraph_style_set_dominant_baseline(
+          para_style.get(), TEXTRA_DOMINANT_BASELINE_IDEOGRAPHIC));
     } else {
       throw std::runtime_error("Invalid dominant_baseline value: " + baseline);
     }
@@ -493,8 +560,9 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
 
   // Parse default_style
   if (HasOptionalField(style_data, "default_style")) {
-    Style default_style = ParseStyle(style_data["default_style"]);
-    para_style.SetDefaultStyle(default_style);
+    auto default_style = ParseStyle(style_data["default_style"]);
+    CheckStatus(textra_paragraph_style_set_default_style(para_style.get(),
+                                                         default_style.get()));
   }
 
   // Parse indent
@@ -503,43 +571,50 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
 
     if (HasOptionalField(indent_data, "start")) {
       auto start = GetRequiredField<float>(indent_data, "start");
-      para_style.SetStartIndentInPx(start);
+      CheckStatus(
+          textra_paragraph_style_set_start_indent(para_style.get(), start));
     }
 
     if (HasOptionalField(indent_data, "start_chars")) {
       auto start_chars = GetRequiredField<int>(indent_data, "start_chars");
-      para_style.SetStartIndentInCharCnt(start_chars);
+      CheckStatus(textra_paragraph_style_set_start_indent_in_chars(
+          para_style.get(), start_chars));
     }
 
     if (HasOptionalField(indent_data, "end")) {
       auto end = GetRequiredField<float>(indent_data, "end");
-      para_style.SetEndIndentInPx(end);
+      CheckStatus(textra_paragraph_style_set_end_indent(para_style.get(), end));
     }
 
     if (HasOptionalField(indent_data, "end_chars")) {
       auto end_chars = GetRequiredField<int>(indent_data, "end_chars");
-      para_style.SetEndIndentInCharCnt(end_chars);
+      CheckStatus(textra_paragraph_style_set_end_indent_in_chars(
+          para_style.get(), end_chars));
     }
 
     if (HasOptionalField(indent_data, "first_line")) {
       auto first_line = GetRequiredField<float>(indent_data, "first_line");
-      para_style.SetFirstLineIndentInPx(first_line);
+      CheckStatus(textra_paragraph_style_set_first_line_indent(para_style.get(),
+                                                               first_line));
     }
 
     if (HasOptionalField(indent_data, "first_line_chars")) {
       auto first_line_chars =
           GetRequiredField<int>(indent_data, "first_line_chars");
-      para_style.SetFirstLineIndentInCharCnt(first_line_chars);
+      CheckStatus(textra_paragraph_style_set_first_line_indent_in_chars(
+          para_style.get(), first_line_chars));
     }
 
     if (HasOptionalField(indent_data, "hanging")) {
       auto hanging = GetRequiredField<float>(indent_data, "hanging");
-      para_style.SetHangingIndentInPx(hanging);
+      CheckStatus(
+          textra_paragraph_style_set_hanging_indent(para_style.get(), hanging));
     }
 
     if (HasOptionalField(indent_data, "hanging_chars")) {
       auto hanging_chars = GetRequiredField<int>(indent_data, "hanging_chars");
-      para_style.SetHangingIndentInCharCnt(hanging_chars);
+      CheckStatus(textra_paragraph_style_set_hanging_indent_in_chars(
+          para_style.get(), hanging_chars));
     }
   }
 
@@ -549,12 +624,14 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
 
     if (HasOptionalField(spacing_data, "after_px")) {
       auto after_px = GetRequiredField<float>(spacing_data, "after_px");
-      para_style.SetSpacingAfterInPx(after_px);
+      CheckStatus(
+          textra_paragraph_style_set_spacing_after(para_style.get(), after_px));
     }
 
     if (HasOptionalField(spacing_data, "before_px")) {
       auto before_px = GetRequiredField<float>(spacing_data, "before_px");
-      para_style.SetSpacingBeforeInPx(before_px);
+      CheckStatus(textra_paragraph_style_set_spacing_before(para_style.get(),
+                                                            before_px));
     }
 
     if (HasOptionalField(spacing_data, "line_px")) {
@@ -563,11 +640,14 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
         auto line_rule =
             GetRequiredField<std::string>(spacing_data, "line_rule");
         if (line_rule == "kAuto") {
-          para_style.SetLineHeightInPx(line_px, RulerType::kAtLeast);
+          CheckStatus(textra_paragraph_style_set_line_height_in_px(
+              para_style.get(), line_px, TEXTRA_LINE_HEIGHT_RULE_AT_LEAST));
         } else if (line_rule == "kAtLeast") {
-          para_style.SetLineHeightInPxAtLeast(line_px);
+          CheckStatus(textra_paragraph_style_set_line_height_in_px_at_least(
+              para_style.get(), line_px));
         } else if (line_rule == "kExact") {
-          para_style.SetLineHeightInPxExact(line_px);
+          CheckStatus(textra_paragraph_style_set_line_height_in_px_exact(
+              para_style.get(), line_px));
         } else {
           throw std::runtime_error("Invalid spacing.line_rule value: " +
                                    line_rule);
@@ -575,19 +655,22 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
       }
     } else if (HasOptionalField(spacing_data, "line_percent")) {
       auto line_percent = GetRequiredField<float>(spacing_data, "line_percent");
-      para_style.SetLineHeightInPercent(line_percent);
+      CheckStatus(textra_paragraph_style_set_line_height_in_percent(
+          para_style.get(), line_percent));
     }
 
     if (HasOptionalField(spacing_data, "line_space_before_px")) {
       auto line_space_before =
           GetRequiredField<float>(spacing_data, "line_space_before_px");
-      para_style.SetLineSpaceBeforePx(line_space_before);
+      CheckStatus(textra_paragraph_style_set_line_space_before(
+          para_style.get(), line_space_before));
     }
 
     if (HasOptionalField(spacing_data, "line_space_after_px")) {
       auto line_space_after =
           GetRequiredField<float>(spacing_data, "line_space_after_px");
-      para_style.SetLineSpaceAfterPx(line_space_after);
+      CheckStatus(textra_paragraph_style_set_line_space_after(
+          para_style.get(), line_space_after));
     }
   }
 
@@ -596,11 +679,14 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
     auto direction =
         GetRequiredField<std::string>(style_data, "write_direction");
     if (direction == "kAuto") {
-      para_style.SetWriteDirection(WriteDirection::kAuto);
+      CheckStatus(textra_paragraph_style_set_write_direction(
+          para_style.get(), TEXTRA_WRITE_DIRECTION_AUTO));
     } else if (direction == "kLTR") {
-      para_style.SetWriteDirection(WriteDirection::kLTR);
+      CheckStatus(textra_paragraph_style_set_write_direction(
+          para_style.get(), TEXTRA_WRITE_DIRECTION_LTR));
     } else if (direction == "kRTL") {
-      para_style.SetWriteDirection(WriteDirection::kRTL);
+      CheckStatus(textra_paragraph_style_set_write_direction(
+          para_style.get(), TEXTRA_WRITE_DIRECTION_RTL));
     } else if (direction == "kTTB" || direction == "kBTT") {
       throw std::runtime_error("kBTT is currently not supported");
     } else {
@@ -611,7 +697,9 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
   // Parse ellipsis
   if (HasOptionalField(style_data, "ellipsis")) {
     auto ellipsis = GetRequiredField<std::string>(style_data, "ellipsis");
-    para_style.SetEllipsis(ellipsis.c_str());
+    CheckStatus(textra_paragraph_style_set_ellipsis(
+        para_style.get(), ellipsis.data(),
+        static_cast<uint32_t>(ellipsis.size())));
   }
 
   // Parse ellipsis_delegate
@@ -622,20 +710,25 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
   // Parse max_lines
   if (HasOptionalField(style_data, "max_lines")) {
     auto max_lines = GetRequiredField<int>(style_data, "max_lines");
-    para_style.SetMaxLines(max_lines);
+    CheckStatus(
+        textra_paragraph_style_set_max_lines(para_style.get(), max_lines));
   }
 
   if (HasOptionalField(style_data, "line_height_trim")) {
     const auto trim =
         GetRequiredField<std::string>(style_data, "line_height_trim");
     if (trim == "kNone") {
-      para_style.SetLineHeightTrim(LineHeightTrim::kNone);
+      CheckStatus(textra_paragraph_style_set_line_height_trim(
+          para_style.get(), TEXTRA_LINE_HEIGHT_TRIM_NONE));
     } else if (trim == "kFirstLineTop") {
-      para_style.SetLineHeightTrim(LineHeightTrim::kFirstLineTop);
+      CheckStatus(textra_paragraph_style_set_line_height_trim(
+          para_style.get(), TEXTRA_LINE_HEIGHT_TRIM_FIRST_LINE_TOP));
     } else if (trim == "kLastLineBottom") {
-      para_style.SetLineHeightTrim(LineHeightTrim::kLastLineBottom);
+      CheckStatus(textra_paragraph_style_set_line_height_trim(
+          para_style.get(), TEXTRA_LINE_HEIGHT_TRIM_LAST_LINE_BOTTOM));
     } else if (trim == "kBoth") {
-      para_style.SetLineHeightTrim(LineHeightTrim::kBoth);
+      CheckStatus(textra_paragraph_style_set_line_height_trim(
+          para_style.get(), TEXTRA_LINE_HEIGHT_TRIM_BOTH));
     } else {
       throw std::runtime_error("Invalid line_height_trim value: " + trim);
     }
@@ -644,28 +737,33 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
   // Parse line_height_override
   if (HasOptionalField(style_data, "line_height_override")) {
     auto override = GetRequiredField<bool>(style_data, "line_height_override");
-    para_style.SetLineHeightOverride(override);
+    CheckStatus(textra_paragraph_style_set_line_height_override(
+        para_style.get(), override));
   }
 
   if (HasOptionalField(style_data, "half_leading")) {
     auto override = GetRequiredField<bool>(style_data, "half_leading");
-    para_style.SetHalfLeading(override);
+    CheckStatus(
+        textra_paragraph_style_set_half_leading(para_style.get(), override));
   }
 
   if (HasOptionalField(style_data, "enable_text_bounds")) {
     auto override = GetRequiredField<bool>(style_data, "enable_text_bounds");
-    para_style.EnableTextBounds(override);
+    textra_paragraph_style_set_text_bounds_enabled(para_style.get(), override);
   }
 
   // Parse overflow_wrap
   if (HasOptionalField(style_data, "overflow_wrap")) {
     auto wrap = GetRequiredField<std::string>(style_data, "overflow_wrap");
     if (wrap == "kNormal") {
-      para_style.SetOverflowWrap(OverflowWrap::kNormal);
+      CheckStatus(textra_paragraph_style_set_overflow_wrap(
+          para_style.get(), TEXTRA_OVERFLOW_WRAP_NORMAL));
     } else if (wrap == "kAnywhere") {
-      para_style.SetOverflowWrap(OverflowWrap::kAnywhere);
+      CheckStatus(textra_paragraph_style_set_overflow_wrap(
+          para_style.get(), TEXTRA_OVERFLOW_WRAP_ANYWHERE));
     } else if (wrap == "kBreakWord") {
-      para_style.SetOverflowWrap(OverflowWrap::kBreakWord);
+      CheckStatus(textra_paragraph_style_set_overflow_wrap(
+          para_style.get(), TEXTRA_OVERFLOW_WRAP_BREAK_WORD));
     } else {
       throw std::runtime_error("Invalid overflow_wrap value: " + wrap);
     }
@@ -675,70 +773,44 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
   if (HasOptionalField(style_data, "allow_break_around_punctuation")) {
     auto allow_break =
         GetRequiredField<bool>(style_data, "allow_break_around_punctuation");
-    para_style.AllowBreakAroundPunctuation(allow_break);
+    textra_paragraph_style_set_break_around_punctuation_allowed(
+        para_style.get(), allow_break);
   }
 
   return para_style;
 }
 
-// Parse JSON Value into a text run with optional style
-std::pair<std::optional<Style>, std::string> ParseTextRun(
-    const Value& run_data) {
-  if (!run_data.IsObject()) {
-    throw std::runtime_error("Run data must be an object");
-  }
-
-  std::optional<Style> style;
-  auto run_type = GetRequiredField<std::string>(run_data, "type");
-  if (run_type == "text") {
-    if (HasOptionalField(run_data, "style")) {
-      style = ParseStyle(run_data["style"]);
-    }
-    auto content = GetRequiredField<std::string>(run_data, "content");
-    return std::make_pair(style, content);
-  }
-  return std::make_pair(std::nullopt, "");
-}
-
-// Parse JSON Value into a Paragraph object
-std::unique_ptr<Paragraph> ParseParagraph(const Value& paragraph_data) {
-  if (!paragraph_data.IsObject()) {
-    throw std::runtime_error("Paragraph data must be an object");
-  }
-
-  auto paragraph = std::make_unique<ParagraphImpl>();
-  ttoffice::tttext::ParagraphStyle para_style = GetDefaultParagraphStyle();
-  paragraph->SetParagraphStyle(&para_style);
-
-  // Parse paragraph style
-  if (HasOptionalField(paragraph_data, "paragraph_style")) {
-    ParagraphStyle style =
-        ParseParagraphStyle(paragraph_data["paragraph_style"]);
-    paragraph->SetParagraphStyle(&style);
-  }
-
-  // Parse runs
-  if (HasOptionalField(paragraph_data, "runs")) {
-    for (const auto& run_data : paragraph_data["runs"].GetArray()) {
-      if (HasOptionalField(run_data, "type")) {
-        auto run_type = GetRequiredField<std::string>(run_data, "type");
-        if (run_type == "text") {
-          auto [style, content] = ParseTextRun(run_data);
-          paragraph->AddTextRun(style ? &style.value() : nullptr,
-                                content.c_str());
-        } else {
-          // TODO(hfuttyh): implement parsing of non-text runs
-        }
-      }
+JsonParagraph ParseParagraph(const Value& data) {
+  textra_paragraph_options_t options{};
+  options.struct_size = sizeof(options);
+  auto paragraph_style = data.HasMember("paragraph_style")
+                             ? ParseParagraphStyle(data["paragraph_style"])
+                             : GetDefaultParagraphStyle();
+  textra_paragraph_t* paragraph = nullptr;
+  CheckStatus(textra_paragraph_create(&options, &paragraph));
+  JsonParagraph owner(paragraph, textra_paragraph_destroy);
+  CheckStatus(
+      textra_paragraph_set_paragraph_style(paragraph, paragraph_style.get()));
+  if (data.HasMember("runs")) {
+    for (const auto& run : data["runs"].GetArray()) {
+      if (!run.HasMember("type") ||
+          std::strcmp(run["type"].GetString(), "text") != 0)
+        continue;
+      StyleOwner style(nullptr, textra_style_destroy);
+      if (run.HasMember("style")) style = ParseStyle(run["style"]);
+      const auto& text = run["content"];
+      CheckStatus(textra_paragraph_add_text_run(
+          paragraph, style.get(), text.GetString(), text.GetStringLength()));
     }
   }
-
-  return paragraph;
+  return owner;
 }
 
 // Parse JSON Value into textra_text_context_t object
-std::unique_ptr<textra_text_context_t> ParseContext(const Value& data) {
-  auto context = std::make_unique<textra_text_context_t>();
+JsonContext ParseContext(const Value& data) {
+  textra_text_context_t* raw = nullptr;
+  CheckStatus(textra_text_context_create(&raw));
+  JsonContext context(raw, textra_text_context_destroy);
 
   // try to get paragraphs - layout_configuration
   if (HasOptionalField(data, "paragraphs")) {
@@ -751,13 +823,17 @@ std::unique_ptr<textra_text_context_t> ParseContext(const Value& data) {
         if (HasOptionalField(layout_config, "last_line_can_overflow")) {
           bool last_line_can_overflow =
               GetRequiredField<bool>(layout_config, "last_line_can_overflow");
-          context->SetLastLineCanOverflow(last_line_can_overflow);
+          CheckStatus(textra_text_context_set_feature(
+              context.get(), TEXTRA_FEATURE_LAST_LINE_CAN_OVERFLOW,
+              last_line_can_overflow));
         }
 
         if (HasOptionalField(layout_config, "skip_spacing_before_first_line")) {
           bool skip_spacing = GetRequiredField<bool>(
               layout_config, "skip_spacing_before_first_line");
-          context->SetSkipSpacingBeforeFirstLine(skip_spacing);
+          CheckStatus(textra_text_context_set_feature(
+              context.get(), TEXTRA_FEATURE_SKIP_SPACING_BEFORE_FIRST_LINE,
+              skip_spacing));
         }
       }
     }
@@ -767,9 +843,9 @@ std::unique_ptr<textra_text_context_t> ParseContext(const Value& data) {
 }
 
 // Parse JSON Value into a list of Paragraph objects
-std::vector<std::unique_ptr<Paragraph>> ParseParagraphList(const Value& doc) {
+std::vector<JsonParagraph> ParseParagraphList(const Value& doc) {
   auto paragraphs_data = GetRequiredField<Value::ConstArray>(doc, "paragraphs");
-  std::vector<std::unique_ptr<Paragraph>> paragraphs;
+  std::vector<JsonParagraph> paragraphs;
   for (const auto& paragraph_data : paragraphs_data) {
     paragraphs.push_back(ParseParagraph(paragraph_data));
   }
@@ -777,7 +853,7 @@ std::vector<std::unique_ptr<Paragraph>> ParseParagraphList(const Value& doc) {
 }
 
 // Parse JSON Value into a list of LayoutRegion objects
-std::vector<std::unique_ptr<LayoutRegion>> ParseLayoutRegions(
+std::vector<textra_layout_region_options_t> ParseLayoutRegions(
     const Value& data) {
   if (!HasOptionalField(data, "layout_region")) {
     return {};
@@ -786,23 +862,23 @@ std::vector<std::unique_ptr<LayoutRegion>> ParseLayoutRegions(
   const auto& layout_region_data = data["layout_region"];
   auto regions_data =
       GetRequiredField<Value::ConstArray>(layout_region_data, "regions");
-  std::vector<std::unique_ptr<LayoutRegion>> layout_regions;
+  std::vector<textra_layout_region_options_t> layout_regions;
   for (const auto& region_data : regions_data) {
     auto width = GetRequiredField<float>(region_data, "width");
     auto height = GetRequiredField<float>(region_data, "height");
 
     auto get_layout_mode = [](const Value& data,
-                              const char* field_name) -> LayoutMode {
+                              const char* field_name) -> textra_layout_mode_t {
       if (!HasOptionalField(data, field_name)) {
-        return LayoutMode::kDefinite;
+        return TEXTRA_LAYOUT_MODE_DEFINITE;
       }
       auto mode_str = GetRequiredField<std::string>(data, field_name);
       if (mode_str == "kAtMost") {
-        return LayoutMode::kAtMost;
+        return TEXTRA_LAYOUT_MODE_AT_MOST;
       } else if (mode_str == "kDefinite") {
-        return LayoutMode::kDefinite;
+        return TEXTRA_LAYOUT_MODE_DEFINITE;
       } else if (mode_str == "kIndefinite") {
-        return LayoutMode::kIndefinite;
+        return TEXTRA_LAYOUT_MODE_INDEFINITE;
       } else {
         throw std::runtime_error("Invalid layout mode: " + mode_str);
       }
@@ -811,8 +887,13 @@ std::vector<std::unique_ptr<LayoutRegion>> ParseLayoutRegions(
     auto width_mode = get_layout_mode(region_data, "width_mode");
     auto height_mode = get_layout_mode(region_data, "height_mode");
 
-    layout_regions.emplace_back(
-        std::make_unique<LayoutRegion>(width, height, width_mode, height_mode));
+    textra_layout_region_options_t options{};
+    options.struct_size = sizeof(options);
+    options.width = width;
+    options.height = height;
+    options.width_mode = width_mode;
+    options.height_mode = height_mode;
+    layout_regions.push_back(options);
   }
 
   return layout_regions;
@@ -849,15 +930,15 @@ void ParseModifiers(const Value& data,
       auto region_index = GetRequiredField<int32_t>(item, "region_index");
       auto line_index = GetRequiredField<int32_t>(item, "line_index");
       auto value = GetRequiredField<std::string>(item, "value");
-      auto align = ParagraphHorizontalAlignment::kLeft;
+      auto align = TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
       if (value == "kRight") {
-        align = ParagraphHorizontalAlignment::kRight;
+        align = TEXTRA_HORIZONTAL_ALIGNMENT_RIGHT;
       } else if (value == "kCenter") {
-        align = ParagraphHorizontalAlignment::kCenter;
+        align = TEXTRA_HORIZONTAL_ALIGNMENT_CENTER;
       } else if (value == "kJustify") {
-        align = ParagraphHorizontalAlignment::kJustify;
+        align = TEXTRA_HORIZONTAL_ALIGNMENT_JUSTIFY;
       } else if (value == "kDistributed") {
-        align = ParagraphHorizontalAlignment::kDistributed;
+        align = TEXTRA_HORIZONTAL_ALIGNMENT_DISTRIBUTED;
       }
       modify_align.emplace_back(ModifyHAlignParams{
           .region_index_ = region_index,
@@ -884,88 +965,68 @@ std::unique_ptr<JsonDocumentContent> ParseJsonStringIntoTTTextObject(
   std::vector<ModifyHAlignParams> modify_align;
   ParseModifiers(doc, modify_align);
   // Return result
-  auto result = std::make_unique<JsonDocumentContent>(
-      JsonDocumentContent{.paragraphs_ = std::move(paragraphs),
-                          .layout_regions_ = std::move(layout_regions),
-                          .tttext_context_ = std::move(tttext_context),
-                          .modify_align_params_ = std::move(modify_align),
-                          .debug_settings_ = debug_settings});
+  auto result = std::make_unique<JsonDocumentContent>();
+  result->paragraphs_ = std::move(paragraphs);
+  result->layout_regions_ = std::move(layout_regions);
+  result->tttext_context_ = std::move(tttext_context);
+  result->modify_align_params_ = std::move(modify_align);
+  result->debug_settings_ = debug_settings;
   return result;
 }
 
 // Perform layout for JSON document content
-std::unique_ptr<LayoutRegion> LayoutJsonDocument(
-    JsonDocumentContent* json_doc, FontmgrCollection* font_collection,
-    RenderingBackend shaper_type) {
-  constexpr float kDefaultWidth = 1000.f;
-  constexpr float kDefaultHeight = 600.f;
-  constexpr LayoutMode kDefaultWidthMode = LayoutMode::kAtMost;
-  constexpr LayoutMode kDefaultHeightMode = LayoutMode::kAtMost;
-
-  auto& paragraphs = json_doc->paragraphs_;
-  auto& layout_regions = json_doc->layout_regions_;
-  auto& tttext_context = json_doc->tttext_context_;
-
-  // If layout_regions is empty, use the default layout_region
-  std::unique_ptr<LayoutRegion> region;
-  if (layout_regions.empty()) {
-    region = std::make_unique<LayoutRegion>(
-        kDefaultWidth, kDefaultHeight, kDefaultWidthMode, kDefaultHeightMode);
-  } else {
-    region = std::move(layout_regions.front());
-    layout_regions.erase(layout_regions.begin());
-  }
-
-  // Create shaper and TextLayout
-  auto shaper = TTShaper::CreateShaper(font_collection, shaper_type);
-  TextLayout layout(std::move(shaper));
-
-  // Layout each paragraph
-  for (auto& paragraph : paragraphs) {
-    layout.Layout(paragraph.get(), region.get(), *tttext_context);
-    tttext_context->SetLayoutPosition(0, 0);
-  }
-
-  // If the width_mode/height_mode of the region is kAtMost, it means the user
-  // wants to shrink the layout region to just fit the paragraphs, so first
-  // measure, then create a region of the appropriate size
-  LayoutMode width_mode = region->GetWidthMode();
-  LayoutMode height_mode = region->GetHeightMode();
-  if (width_mode == LayoutMode::kAtMost || height_mode == LayoutMode::kAtMost) {
-    const float width = width_mode == LayoutMode::kAtMost
-                            ? region->GetLayoutedWidth()
-                            : region->GetPageWidth();
-    const float height = height_mode == LayoutMode::kAtMost
-                             ? region->GetLayoutedHeight()
-                             : region->GetPageHeight();
-    auto new_layout_region =
-        std::make_unique<LayoutRegion>(width, height, width_mode, height_mode);
-
-    // Layout with the new region
-    textra_text_context_t new_context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    for (auto& paragraph : paragraphs) {
-      layout.Layout(paragraph.get(), new_layout_region.get(), new_context);
-      new_context.SetLayoutPosition(0, 0);
+JsonRegion LayoutJsonDocument(JsonDocumentContent* doc,
+                              const textra_text_layout_options_t& options) {
+  textra_text_layout_t* engine = nullptr;
+  CheckStatus(textra_text_layout_create(&options, &engine));
+  doc->layout_.reset(engine);
+  textra_layout_region_options_t region_options{};
+  region_options.struct_size = sizeof(region_options);
+  region_options.width = 1000;
+  region_options.height = 600;
+  region_options.width_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+  region_options.height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+  if (!doc->layout_regions_.empty())
+    region_options = doc->layout_regions_.front();
+  auto layout = [&](const textra_layout_region_options_t& config) {
+    textra_layout_region_t* region = nullptr;
+    CheckStatus(textra_layout_region_create(&config, &region));
+    JsonRegion owner(region, textra_layout_region_destroy);
+    float bottom = 0;
+    for (const auto& paragraph : doc->paragraphs_) {
+      CheckStatus(textra_text_context_reset(doc->tttext_context_.get()));
+      CheckStatus(textra_text_context_set_layout_bottom(
+          doc->tttext_context_.get(), bottom));
+      textra_layout_flow_t flow;
+      CheckStatus(textra_text_layout_layout(engine, paragraph.get(), region,
+                                            doc->tttext_context_.get(), &flow));
+      CheckStatus(textra_text_context_get_layout_bottom(
+          doc->tttext_context_.get(), &bottom));
     }
-    region = std::move(new_layout_region);
+    return owner;
+  };
+  auto region = layout(region_options);
+  if (region_options.width_mode == TEXTRA_LAYOUT_MODE_AT_MOST ||
+      region_options.height_mode == TEXTRA_LAYOUT_MODE_AT_MOST) {
+    textra_layout_region_metrics_t metrics{};
+    metrics.struct_size = sizeof(metrics);
+    CheckStatus(textra_layout_region_get_metrics(region.get(), &metrics));
+    if (region_options.width_mode == TEXTRA_LAYOUT_MODE_AT_MOST)
+      region_options.width = metrics.width;
+    if (region_options.height_mode == TEXTRA_LAYOUT_MODE_AT_MOST)
+      region_options.height = metrics.height;
+    region = layout(region_options);
   }
-
-  if (!json_doc->modify_align_params_.empty()) {
-    for (auto& modify : json_doc->modify_align_params_) {
-      if (modify.region_index_ != 0) {
-        continue;
-      }
-      if (modify.line_index_ < 0 ||
-          modify.line_index_ >= region->GetLineCount()) {
-        continue;
-      }
-      region->GetLine(modify.line_index_)
-          ->ModifyHorizontalAlignment(modify.alignment_);
-    }
+  textra_layout_region_metrics_t metrics{};
+  metrics.struct_size = sizeof(metrics);
+  CheckStatus(textra_layout_region_get_metrics(region.get(), &metrics));
+  for (const auto& modify : doc->modify_align_params_) {
+    if (modify.region_index_ == 0 && modify.line_index_ >= 0 &&
+        static_cast<uint32_t>(modify.line_index_) < metrics.line_count)
+      CheckStatus(textra_text_line_set_horizontal_alignment(
+          region.get(), modify.line_index_, modify.alignment_));
   }
-
   return region;
 }
-
 }  // namespace tttext
 }  // namespace ttoffice

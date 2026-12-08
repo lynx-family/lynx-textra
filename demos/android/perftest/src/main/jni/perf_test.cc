@@ -3,32 +3,19 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <jni.h>
-
 #include <textra/textra.h>
-#include "src/textlayout/layout_drawer.h"
+
 #include "tt_text_manager.h"
-
-using namespace tttext;
-
-void WarmICU() {
-  // warm bidi functions
-  char32_t character[] = {1, 0};
-  uint32_t char_count = 1;
-  uint32_t out_buffer_32;
-  uint8_t out_buffer_8;
-  ICUWrapper::GetInstance().BidiInit(character, char_count,
-                                     WriteDirection::kAuto, &out_buffer_8,
-                                     &out_buffer_32, &out_buffer_32);
-}
 
 extern "C" JNIEXPORT void JNICALL
 Java_com_lynxtextra_TTText_nativeInitialCache(JNIEnv* env, jclass clazz) {
-  WarmICU();
+  textra_android_runtime_initialize(env);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_lynx_textra_perftest_TTTextView_nativeCreateManager(JNIEnv* env,
                                                              jobject thiz) {
+  if (textra_android_runtime_initialize(env)) return 0;
   return reinterpret_cast<jlong>(new TTTextManager);
 }
 extern "C" JNIEXPORT void JNICALL
@@ -72,13 +59,20 @@ Java_com_lynx_textra_perftest_TTTextView_nativeDrawContent(
   auto* manager = reinterpret_cast<TTTextManager*>(manager_handler);
   auto* region = manager->GetRetgion();
   if (!region) return;
-  auto canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(), target,
-                           manager->GetDefaultFontManager()),
-      DestroyPlatformCanvas);
-  if (!canvas) return;
-  ttoffice::tttext::CanvasStartPaint(canvas.get());
-  LayoutDrawer drawer(canvas.get());
-  drawer.DrawLayoutPage(region);
-  ttoffice::tttext::CanvasEndPaint(canvas.get());
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_ANDROID;
+  canvas.native_canvas = target;
+  if (textra_native_canvas_callbacks_initialize(&canvas)) return;
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = &canvas;
+  textra_layout_drawer_t* drawer = nullptr;
+  if (!textra_layout_drawer_create(&options, &drawer)) {
+    canvas.callbacks->start_paint(canvas.native_canvas);
+    textra_layout_drawer_draw_region(drawer, region);
+    canvas.callbacks->end_paint(canvas.native_canvas);
+    textra_layout_drawer_destroy(drawer);
+  }
+  canvas.callbacks->destroy(canvas.native_canvas);
 }

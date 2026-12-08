@@ -13,12 +13,10 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <textra/textra.h>
 
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/text_layout.h"
+#include <cstring>
+
 #ifdef _MSC_VER
 #include <Windows.h>
 #else
@@ -29,7 +27,6 @@
 
 #include "hal/hal.h"
 #include "lvgl.h"
-#include "src/textlayout/paragraph.h"
 
 /*********************
  *      DEFINES
@@ -58,45 +55,60 @@
 #define CANVAS_WIDTH 300
 #define CANVAS_HEIGHT 200
 
-using namespace tttext;
 static void timer_cb(lv_timer_t* timer) {
-  auto paragraph_ptr = Paragraph::Create();
-  auto& paragraph = *paragraph_ptr;
-  ttoffice::tttext::Style run_style;
-  float base_size = 24;
-  std::string content = "hello world~~ 中国人";
-  run_style.SetTextSize(base_size);
-  run_style.SetForegroundColor(TEXTRA_COLOR_RED);
-  paragraph.AddTextRun(&run_style, content.c_str(),
-                       static_cast<uint32_t>(content.length()));
-
-  FontmgrCollection collection(ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr)));
-  TextLayout layout(&collection,
-                    static_cast<ttoffice::tttext::RenderingBackend>(
-                        GetDefaultRenderingBackend()));
-  auto page_ptr = std::make_unique<LayoutRegion>(
-      CANVAS_WIDTH, CANVAS_HEIGHT, LayoutMode::kAtMost, LayoutMode::kAtMost);
-  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  context.SetSkipSpacingBeforeFirstLine(false);
-  context.SetLastLineCanOverflow(false);
-  auto& page = *page_ptr;
-  layout.Layout(&paragraph, &page, context);
-
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_LVGL;
+  textra_text_layout_t* engine = nullptr;
+  if (textra_text_layout_create(&options, &engine)) return;
+  textra_paragraph_t* paragraph = nullptr;
+  textra_paragraph_options_t paragraph_options{};
+  paragraph_options.struct_size = sizeof(paragraph_options);
+  textra_paragraph_create(&paragraph_options, &paragraph);
+  textra_style_t* style = nullptr;
+  textra_style_create(&style);
+  textra_style_set_text_size(style, 24);
+  textra_style_set_foreground_color(style, TEXTRA_COLOR_RED);
+  const char text[] = "hello world~~ 中国人";
+  textra_paragraph_add_text_run(paragraph, style, text, sizeof(text) - 1);
+  textra_layout_region_options_t region_options{};
+  region_options.struct_size = sizeof(region_options);
+  region_options.width = CANVAS_WIDTH;
+  region_options.height = CANVAS_HEIGHT;
+  region_options.width_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+  region_options.height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+  textra_layout_region_t* region = nullptr;
+  textra_layout_region_create(&region_options, &region);
+  textra_text_context_t* context = nullptr;
+  textra_text_context_create(&context);
+  textra_layout_flow_t flow;
+  auto status =
+      textra_text_layout_layout(engine, paragraph, region, context, &flow);
   lv_obj_t* canvas = (lv_obj_t*)lv_timer_get_user_data(timer);
   lv_layer_t layer;
   lv_canvas_init_layer(canvas, &layer);
-
   lv_canvas_fill_bg(canvas, lv_color_white(), LV_OPA_COVER);
-
-  auto canvas_helper = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(), &layer, nullptr),
-      DestroyPlatformCanvas);
-
-  LayoutDrawer drawer(canvas_helper.get());
-  drawer.DrawLayoutPage(&page);
-
+  textra_canvas_t record{};
+  record.struct_size = sizeof(record);
+  record.backend = options.backend;
+  record.native_canvas = &layer;
+  if (!status && !textra_native_canvas_callbacks_initialize(&record)) {
+    textra_layout_drawer_options_t draw{};
+    draw.struct_size = sizeof(draw);
+    draw.canvas = &record;
+    textra_layout_drawer_t* drawer = nullptr;
+    if (!textra_layout_drawer_create(&draw, &drawer)) {
+      textra_layout_drawer_draw_region(drawer, region);
+      textra_layout_drawer_destroy(drawer);
+    }
+    record.callbacks->destroy(record.native_canvas);
+  }
   lv_canvas_finish_layer(canvas, &layer);
+  textra_text_context_destroy(context);
+  textra_layout_region_destroy(region);
+  textra_paragraph_destroy(paragraph);
+  textra_style_destroy(style);
+  textra_text_layout_destroy(engine);
 }
 
 void lv_example_canvas_11(void) {

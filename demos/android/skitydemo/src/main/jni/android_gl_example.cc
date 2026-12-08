@@ -1,52 +1,78 @@
 #include <android/asset_manager.h>
 #include <android/asset_manager_jni.h>
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/layout_region.h"
-#include <textra/platform/skity/skity_canvas_helper.h>
-#include <textra/platform/skity/skity_font_manager.h>
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/text_layout.h"
+#include <textra/textra.h>
 
 #include "android_skity_render.hpp"
 #include "demos/skity/cpp_font_manager.h"
 
-using namespace tttext;
 class AndroidGLExample : public Renderer {
  public:
   AndroidGLExample() {
     auto font_manager = textra_demo::CreateCppSkityFontManager(
         skity::FontManager::RefDefault());
-    collection_.SetDefaultFontManager(std::move(font_manager));
-    text_layout_ =
-        std::make_unique<TextLayout>(&collection_, RenderingBackend::kSkity);
-    paragraph_ = Paragraph::Create();
-    ttoffice::tttext::Style style;
-    style.SetFontDescriptor(DefaultFontDescriptor());
-    style.SetForegroundColor(TEXTRA_COLOR_BLACK);
-    style.SetTextSize(60);
-    paragraph_->AddTextRun(&style, "第11章, test font weight, 😄🇨🇳");
-    auto region = std::make_unique<LayoutRegion>(1000, 1000);
-    text_layout_->LayoutEx(paragraph_.get(), region.get(), context_);
-    region_ = std::move(region);
+    textra_text_layout_options_t options{};
+    options.struct_size = sizeof(options);
+    options.backend = TEXTRA_RENDERING_BACKEND_SKITY;
+    options.default_font_manager = &font_manager;
+    if (textra_text_layout_create(&options, &text_layout_)) {
+      font_manager.manager_callbacks->destroy(font_manager.userdata,
+                                              font_manager.font_manager);
+      return;
+    }
+    textra_paragraph_options_t paragraph_options{};
+    paragraph_options.struct_size = sizeof(paragraph_options);
+    textra_paragraph_create(&paragraph_options, &paragraph_);
+    textra_style_t* style = nullptr;
+    textra_style_create(&style);
+    textra_style_set_foreground_color(style, TEXTRA_COLOR_BLACK);
+    textra_style_set_text_size(style, 60);
+    const char text[] = "第11章, test font weight, 😄🇨🇳";
+    textra_paragraph_add_text_run(paragraph_, style, text, sizeof(text) - 1);
+    textra_style_destroy(style);
+    textra_text_context_create(&context_);
+    textra_layout_region_options_t region{};
+    region.struct_size = sizeof(region);
+    region.width = 1000;
+    region.height = 1000;
+    region.width_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+    region.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+    textra_layout_region_create(&region, &region_);
+    textra_layout_flow_t flow;
+    textra_text_layout_layout(text_layout_, paragraph_, region_, context_,
+                              &flow);
   };
-  ~AndroidGLExample() override = default;
+  ~AndroidGLExample() override {
+    textra_layout_region_destroy(region_);
+    textra_text_context_destroy(context_);
+    textra_paragraph_destroy(paragraph_);
+    textra_text_layout_destroy(text_layout_);
+  }
 
  protected:
   void onDraw(skity::Canvas* canvas) override {
-    auto canvas_helper = CreateSkityCanvas(canvas);
-    if (region_ && canvas_helper) {
-      LayoutDrawer drawer(canvas_helper.get());
-      drawer.DrawLayoutPage(region_.get());
+    if (!region_) return;
+    auto bridge = skity_canvas_from_native(canvas);
+    textra_canvas_t record{};
+    record.struct_size = sizeof(record);
+    record.native_canvas = bridge;
+    if (!textra_skity_canvas_callbacks_initialize(&record)) {
+      textra_layout_drawer_options_t options{};
+      options.struct_size = sizeof(options);
+      options.canvas = &record;
+      textra_layout_drawer_t* drawer = nullptr;
+      if (!textra_layout_drawer_create(&options, &drawer)) {
+        textra_layout_drawer_draw_region(drawer, region_);
+        textra_layout_drawer_destroy(drawer);
+      }
     }
+    skity_canvas_destroy(bridge);
   }
 
  private:
-  textra_text_context_t context_ = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  FontmgrCollection collection_;
-  std::unique_ptr<TextLayout> text_layout_;
-  std::unique_ptr<Paragraph> paragraph_;
-  std::unique_ptr<LayoutRegion> region_;
+  textra_text_context_t* context_ = nullptr;
+  textra_text_layout_t* text_layout_ = nullptr;
+  textra_paragraph_t* paragraph_ = nullptr;
+  textra_layout_region_t* region_ = nullptr;
 };
 
 jlong AndroidGLExample_nativeCreate(JNIEnv* env, jobject thiz, jint width,

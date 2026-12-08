@@ -27,10 +27,9 @@ inline textra_status_t WrapSkityTypeface(
 
 // SDK calls stay C++; the engine receives a C callback table and owns its
 // state.
-inline std::unique_ptr<textra_font_manager_t,
-                       decltype(&textra_font_manager_destroy)>
-CreateCppSkityFontManager(std::shared_ptr<skity::FontManager> manager) {
-  if (!manager) return {nullptr, textra_font_manager_destroy};
+inline textra_font_manager_options_t CreateCppSkityFontManager(
+    std::shared_ptr<skity::FontManager> manager) {
+  if (!manager) return {};
   using Manager = std::shared_ptr<skity::FontManager>;
   auto state = std::make_unique<Manager>(std::move(manager));
   static const auto callbacks = [] {
@@ -91,12 +90,12 @@ CreateCppSkityFontManager(std::shared_ptr<skity::FontManager> manager) {
     };
     return api;
   }();
-  auto* resource = textra_font_manager_create_callback_resource(
-      &callbacks, &textra_skity_impl_typeface_api, nullptr, state.get(),
-      TEXTRA_RENDERING_BACKEND_SKITY);
-  if (!resource) return {nullptr, textra_font_manager_destroy};
-  state.release();
-  return {resource, textra_font_manager_destroy};
+  textra_font_manager_options_t options{};
+  options.struct_size = sizeof(options);
+  options.font_manager = state.release();
+  options.manager_callbacks = &callbacks;
+  options.typeface_callbacks = &textra_skity_impl_typeface_api;
+  return options;
 }
 }  // namespace textra_demo
 #endif  // DEMOS_SKITY_CPP_FONT_MANAGER_H_

@@ -5,20 +5,16 @@
 #ifndef DEMOS_DARWIN_MACOS_GLFW_SKITY_ADAPTOR_H_
 #define DEMOS_DARWIN_MACOS_GLFW_SKITY_ADAPTOR_H_
 
-#include <textra/platform/skity/skity_typeface_helper.h>
+#include <textra/platform/textra_capi_skity.h>
 
 #include <memory>
+#include <skity/hpp/skity_bridge.hpp>
 #include <skity/text/font_manager.hpp>
 #include <skity/text/typeface.hpp>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/text_layout.h"
-
-using namespace tttext;
 
 inline auto TF_DEFAULT = skity::Typeface::MakeFromFile(
     FONT_ROOT "Noto_Sans_CJK/NotoSansCJK-Regular.ttc");
@@ -36,20 +32,42 @@ inline auto TF_THAI = skity::Typeface::MakeFromFile(
     FONT_ROOT "Noto_Sans_Thai/NotoSansThai-VariableFont_wdth,wght.ttf");
 inline auto TF_URDU = skity::Typeface::MakeFromFile(
     FONT_ROOT "Noto_Nastaliq_Urdu/NotoNastaliqUrdu-VariableFont_wght.ttf");
-inline auto TFH_DEFAULT = skity::textlayout::CreateSkityTypeface(TF_DEFAULT);
-inline auto TFH_MENLO = skity::textlayout::CreateSkityTypeface(TF_MENLO);
-inline auto TFH_HELVETICA =
-    skity::textlayout::CreateSkityTypeface(TF_HELVETICA);
-inline auto TFH_EMOJI = skity::textlayout::CreateSkityTypeface(TF_EMOJI);
-inline auto TFH_ARABIC = skity::textlayout::CreateSkityTypeface(TF_ARABIC);
-inline auto TFH_HEBREW = skity::textlayout::CreateSkityTypeface(TF_HEBREW);
-inline auto TFH_THAI = skity::textlayout::CreateSkityTypeface(TF_THAI);
-inline auto TFH_URDU = skity::textlayout::CreateSkityTypeface(TF_URDU);
+inline std::shared_ptr<textra_typeface_t> CreateSkityDemoTypeface(
+    const std::shared_ptr<skity::Typeface>& native) {
+  if (!native) return {};
+  auto bridge = skity_typeface_from_native(native.get());
+  textra_font_manager_options_t options{};
+  options.struct_size = sizeof(options);
+  if (textra_skity_font_manager_callbacks_initialize(&options)) {
+    skity_typeface_destroy(bridge);
+    return {};
+  }
+  auto* manager = textra_font_manager_create_callback_resource(
+      options.manager_callbacks, options.typeface_callbacks, options.userdata,
+      options.font_manager, TEXTRA_RENDERING_BACKEND_SKITY);
+  if (!manager) {
+    options.manager_callbacks->destroy(options.userdata, options.font_manager);
+    skity_typeface_destroy(bridge);
+    return {};
+  }
+  auto* face = textra_font_manager_get_typeface_from_native(manager, bridge);
+  skity_typeface_destroy(bridge);
+  textra_font_manager_destroy(manager);
+  return {face, textra_typeface_unref};
+}
+inline auto TFH_DEFAULT = CreateSkityDemoTypeface(TF_DEFAULT);
+inline auto TFH_MENLO = CreateSkityDemoTypeface(TF_MENLO);
+inline auto TFH_HELVETICA = CreateSkityDemoTypeface(TF_HELVETICA);
+inline auto TFH_EMOJI = CreateSkityDemoTypeface(TF_EMOJI);
+inline auto TFH_ARABIC = CreateSkityDemoTypeface(TF_ARABIC);
+inline auto TFH_HEBREW = CreateSkityDemoTypeface(TF_HEBREW);
+inline auto TFH_THAI = CreateSkityDemoTypeface(TF_THAI);
+inline auto TFH_URDU = CreateSkityDemoTypeface(TF_URDU);
 
 struct SkityTestFontState {
   std::unordered_map<std::string, std::shared_ptr<skity::Typeface>> fonts;
 };
-inline FontManagerOwner CreateSkityTestFontManager() {
+inline textra_font_manager_options_t CreateSkityTestFontManager() {
   auto state = std::make_unique<SkityTestFontState>();
   std::vector<std::pair<std::string, const char*>> font_list = {
       {"sans-serif", FONT_ROOT "Noto_Sans_CJK/NotoSansCJK-Regular.ttc"},
@@ -89,26 +107,31 @@ inline FontManagerOwner CreateSkityTestFontManager() {
         *out = nullptr;
         return TEXTRA_STATUS_OK;
       }
-      return textra_skity_impl_wrap_typeface(
-          skity_typeface_from_native(found->second.get()), out);
+      auto bridge = skity_typeface_from_native(found->second.get());
+      auto status = textra_skity_impl_wrap_typeface(bridge, out);
+      return status;
     };
     a.match_family_style_literal = a.match_family_style;
     a.match_family_style_character =
         [](void*, void* p, const char*, const textra_font_style_t*,
            const char* const*, uint32_t, uint32_t ch,
            void** out) -> textra_status_t {
-      for (auto& entry : static_cast<SkityTestFontState*>(p)->fonts)
-        if (entry.second && entry.second->UnicharToGlyph(ch))
-          return textra_skity_impl_wrap_typeface(
-              skity_typeface_from_native(entry.second.get()), out);
+      for (auto& entry : static_cast<SkityTestFontState*>(p)->fonts) {
+        if (entry.second && entry.second->UnicharToGlyph(ch)) {
+          auto bridge = skity_typeface_from_native(entry.second.get());
+          auto status = textra_skity_impl_wrap_typeface(bridge, out);
+          return status;
+        }
+      }
       *out = nullptr;
       return TEXTRA_STATUS_OK;
     };
     a.make_from_file = [](void*, void*, const char* file, int32_t,
                           void** out) -> textra_status_t {
-      return textra_skity_impl_wrap_typeface(
-          skity_typeface_from_native(skity::Typeface::MakeFromFile(file).get()),
-          out);
+      auto face = skity::Typeface::MakeFromFile(file);
+      auto bridge = skity_typeface_from_native(face.get());
+      auto status = textra_skity_impl_wrap_typeface(bridge, out);
+      return status;
     };
     a.legacy_make_typeface = [](void*, void*, const char*,
                                 const textra_font_style_t*,
@@ -124,10 +147,7 @@ inline FontManagerOwner CreateSkityTestFontManager() {
   options.font_manager = state.get();
   options.manager_callbacks = &callbacks;
   options.typeface_callbacks = &textra_skity_impl_typeface_api;
-  auto result = ttoffice::tttext::AdoptFontManager(CreatePlatformFontManager(
-      static_cast<textra_rendering_backend_t>(RenderingBackend::kSkity),
-      &options));
-  if (result) state.release();
-  return result;
+  state.release();
+  return options;
 }
 #endif  // DEMOS_DARWIN_MACOS_GLFW_SKITY_ADAPTOR_H_

@@ -25,7 +25,6 @@ add_library(android_test SHARED
         buffer_input_stream.cc
         tttext_native.cc
         capi_demo.cc
-        tttext_run_delegate.cc
 )
 
 # The C facade/provider TU propagates status codes and does not use C++ exceptions.
