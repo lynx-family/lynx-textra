@@ -623,6 +623,7 @@ source_set("backend") {
     "capi/textra_gradient.c",
     "capi/textra_gradient_internal.h",
     "capi/textra_host_paint.c",
+    "capi/textra_host_paint_internal.h",
     "capi/textra_paint.c",
     "capi/textra_paint_internal.h",
     "capi/textra_paragraph_style.c",
@@ -674,6 +675,7 @@ source_set("capi") {
     "capi/textra_layout.cc",
     "capi/textra_paragraph.cc",
     "capi/textra_platform_internal.h",
+    "capi/textra_run_delegate_internal.h",
     "capi/textra_support.cc",
     "capi/textra_unicode.cc",
   ]
