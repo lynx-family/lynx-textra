@@ -52,6 +52,33 @@ inline ttoffice::tttext::CanvasOwner CreateSkityCanvas(skity::Canvas* native) {
 }
 
 #endif
+#if __has_include(<textra/platform/textra_capi_skia.h>) && __has_include("include/core/SkCanvas.h")
+#include <textra/platform/textra_capi_skia.h>
+
+inline std::shared_ptr<textra_typeface_t> CreateSkiaTypeface(
+    sk_sp<SkTypeface> native) {
+  textra_typeface_options_t options{};
+  options.struct_size = sizeof(options);
+  options.native_font = native.get();
+  if (textra_skia_typeface_callbacks_initialize(&options)) return {};
+  auto* face = CreatePlatformTypeface(&options);
+  return {face, textra_typeface_unref};
+}
+inline ttoffice::tttext::CanvasOwner CreateSkiaCanvas(SkCanvas* native) {
+  auto* record = new textra_canvas_t{};
+  record->struct_size = sizeof(*record);
+  record->native_canvas = native;
+  if (textra_skia_canvas_callbacks_initialize(record)) {
+    delete record;
+    record = nullptr;
+  }
+  return {record, [](textra_canvas_t* p) {
+            if (!p) return;
+            p->callbacks->destroy(p->native_canvas);
+            delete p;
+          }};
+}
+#endif
 #include <array>
 #include <cmath>
 #include <vector>
@@ -94,7 +121,7 @@ struct TestGradient {
     o.radius_y = value(radial.radius_y, r[3]);
     o.start_angle = conic.start_angle;
     o.stops = stops.data();
-    o.stop_count = stops.size();
+    o.stop_count = static_cast<uint32_t>(stops.size());
     textra_resolved_gradient_t* g = nullptr;
     if (textra_resolved_gradient_create(&o, &g)) return {};
     g->bounds = {r[0], r[1], r[0] + r[2], r[1] + r[3]};
