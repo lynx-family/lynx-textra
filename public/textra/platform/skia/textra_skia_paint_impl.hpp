@@ -10,6 +10,11 @@
 
 namespace textra_native {
 namespace skia_backend {
+inline const SkPaint* HostPaint(const textra_paint_t* p) {
+  void* object = nullptr;
+  textra_paint_get_host_object(p, &object);
+  return static_cast<const SkPaint*>(object);
+}
 inline SkPaint Paint(const textra_paint_t* p) {
   textra_paint_cap_t p_cap = 0;
   textra_paint_get_cap(p, &p_cap);
@@ -24,12 +29,14 @@ inline SkPaint Paint(const textra_paint_t* p) {
   textra_paint_get_stroke_miter(p, &p_stroke_miter);
   float p_stroke_width = 0;
   textra_paint_get_stroke_width(p, &p_stroke_width);
-  SkPaint out;
-  out.setAntiAlias(true);
+  const auto* host = HostPaint(p);
+  SkPaint out = host ? *host : SkPaint();
+  if (!host) out.setAntiAlias(true);
   out.setStrokeCap(static_cast<SkPaint::Cap>(p_cap));
   out.setStrokeJoin(static_cast<SkPaint::Join>(p_join));
   out.setStrokeMiter(p_stroke_miter);
   out.setStrokeWidth(p_stroke_width);
+  if (host) return out;
   if (textra_paint_has_fill_color(p)) {
     out.setColor(p_fill_color);
     out.setStyle(SkPaint::kFill_Style);
@@ -52,6 +59,7 @@ inline void Draw(const textra_paint_t* p, const SkPaint& paint, F draw) {
   uint32_t p_stroke_color = 0;
   textra_paint_get_stroke_color(p, &p_stroke_color);
   draw(paint);
+  if (HostPaint(p)) return;
   if ((p_gradient || textra_paint_has_fill_color(p)) &&
       textra_paint_has_stroke_color(p)) {
     auto stroke = paint;
