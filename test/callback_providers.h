@@ -5,13 +5,87 @@
 #include <cassert>
 #include <cstring>
 #include <initializer_list>
+#include <map>
 
 #include "src/capi/textra_paint_internal.h"
+#include "src/capi/textra_run_delegate_internal.h"
 #include "src/textlayout/backend_resources.h"
 #include "test/capi/backend_operations_test_support.h"
 #include "test/capi/typeface_operations_test_support.h"
 namespace ttoffice {
 namespace tttext {
+// Test behavior is separate from the malloc-owned C callback record.
+class RunDelegate {
+ public:
+  virtual ~RunDelegate() = default;
+  virtual float GetAscent() const = 0;
+  virtual float GetDescent() const = 0;
+  virtual float GetAdvance() const = 0;
+  virtual void Draw(Canvas*, float, float) {}
+  float GetYOffset() const {
+    auto r = resource_.lock();
+    return r ? r->y_offset : 0;
+  }
+  float GetXOffset() const {
+    auto r = resource_.lock();
+    return r ? r->x_offset : 0;
+  }
+  std::weak_ptr<textra_run_delegate_t> resource_;
+};
+template <typename T>
+RunDelegateRef MakeTestRunDelegate(const std::shared_ptr<T>& source) {
+  if (auto existing = source->resource_.lock()) return existing;
+  auto* state = new std::shared_ptr<RunDelegate>(source);
+  textra_run_callbacks_t callbacks{};
+  callbacks.struct_size = sizeof(callbacks);
+  callbacks.version = TEXTRA_ABI_VERSION;
+  callbacks.measure = [](void* data, textra_run_metrics_t* out) {
+    auto& self = **static_cast<std::shared_ptr<RunDelegate>*>(data);
+    out->ascent = self.GetAscent();
+    out->descent = self.GetDescent();
+    out->advance = self.GetAdvance();
+    return TEXTRA_STATUS_OK;
+  };
+  callbacks.draw = [](void* data, Canvas* canvas, float x, float y) {
+    (**static_cast<std::shared_ptr<RunDelegate>*>(data)).Draw(canvas, x, y);
+    return TEXTRA_STATUS_OK;
+  };
+  callbacks.destroy = [](void* data) {
+    delete static_cast<std::shared_ptr<RunDelegate>*>(data);
+  };
+  textra_run_delegate_t* raw = nullptr;
+  if (textra_run_delegate_create(&callbacks, state, &raw)) {
+    delete state;
+    return {};
+  }
+  auto result = AdoptRunDelegateRef(raw);
+  source->resource_ = result;
+  return result;
+}
+template <typename T>
+RunDelegateRef MakeTestRunDelegate(std::unique_ptr<T> source) {
+  return MakeTestRunDelegate(std::shared_ptr<T>(std::move(source)));
+}
+class TestShape : public RunDelegate {
+ public:
+  TestShape(float width = 20, float height = 20)
+      : width_(width), height_(height) {}
+  float GetAscent() const override { return -height_; }
+  float GetDescent() const override { return 0; }
+  float GetAdvance() const override { return width_; }
+  void Draw(Canvas* canvas, float x, float y) override {
+    textra_paint_t* paint = nullptr;
+    textra_paint_create(&paint);
+    textra_paint_set_fill_color(paint, 0xff00ff00);
+    canvas->callbacks->draw_rect(canvas->native_canvas, x, y, x + width_,
+                                 y + height_, paint);
+    textra_paint_destroy(paint);
+  }
+
+ private:
+  float width_, height_;
+};
+
 inline FontDescriptorRef MakeTestFontDescriptor(
     std::initializer_list<const char*> families) {
   FontDescriptor* descriptor = nullptr;
@@ -197,12 +271,19 @@ inline TypefaceRef UnwrapTestTypeface(const FontRef& font) {
 inline FontRef CreateTestFontRef(const TypefaceRef& face, float size) {
   if (!face || face->struct_size)
     return FontRef(textra_font_create(face.get(), size), textra_font_unref);
-  auto* resource = CreateTypefaceResource(
-      &RetainedTestTypefaceCallbacks(), nullptr, new TypefaceRef(face),
-      face->unique_id, TEXTRA_RENDERING_BACKEND_SKITY);
-  FontRef font(textra_font_create(resource, size), textra_font_unref);
-  textra_typeface_unref(resource);
-  return font;
+  static thread_local std::map<Typeface*, std::weak_ptr<Typeface>> resources;
+  auto& slot = resources[face.get()];
+  auto owner = slot.lock();
+  if (!owner) {
+    owner = AdoptTypefaceRef(CreateTypefaceResource(
+        &RetainedTestTypefaceCallbacks(), nullptr, new TypefaceRef(face),
+        face->unique_id, TEXTRA_RENDERING_BACKEND_SKITY));
+    slot = owner;
+  }
+  auto* font = textra_font_create(owner.get(), size);
+  return FontRef(font, [owner = std::move(owner)](textra_font_t* font) {
+    textra_font_unref(font);
+  });
 }
 // Wrap a legacy fixture provider in a uniquely owned C manager record.
 inline FontManagerOwner WrapTestFontManager(
@@ -708,8 +789,7 @@ void CanvasProvider<T>::BindProvider() {
     a.draw_path = [](void* p, const textra_path_t* path,
                      const textra_paint_t* painter) -> textra_status_t {
       static_cast<U*>(static_cast<Canvas*>(p))
-          ->DrawPath(path,
-                     TestPaintFromProperties(painter).get());
+          ->DrawPath(path, TestPaintFromProperties(painter).get());
       return TEXTRA_STATUS_OK;
     };
     a.draw_arc_to = [](void* p, float start_x, float start_y, float mid_x,
@@ -784,7 +864,8 @@ class TestFontMgr : public FontManagerProvider<TestFontMgr> {
   explicit TestFontMgr(std::vector<TypefaceRef> typeface_lst)
       : typeface_lst_(std::move(typeface_lst)) {}
   int countFamilies() const { return static_cast<int>(typeface_lst_.size()); }
-  TypefaceRef matchFamilyStyle(const char* familyName, const textra_font_style_t& style) {
+  TypefaceRef matchFamilyStyle(const char* familyName,
+                               const textra_font_style_t& style) {
     assert(countFamilies() > 0);
     return typeface_lst_[0];
   }

@@ -5,10 +5,7 @@
 #ifndef EXAMPLES_JSON_PARSER_JSON_PARSER_H_
 #define EXAMPLES_JSON_PARSER_JSON_PARSER_H_
 
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/paragraph.h"
-#include "src/textlayout/text_layout.h"
+#include <textra/textra.h>
 
 #include <memory>
 #include <string>
@@ -17,6 +14,15 @@
 namespace ttoffice {
 namespace tttext {
 
+using JsonParagraph =
+    std::unique_ptr<textra_paragraph_t, decltype(&textra_paragraph_destroy)>;
+using JsonRegion = std::unique_ptr<textra_layout_region_t,
+                                   decltype(&textra_layout_region_destroy)>;
+using JsonContext = std::unique_ptr<textra_text_context_t,
+                                    decltype(&textra_text_context_destroy)>;
+using JsonLayout = std::unique_ptr<textra_text_layout_t,
+                                   decltype(&textra_text_layout_destroy)>;
+
 struct DebugSettings {
   bool draw_line_rectangle_ = false;
 };
@@ -24,13 +30,14 @@ struct DebugSettings {
 struct ModifyHAlignParams {
   int32_t region_index_{0};
   int32_t line_index_{0};
-  ParagraphHorizontalAlignment alignment_{ParagraphHorizontalAlignment::kLeft};
+  textra_horizontal_alignment_t alignment_{TEXTRA_HORIZONTAL_ALIGNMENT_LEFT};
 };
 
 struct JsonDocumentContent {
-  std::vector<std::unique_ptr<Paragraph>> paragraphs_;
-  std::vector<std::unique_ptr<LayoutRegion>> layout_regions_;
-  std::unique_ptr<textra_text_context_t> tttext_context_;
+  JsonLayout layout_{nullptr, textra_text_layout_destroy};
+  std::vector<JsonParagraph> paragraphs_;
+  std::vector<textra_layout_region_options_t> layout_regions_;
+  JsonContext tttext_context_{nullptr, textra_text_context_destroy};
   std::vector<ModifyHAlignParams> modify_align_params_;
   DebugSettings debug_settings_;
 };
@@ -69,9 +76,8 @@ std::unique_ptr<JsonDocumentContent> ParseJsonStringIntoTTTextObject(
  * @param shaper_type The type of shaper to use for layout.
  * @return The layout region after layout is complete.
  */
-std::unique_ptr<LayoutRegion> LayoutJsonDocument(
-    JsonDocumentContent* json_doc, FontmgrCollection* font_collection,
-    RenderingBackend shaper_type);
+JsonRegion LayoutJsonDocument(JsonDocumentContent* json_doc,
+                              const textra_text_layout_options_t& options);
 
 }  // namespace tttext
 }  // namespace ttoffice

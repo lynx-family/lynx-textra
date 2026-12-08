@@ -57,14 +57,15 @@ std::vector<DrawRecord> Draw(LayoutRegion* region,
                              MockCanvasHelper* canvas_helper) {
   std::vector<DrawRecord> records;
   ON_CALL(*canvas_helper, CreatePainter()).WillByDefault(Invoke([]() {
-    return std::make_unique<textra_paint_t>();
+    return TestCreatePaint();
   }));
-  EXPECT_CALL(*canvas_helper, DrawGlyphs(_, _, _, nullptr, 0, _, _, _, _, _))
+  EXPECT_CALL(*canvas_helper,
+              DrawGlyphs(_, _, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
       .WillRepeatedly(
           Invoke([&](const Typeface*, uint32_t glyph_count, const uint16_t*,
                      textra_write_direction_t direction, float, float, float*,
                      float*, textra_paint_t* painter) {
-            records.push_back(DrawRecord{glyph_count, painter->GetFillColor()});
+            records.push_back(DrawRecord{glyph_count, painter->fill_color});
           }));
   LayoutDrawer drawer(canvas_helper);
   drawer.DrawLayoutPage(region);

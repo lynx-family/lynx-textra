@@ -4,6 +4,7 @@
 
 #include "src/ports/shaper/lvgl/lvgl_shaper.h"
 
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -73,8 +74,7 @@ void LVGLShaper::OnShapeText(const ShapeKey& key, ShapeResult* result) const {
       face = faces.empty() ? ([&] {
         auto* source = manager;
         const auto font_style = textra_font_style_t(descriptor.font_style);
-        const textra_font_style_t style{font_style.weight,
-                                        font_style.width,
+        const textra_font_style_t style{font_style.weight, font_style.width,
                                         font_style.slant};
         void* face = nullptr;
         auto status = source->callbacks.match_family_style(
@@ -110,8 +110,7 @@ void LVGLShaper::OnShapeText(const ShapeKey& key, ShapeResult* result) const {
       face = ([&] {
         auto* source = manager;
         const auto font_style = textra_font_style_t(descriptor.font_style);
-        const textra_font_style_t style{font_style.weight,
-                                        font_style.width,
+        const textra_font_style_t style{font_style.weight, font_style.width,
                                         font_style.slant};
         void* face = nullptr;
         auto status = source->callbacks.match_family_style_character(

@@ -4,12 +4,7 @@
 
 #include "demos/darwin/macos/ttreaderdemo/TTReaderDemo.h"
 
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/macro.h"
-#include <textra/platform/skia/skia_font_manager.h>
-
 #include <memory>
-#include <textra/platform/skia/skia_canvas_helper->h>
 
 #include "demos/darwin/macos/skia_app_demo/SkiaAdaptor.h"
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
@@ -25,11 +20,24 @@ int MainWork(const char* path, const char* password, const char* output,
              int width, int height, uint32_t test_id, bool count = false) {
   SkPictureRecorder recoder;
   auto recorder_canvas = recoder.beginRecording(width, height);
-  auto skia_canvas_helper = CreateSkiaCanvas(recorder_canvas);
-
-  FontmgrCollection font_collection_(CreateSkiaFontManager(skia_font_mgr));
-  ParagraphTest paragraph_test(RenderingBackend::kSkia, &font_collection_);
-  paragraph_test.TestWithId(skia_canvas_helper.get(), width, test_id);
+  textra_canvas_t record{};
+  record.struct_size = sizeof(record);
+  record.native_canvas = recorder_canvas;
+  if (textra_skia_canvas_callbacks_initialize(&record)) return -1;
+  textra_font_manager_options_t manager{};
+  manager.struct_size = sizeof(manager);
+  manager.font_manager = skia_font_mgr.get();
+  if (textra_skia_font_manager_callbacks_initialize(&manager)) return -1;
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_SKIA;
+  options.default_font_manager = &manager;
+  {
+    ParagraphTest paragraph_test(options);
+    paragraph_test.TestWithId(&record, width, test_id);
+  }
+  textra_text_layout_clear_shape_cache();
+  manager.manager_callbacks->destroy(manager.userdata, manager.font_manager);
   auto skpicture = recoder.finishRecordingAsPicture();
   SkBitmap bitmap;
   SkImageInfo imageInfo =

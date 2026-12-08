@@ -2,13 +2,15 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <gtest/gtest.h>
 #include "src/textlayout/paragraph.h"
-#include "src/textlayout/text_layout.h"
+
+#include <gtest/gtest.h>
 
 #include <cstring>
 #include <memory>
 #include <string>
+
+#include "src/textlayout/text_layout.h"
 
 #if defined(__unix__) || defined(__APPLE__)
 #include <sys/mman.h>
@@ -648,7 +650,7 @@ TEST(ParagraphTest, GetGraphemeBoundary_OutOfRange) {
 TEST(ParagraphTest, AddShapeRun_NotFloat) {
   auto paragraph = Paragraph::Create();
   auto shape = std::make_shared<TestShape>();
-  paragraph->AddShapeRun(nullptr, shape, false);
+  paragraph->AddShapeRun(nullptr, MakeTestRunDelegate(shape), false);
   EXPECT_EQ(paragraph->GetCharCount(), 1u);
   EXPECT_EQ(paragraph->GetRunCount(), 1u);
   EXPECT_EQ(paragraph->GetContentString(0, 1),
@@ -658,7 +660,7 @@ TEST(ParagraphTest, AddShapeRun_NotFloat) {
 TEST(ParagraphTest, AddShapeRun_Float) {
   auto paragraph = Paragraph::Create();
   auto shape = std::make_shared<TestShape>();
-  paragraph->AddShapeRun(nullptr, shape, true);
+  paragraph->AddShapeRun(nullptr, MakeTestRunDelegate(shape), true);
   EXPECT_EQ(paragraph->GetCharCount(), 1u);
   EXPECT_EQ(paragraph->GetRunCount(), 1u);
   EXPECT_EQ(paragraph->GetContentString(0, 1),
@@ -668,7 +670,7 @@ TEST(ParagraphTest, AddShapeRun_Float) {
 TEST(ParagraphTest, AddGhostShapeRun) {
   auto paragraph = Paragraph::Create();
   auto shape = std::make_shared<TestShape>();
-  paragraph->AddGhostShapeRun(nullptr, shape);
+  paragraph->AddGhostShapeRun(nullptr, MakeTestRunDelegate(shape));
   EXPECT_EQ(paragraph->GetCharCount(), 0u);
   EXPECT_EQ(paragraph->GetRunCount(), 1u);
 }
@@ -808,8 +810,9 @@ TEST(ParagraphTest, MinIntrinsicWidthIncludesPlaceholder) {
   ttoffice::tttext::Style style;
   style.SetTextSize(kIntrinsicTestGlyphWidth);
   paragraph->AddTextRun(&style, "aa");
-  paragraph->AddShapeRun(&style, std::make_shared<TestShape>(45.f, 10.f),
-                         false);
+  paragraph->AddShapeRun(
+      &style, MakeTestRunDelegate(std::make_shared<TestShape>(45.f, 10.f)),
+      false);
   paragraph->AddTextRun(&style, "bbb");
   TestUtils::SimpleLayoutParagraphByWidth(paragraph.get(), 1000.f);
 

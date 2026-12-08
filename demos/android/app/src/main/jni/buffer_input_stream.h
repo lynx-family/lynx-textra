@@ -5,11 +5,11 @@
 #ifndef DEMOS_ANDROID_APP_SRC_MAIN_JNI_BUFFER_INPUT_STREAM_H_
 #define DEMOS_ANDROID_APP_SRC_MAIN_JNI_BUFFER_INPUT_STREAM_H_
 
+#include <textra/textra.h>
+
 #include <cstdint>
 #include <memory>
 #include <string>
-
-#include "src/textlayout/macro.h"
 class BufferInputStream {
  public:
   BufferInputStream(const uint8_t* buff, size_t len,

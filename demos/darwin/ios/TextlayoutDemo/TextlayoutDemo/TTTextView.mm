@@ -8,26 +8,15 @@
 
 #include <memory>
 
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/paragraph.h"
-#include "src/textlayout/text_layout.h"
-
-using namespace ttoffice::tttext;
-
 @interface TTTextView ()
 
 @end
 
 @implementation TTTextView {
-  std::unique_ptr<tttext::LayoutRegion> region;
-  std::unique_ptr<tttext::FontmgrCollection> font_collection;
-  std::unique_ptr<tttext::TextLayout> layout;
-  std::unique_ptr<textra_text_context_t> context;
-  std::unique_ptr<tttext::Paragraph> paragraph;
+  textra_layout_region_t* region;
+  textra_text_layout_t* layout;
+  textra_text_context_t* context;
+  textra_paragraph_t* paragraph;
   UIFont* font;
   CALayer* layer_;
   //  UIGraphicsImageRenderer *renderer;
@@ -54,6 +43,10 @@ using namespace ttoffice::tttext;
 
 - (void)dealloc {
   free(buffer);
+  textra_layout_region_destroy(region);
+  textra_text_context_destroy(context);
+  textra_paragraph_destroy(paragraph);
+  textra_text_layout_destroy(layout);
 }
 
 - (CGContextRef)createBitmapContext {
@@ -72,35 +65,55 @@ using namespace ttoffice::tttext;
 }
 
 - (void)createParagraph {
-  paragraph = tttext::Paragraph::Create();
-  tttext::ParagraphStyle p_style;
-  p_style.SetHorizontalAlign(tttext::ParagraphHorizontalAlignment::kLeft);
-  //  p_style.SetMaxLines(2);
-  //  p_style.SetEllipsis("…");
-  paragraph->SetParagraphStyle(&p_style);
+  textra_layout_region_destroy(region);
+  region = nullptr;
+  textra_text_context_reset(context);
+  textra_paragraph_destroy(paragraph);
+  textra_paragraph_options_t options{};
+  options.struct_size = sizeof(options);
+  textra_paragraph_create(&options, &paragraph);
+  textra_paragraph_style_t* style = nullptr;
+  textra_paragraph_style_create(&style);
+  textra_paragraph_style_set_horizontal_alignment(
+      style, TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
+  textra_paragraph_set_paragraph_style(paragraph, style);
+  textra_paragraph_style_destroy(style);
 }
 
 - (void)addTextRunWithContent:(const char*)text
                         color:(uint32_t)color
                      fontSize:(uint32_t)size {
-  tttext::Style r_style;
-  tttext::FontDescriptor fd = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
-  std::unique_ptr<tttext::FontDescriptor,
-                  decltype(&textra_font_descriptor_reset)>
-      fd_cleanup(&fd, textra_font_descriptor_reset);
-  fd.platform_font = (uint64_t)(__bridge void*)font;
-  r_style.SetFontDescriptor(fd);
-  r_style.SetTextSize(size);
-  //  r_style.SetLetterSpacing(5);
-  r_style.SetForegroundColor(textra_color_t{color});
-  paragraph->AddTextRun(&r_style, text);
+  textra_style_t* style = nullptr;
+  textra_style_create(&style);
+  textra_font_descriptor_t* descriptor = nullptr;
+  textra_font_descriptor_create(&descriptor);
+  textra_typeface_options_t face{};
+  face.struct_size = sizeof(face);
+  face.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  face.native_font = (__bridge void*)font;
+  textra_font_descriptor_set_typeface(descriptor, &face);
+  textra_style_set_font_descriptor(style, descriptor);
+  textra_style_set_text_size(style, size);
+  textra_style_set_foreground_color(style, color);
+  textra_paragraph_add_text_run(paragraph, style, text,
+                                static_cast<uint32_t>(strlen(text)));
+  textra_font_descriptor_destroy(descriptor);
+  textra_style_destroy(style);
 }
 
 - (void)layoutWithContent {
-  context->Reset();
-  region = std::make_unique<LayoutRegion>(self.bounds.size.width,
-                                          self.bounds.size.height);
-  layout->Layout(paragraph.get(), region.get(), *context);
+  textra_text_context_reset(context);
+  textra_layout_region_destroy(region);
+  region = nullptr;
+  textra_layout_region_options_t options{};
+  options.struct_size = sizeof(options);
+  options.width = self.bounds.size.width;
+  options.height = self.bounds.size.height;
+  options.width_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  options.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
+  textra_layout_region_create(&options, &region);
+  textra_layout_flow_t flow;
+  textra_text_layout_layout(layout, paragraph, region, context, &flow);
 }
 
 - (void)layoutSubviews {
@@ -111,26 +124,21 @@ using namespace ttoffice::tttext;
     return;
   }
 
-  if (region != nullptr &&
-      CGSizeEqualToSize(
-          self.bounds.size,
-          CGSizeMake(region->GetPageWidth(), region->GetPageHeight()))) {
-    return;
+  if (region && CGSizeEqualToSize(self.bounds.size, buffer_size)) return;
+  if (!layout) {
+    textra_text_layout_options_t options{};
+    options.struct_size = sizeof(options);
+    options.backend = TEXTRA_RENDERING_BACKEND_IOS;
+    textra_text_layout_create(&options, &layout);
+    textra_text_context_create(&context);
   }
-  auto font_mgr = ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
-  font_collection = std::make_unique<tttext::FontmgrCollection>(font_mgr);
-  layout = std::make_unique<tttext::TextLayout>(font_collection.get(),
-                                                tttext::RenderingBackend::kIOS);
-  context = std::make_unique<textra_text_context_t>();
-  region = std::make_unique<LayoutRegion>(self.bounds.size.width,
-                                          self.bounds.size.height);
   font = [UIFont systemFontOfSize:24];
   layer_ = [CALayer layer];
   layer_.frame =
       CGRectMake(0, 0, self.bounds.size.width, self.bounds.size.height);
 
   buffer_size = CGSizeMake(self.bounds.size.width, 2000);
+  free(buffer);
   buffer = calloc(buffer_size.height, 4 * buffer_size.width);
 
   //  renderer = [[UIGraphicsImageRenderer alloc]
@@ -143,12 +151,21 @@ using namespace ttoffice::tttext;
   //  imageWithActions:^(UIGraphicsImageRendererContext * _Nonnull context) {
   //    CGContextRef cgContext = context.CGContext;
   CGContextRef context = [self createBitmapContext];
-  auto ios_canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(), context, nullptr),
-      DestroyPlatformCanvas);
-  tttext::LayoutDrawer layout_drawer(ios_canvas.get());
-  layout_drawer.DrawLayoutPage(region.get());
-  ios_canvas.reset();
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  canvas.native_canvas = context;
+  if (!textra_native_canvas_callbacks_initialize(&canvas)) {
+    textra_layout_drawer_options_t options{};
+    options.struct_size = sizeof(options);
+    options.canvas = &canvas;
+    textra_layout_drawer_t* drawer = nullptr;
+    if (!textra_layout_drawer_create(&options, &drawer)) {
+      textra_layout_drawer_draw_region(drawer, region);
+      textra_layout_drawer_destroy(drawer);
+    }
+    canvas.callbacks->destroy(canvas.native_canvas);
+  }
   CGContextRelease(context);
   //  }];
 }
@@ -157,12 +174,21 @@ using namespace ttoffice::tttext;
 - (void)drawRect:(CGRect)rect {
   [super drawRect:rect];
   if (region == nullptr) return;
-  auto ios_canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(),
-                           UIGraphicsGetCurrentContext(), nullptr),
-      DestroyPlatformCanvas);
-  tttext::LayoutDrawer layout_drawer(ios_canvas.get());
-  layout_drawer.DrawLayoutPage(region.get());
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  canvas.native_canvas = UIGraphicsGetCurrentContext();
+  if (!textra_native_canvas_callbacks_initialize(&canvas)) {
+    textra_layout_drawer_options_t options{};
+    options.struct_size = sizeof(options);
+    options.canvas = &canvas;
+    textra_layout_drawer_t* drawer = nullptr;
+    if (!textra_layout_drawer_create(&options, &drawer)) {
+      textra_layout_drawer_draw_region(drawer, region);
+      textra_layout_drawer_destroy(drawer);
+    }
+    canvas.callbacks->destroy(canvas.native_canvas);
+  }
 }
 
 @end

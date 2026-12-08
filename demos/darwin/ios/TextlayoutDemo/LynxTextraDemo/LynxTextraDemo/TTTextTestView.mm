@@ -12,14 +12,6 @@
 
 #import "JsonDataManager.h"
 #include "paragraph_test.h"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/layout_region.h"
-#include "src/textlayout/paragraph.h"
-#include "src/textlayout/style/style.h"
-#include "src/textlayout/text_layout.h"
 
 namespace {
 // Demo-only bundled-font aliases. Native font/canvas implementations stay
@@ -32,17 +24,12 @@ void AddAssetFont(DemoAssetFonts& state, const char* family, CTFontRef font) {
   if (slot) CFRelease(slot);
   slot = static_cast<CTFontRef>(CFRetain(font));
 }
-FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
-                                        FontManager* native) {
+textra_font_manager_options_t CreateAssetFontManager(DemoAssetFonts* state) {
   static const auto callbacks = [] {
     textra_backend_font_manager_api_t a{};
     a.struct_size = sizeof(a);
     a.version = TEXTRA_ABI_VERSION;
-    a.destroy = [](void*, void* p) {
-      auto* s = static_cast<DemoAssetFonts*>(p);
-      for (auto& f : s->fonts) CFRelease(f.second);
-      delete s;
-    };
+    a.destroy = [](void*, void*) {};
     a.count_families = [](void*, void* p, int32_t* out) -> textra_status_t {
       *out = static_cast<DemoAssetFonts*>(p)->fonts.size();
       return TEXTRA_STATUS_OK;
@@ -81,19 +68,34 @@ FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
   }();
   textra_font_manager_options_t options{};
   options.struct_size = sizeof(options);
-  options.font_manager = state.get();
+  options.font_manager = state;
   options.manager_callbacks = &callbacks;
-  options.typeface_callbacks = &native->typeface_callbacks;
-  auto result = AdoptFontManager(textra_font_manager_create_callback_resource(
-      options.manager_callbacks, options.typeface_callbacks, options.userdata,
-      options.font_manager, static_cast<uint32_t>(RenderingBackend::kIOS)));
-  if (result) state.release();
-  return result;
+  static const auto typeface_callbacks = [] {
+    textra_backend_typeface_api_t api{};
+    api.struct_size = sizeof(api);
+    api.version = TEXTRA_ABI_VERSION;
+    api.destroy = [](void*, void* face) { CFRelease(face); };
+    api.get_native_font = [](void*, void* face, const void** out) {
+      *out = face;
+      return TEXTRA_STATUS_OK;
+    };
+    api.font_style = [](void*, void* face, textra_font_style_t* out) {
+      auto traits = CTFontGetSymbolicTraits(static_cast<CTFontRef>(face));
+      *out = {traits & kCTFontBoldTrait ? 700 : 400, 5,
+              static_cast<uint8_t>(traits & kCTFontItalicTrait ? 1 : 0)};
+      return TEXTRA_STATUS_OK;
+    };
+    return api;
+  }();
+  options.typeface_callbacks = &typeface_callbacks;
+  return options;
 }
 }  // namespace
 
 @interface TTTextTestView () {
-  std::unique_ptr<FontmgrCollection> font_collection_;
+  std::unique_ptr<DemoAssetFonts> assets_;
+  textra_font_manager_options_t asset_options_;
+  textra_text_layout_options_t layout_options_;
   // For cpp test case
   std::unique_ptr<ParagraphTest> paragraph_test_;
   NSInteger testId_;
@@ -131,8 +133,6 @@ FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
 
 - (instancetype)initWithFrame:(CGRect)frame {
   self = [super initWithFrame:frame];
-  auto fontmgr = ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
   auto assets = std::make_unique<DemoAssetFonts>();
   [self registerFontWithName:@"Inter/Inter-VariableFont_opsz,wght.ttf"
                           to:assets.get()
@@ -140,11 +140,13 @@ FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
   [self registerFontWithName:@"Noto_Sans_CJK/NotoSansCJK-Regular.ttc"
                           to:assets.get()
                           as:"NotoSansCJK"];
-  font_collection_ = std::make_unique<FontmgrCollection>(std::move(fontmgr));
-  font_collection_->SetAssetFontManager(CreateAssetFontManager(
-      std::move(assets), font_collection_->GetDefaultFontManager()));
-  paragraph_test_ = std::make_unique<ParagraphTest>(RenderingBackend::kIOS,
-                                                    font_collection_.get());
+  assets_ = std::move(assets);
+  asset_options_ = CreateAssetFontManager(assets_.get());
+  layout_options_ = {};
+  layout_options_.struct_size = sizeof(layout_options_);
+  layout_options_.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  layout_options_.asset_font_manager = &asset_options_;
+  paragraph_test_ = std::make_unique<ParagraphTest>(layout_options_);
   testId_ = 0;
   jsonFileName_ = nil;
   jsonDataManager_ = [[JsonDataManager alloc] init];
@@ -164,6 +166,9 @@ FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
 }
 
 - (void)dealloc {
+  paragraph_test_.reset();
+  textra_text_layout_clear_shape_cache();
+  for (auto& font : assets_->fonts) CFRelease(font.second);
 }
 
 // Only override drawRect: if you perform custom drawing.
@@ -171,23 +176,24 @@ FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
 - (void)drawRect:(CGRect)rect {
   [super drawRect:rect];
   UIGraphicsGetCurrentContext();
-  auto ios_canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(),
-                           UIGraphicsGetCurrentContext(), nullptr),
-      DestroyPlatformCanvas);
-  ttoffice::tttext::CanvasDrawColor(ios_canvas.get(), 0xFFFFFFFF);
+  textra_canvas_t ios_canvas{};
+  ios_canvas.struct_size = sizeof(ios_canvas);
+  ios_canvas.backend = TEXTRA_RENDERING_BACKEND_IOS;
+  ios_canvas.native_canvas = UIGraphicsGetCurrentContext();
+  if (textra_native_canvas_callbacks_initialize(&ios_canvas)) return;
+  ios_canvas.callbacks->draw_color(ios_canvas.native_canvas, 0xFFFFFFFF);
 
   // If JSON file name exists, use JSON file for testing
   if (jsonFileName_) {
-    [self drawJsonTest:ios_canvas.get()];
+    [self drawJsonTest:&ios_canvas];
   } else {
     // Otherwise use C++ test case
-    paragraph_test_->TestWithId(ios_canvas.get(), self.frame.size.width,
-                                testId_);
+    paragraph_test_->TestWithId(&ios_canvas, self.frame.size.width, testId_);
   }
+  ios_canvas.callbacks->destroy(ios_canvas.native_canvas);
 }
 
-- (void)drawJsonTest:(Canvas*)ios_canvas {
+- (void)drawJsonTest:(textra_canvas_t*)ios_canvas {
   // Read JSON file content
   NSString* jsonContent =
       [jsonDataManager_ getJsonContentForFile:jsonFileName_];
@@ -198,12 +204,16 @@ FontManagerOwner CreateAssetFontManager(std::unique_ptr<DemoAssetFonts> state,
   std::string jsonString = [jsonContent UTF8String];
   auto jsonDoc = ttoffice::tttext::ParseJsonStringIntoTTTextObject(jsonString);
 
-  auto layoutRegion = ttoffice::tttext::LayoutJsonDocument(
-      jsonDoc.get(), font_collection_.get(),
-      ttoffice::tttext::RenderingBackend::kIOS);
-
-  LayoutDrawer drawer(ios_canvas);
-  drawer.DrawLayoutPage(layoutRegion.get());
+  auto region =
+      ttoffice::tttext::LayoutJsonDocument(jsonDoc.get(), layout_options_);
+  textra_layout_drawer_options_t options{};
+  options.struct_size = sizeof(options);
+  options.canvas = ios_canvas;
+  textra_layout_drawer_t* drawer = nullptr;
+  if (!textra_layout_drawer_create(&options, &drawer)) {
+    textra_layout_drawer_draw_region(drawer, region.get());
+    textra_layout_drawer_destroy(drawer);
+  }
 }
 
 @end

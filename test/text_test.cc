@@ -3,12 +3,12 @@
 // LICENSE file in the root directory of this source tree.
 
 #include <gtest/gtest.h>
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/text_layout.h"
 
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_drawer.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/run/base_run.h"
+#include "src/textlayout/text_layout.h"
 #include "test/test_utils.h"
 #include "test_src.h"
 
@@ -62,7 +62,8 @@ TEST(InternalExternalTest, ParaTest1) {
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
-      para->AddGhostShapeRun(&r_pr, std::make_shared<TestShape>());
+      para->AddGhostShapeRun(
+          &r_pr, MakeTestRunDelegate(std::make_shared<TestShape>()));
     } else {
       auto text = text_list[i];
       para->AddTextRun(&r_pr, text.c_str(), text.length());
@@ -104,7 +105,8 @@ TEST(InternalExternalTest, ParaTest2) {
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
-      para->AddGhostShapeRun(&r_pr, std::make_shared<TestShape>());
+      para->AddGhostShapeRun(
+          &r_pr, MakeTestRunDelegate(std::make_shared<TestShape>()));
     } else {
       auto text = text_list[i];
       para->AddTextRun(&r_pr, text.c_str(), text.length());
@@ -142,7 +144,8 @@ TEST(InternalExternalTest, ParaTest3) {
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
-      para->AddGhostShapeRun(&r_pr, std::make_shared<TestShape>());
+      para->AddGhostShapeRun(
+          &r_pr, MakeTestRunDelegate(std::make_shared<TestShape>()));
     } else {
       auto text = text_list[i];
       para->AddTextRun(&r_pr, text.c_str(), text.length());
@@ -185,7 +188,8 @@ TEST(InternalExternalTest, ParaTest4) {
   r_pr.SetTextSize(24);
   for (size_t i = 0; i < text_list.size(); i++) {
     if (ignored_list[i]) {
-      para->AddGhostShapeRun(&r_pr, std::make_shared<TestShape>());
+      para->AddGhostShapeRun(
+          &r_pr, MakeTestRunDelegate(std::make_shared<TestShape>()));
     } else {
       auto text = text_list[i];
       para->AddTextRun(&r_pr, text.c_str(), text.length());

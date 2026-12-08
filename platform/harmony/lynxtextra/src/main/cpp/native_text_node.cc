@@ -189,9 +189,12 @@ void NativeTextNode::OnLayout(ArkUI_NodeCustomEvent* event) {
   for (auto& delegate : unmeasured_delegates_) {
     auto node_handle = delegate->ark_ui_node->GetHandle();
     if (!delegate->resource) continue;
+    textra_point_t position{};
+    if (textra_layout_region_get_delegate_position(
+            region_.get(), delegate->resource, &position) != TEXTRA_STATUS_OK)
+      continue;
     auto result =
-        nativeModule_->layoutNode(node_handle, delegate->resource->x_offset,
-                                  delegate->resource->y_offset);
+        nativeModule_->layoutNode(node_handle, position.x, position.y);
     if (result != napi_ok) {
       assert(false);
     }
@@ -222,7 +225,7 @@ void NativeTextNode::OnDraw(ArkUI_NodeCustomEvent* event) {
     textra_layout_drawer_destroy(drawer);
   }
   if (TEXTRA_CANVAS_CALLBACK(&canvas, destroy))
-    canvas.callbacks->destroy(canvas.userdata, canvas.native_canvas);
+    canvas.callbacks->destroy(canvas.native_canvas);
 }
 }  // namespace tttext
 }  // namespace ttoffice

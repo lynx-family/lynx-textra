@@ -8,21 +8,9 @@
 
 #include "examples/json_parser/json_parser.h"
 #include "java_drawer_callback.h"
-#include "src/ports/platform_helper.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/fontmgr_collection.h"
-#include "src/textlayout/icu_wrapper.h"
-#include "src/textlayout/layout_drawer.h"
-#include "src/textlayout/paragraph.h"
-#include "src/textlayout/text_layout.h"
 
-using namespace ttoffice::tttext;
-
-namespace {
-constexpr float kDefaultHeight = std::numeric_limits<float>::max();
-constexpr LayoutMode kDefaultWidthMode = LayoutMode::kAtMost;
-constexpr LayoutMode kDefaultHeightMode = LayoutMode::kAtMost;
-}  // namespace
+using ttoffice::tttext::LayoutJsonDocument;
+using ttoffice::tttext::ParseJsonStringIntoTTTextObject;
 
 extern "C" JNIEXPORT jlong JNICALL
 Java_com_lynx_textra_demo_JavaDrawerCallback_nativeCreateDrawerCallback(
@@ -50,30 +38,37 @@ Java_com_lynx_textra_demo_PageView_drawJsonTestCase(JNIEnv* env, jobject thiz,
   env->ReleaseByteArrayElements(jsonBytes, bytes, JNI_ABORT);
 
   auto jsonDoc = ParseJsonStringIntoTTTextObject(jsonString);
-  auto& regions_from_json = jsonDoc->layout_regions_;
-  if (regions_from_json.empty()) {
-    regions_from_json.emplace_back(std::make_unique<LayoutRegion>(
-        width_px, kDefaultHeight, kDefaultWidthMode, kDefaultHeightMode));
-  } else {
-    auto& old_region = regions_from_json[0];
-    auto new_region = std::make_unique<LayoutRegion>(
-        width_px, old_region->GetPageHeight(), old_region->GetWidthMode(),
-        old_region->GetHeightMode());
-    old_region = std::move(new_region);
+  if (jsonDoc->layout_regions_.empty()) {
+    textra_layout_region_options_t region{};
+    region.struct_size = sizeof(region);
+    region.height = 1000000;
+    region.width_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+    region.height_mode = TEXTRA_LAYOUT_MODE_AT_MOST;
+    jsonDoc->layout_regions_.push_back(region);
   }
-
-  auto manager = ttoffice::tttext::AdoptFontManager(
-      CreatePlatformFontManager(GetDefaultRenderingBackend(), nullptr));
-  tttext::FontmgrCollection font_collection(std::move(manager));
-  auto region = LayoutJsonDocument(jsonDoc.get(), &font_collection,
-                                   tttext::RenderingBackend::kAndroid);
-  auto canvas = ttoffice::tttext::CanvasOwner(
-      CreatePlatformCanvas(GetDefaultRenderingBackend(), native_canvas,
-                           manager.get()),
-      DestroyPlatformCanvas);
-  if (!canvas) return;
-  ttoffice::tttext::CanvasStartPaint(canvas.get());
-  tttext::LayoutDrawer drawer(canvas.get());
-  drawer.DrawLayoutPage(region.get());
-  ttoffice::tttext::CanvasEndPaint(canvas.get());
+  jsonDoc->layout_regions_[0].width = width_px;
+  if (textra_android_runtime_initialize(env) != TEXTRA_STATUS_OK) return;
+  textra_text_layout_options_t options{};
+  options.struct_size = sizeof(options);
+  options.backend = TEXTRA_RENDERING_BACKEND_ANDROID;
+  auto region = LayoutJsonDocument(jsonDoc.get(), options);
+  textra_canvas_t canvas{};
+  canvas.struct_size = sizeof(canvas);
+  canvas.backend = options.backend;
+  canvas.native_canvas = native_canvas;
+  if (textra_native_canvas_callbacks_initialize(&canvas) != TEXTRA_STATUS_OK)
+    return;
+  textra_layout_drawer_options_t draw{};
+  draw.struct_size = sizeof(draw);
+  draw.canvas = &canvas;
+  textra_layout_drawer_t* drawer = nullptr;
+  if (textra_layout_drawer_create(&draw, &drawer) == TEXTRA_STATUS_OK) {
+    if (canvas.callbacks->start_paint)
+      canvas.callbacks->start_paint(canvas.native_canvas);
+    textra_layout_drawer_draw_region(drawer, region.get());
+    if (canvas.callbacks->end_paint)
+      canvas.callbacks->end_paint(canvas.native_canvas);
+    textra_layout_drawer_destroy(drawer);
+  }
+  canvas.callbacks->destroy(canvas.native_canvas);
 }

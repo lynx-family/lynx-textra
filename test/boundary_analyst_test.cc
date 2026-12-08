@@ -209,7 +209,7 @@ TEST(BoundaryAnalystTest, KeepAllDefaultRespectsLocalOverrides) {
   StyleManager styles;
   Style default_style;
   default_style.SetWordBreak(WordBreakType::kKeepAll);
-  styles.SetParagraphStyle(default_style);
+  styles.SetParagraphStyle(default_style.GetImpl());
   styles.SetWordBreak(WordBreakType::kNormal, 1, 1);
   styles.SetWordBreak(WordBreakType::kBreakAll, 3, 1);
   const BoundaryAnalyst analyst(text.data(), text.size(),
@@ -248,11 +248,11 @@ TEST(BoundaryAnalystTest, KeepAllTracksStyleChanges) {
 
   Style default_style;
   default_style.SetWordBreak(WordBreakType::kKeepAll);
-  styles.SetParagraphStyle(default_style);
+  styles.SetParagraphStyle(default_style.GetImpl());
   EXPECT_TRUE(styles.MayHaveKeepAll());
   EXPECT_EQ(boundary_at_one(), BoundaryType::kWord);
   default_style.SetWordBreak(WordBreakType::kNormal);
-  styles.SetParagraphStyle(default_style);
+  styles.SetParagraphStyle(default_style.GetImpl());
   EXPECT_FALSE(styles.MayHaveKeepAll());
   EXPECT_EQ(boundary_at_one(), BoundaryType::kLineBreakable);
 }
