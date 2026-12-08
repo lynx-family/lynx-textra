@@ -80,7 +80,9 @@ int main(int argc, char** argv) {
   float x = 0, y = 0;
   for (int pass = 0; pass < 2; ++pass) {
     canvas.clear(SK_ColorWHITE);
-    CHECK(canvas_options.callbacks->draw_glyphs(&canvas, font, 1, &glyph, TEXTRA_WRITE_DIRECTION_LTR, 10, 45, &x, &y, paint) == 0);
+    CHECK(canvas_options.callbacks->draw_glyphs(&canvas, font, 1, &glyph,
+                                                TEXTRA_WRITE_DIRECTION_LTR, 10,
+                                                45, &x, &y, paint) == 0);
     if (!pass) {
       bool ink = false;
       for (int row = 0; row < bitmap.height(); ++row)
@@ -96,7 +98,8 @@ int main(int argc, char** argv) {
   textra_paint_destroy(paint);
   textra_font_unref(font);
   textra_typeface_unref(font_face);
-  face.callbacks->destroy(face.userdata, typeface);
+  // Initialization owns one provider reference; imported font resources own
+  // their separate references and were released above.
   face.callbacks->destroy(face.userdata, typeface);
   textra_font_manager_destroy(resource_manager);
   CHECK(manager->unique());
