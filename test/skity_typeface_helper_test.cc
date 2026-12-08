@@ -200,7 +200,7 @@ struct PaintCallbacksState {
     };
   }
   ttpaint::CanvasOwner MakeCanvas() {
-    auto canvas = std::make_unique<ttpaint::Canvas>();
+    ttpaint::CanvasOwner canvas(new ttpaint::Canvas{}, DestroyPlatformCanvas);
     canvas->struct_size = sizeof(*canvas);
     canvas->callbacks = &api;
     canvas->native_canvas = this;
@@ -270,9 +270,9 @@ TEST(BackendPaintTest, NativeMacCanvasUsesEngineDefaultsWithoutSdkState) {
   ASSERT_NE(canvas, nullptr);
   auto painter = ttpaint::TestCreatePaint(canvas.get());
   EXPECT_EQ(painter->text_size, 14);
-  EXPECT_EQ(painter->fill_color, ttpaint::TEXTRA_COLOR_TRANSPARENT);
-  EXPECT_EQ(painter->stroke_color, ttpaint::TEXTRA_COLOR_TRANSPARENT);
-  EXPECT_EQ(painter->font_family, "pingfang");
+  EXPECT_EQ(painter->fill_color, TEXTRA_COLOR_TRANSPARENT);
+  EXPECT_EQ(painter->stroke_color, TEXTRA_COLOR_TRANSPARENT);
+  EXPECT_STREQ(painter->font_family, "pingfang");
   painter.reset();
   canvas.reset();
   CGContextRelease(context);

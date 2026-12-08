@@ -2,10 +2,9 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include <gtest/gtest.h>
-#include "src/textlayout/style/paragraph_style.h"
 #include "src/textlayout/text_layout.h"
-#include "src/capi/textra_text_context_internal.h"
+
+#include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cmath>
@@ -16,9 +15,12 @@
 #include <utility>
 
 #include "mocks.h"
+#include "src/capi/textra_text_context_internal.h"
 #include "src/textlayout/backend_resources.h"
 #include "src/textlayout/shape_cache.h"
+#include "src/textlayout/style/paragraph_style.h"
 #include "src/textlayout/style_attributes.h"
+#include "src/textlayout/utils/tt_rectf.h"
 #include "test/capi/typeface_operations_test_support.h"
 #include "test_utils.h"
 
@@ -64,12 +66,22 @@ class HeightSensitiveLayoutRegion : public LayoutRegion {
 
 class TextLayoutTest : public ::testing::Test {
  public:
+  TextLayout& KeepLayout(std::unique_ptr<TTShaper> shaper) {
+    layouts_.push_back(std::make_unique<TextLayout>(std::move(shaper)));
+    return *layouts_.back();
+  }
+
+ private:
+  std::vector<std::unique_ptr<TextLayout>> layouts_;
+
+ public:
   ::TypefaceRef CreateFixedSizeMockTypeface() {
     auto mock_typeface = std::make_shared<NiceMock<MockTypefaceHelper>>();
     testing::Mock::AllowLeak(mock_typeface.get());
     ON_CALL(*mock_typeface, OnCreateFontInfo(_, _))
         .WillByDefault(Invoke([](textra_font_metrics_t* info, float font_size) {
-          *info = textra_font_metrics_t(-0.75 * font_size, 0.25 * font_size, font_size);
+          *info = textra_font_metrics_make(-0.75 * font_size, 0.25 * font_size,
+                                           font_size);
         }));
     ON_CALL(*mock_typeface, GetWidthBounds(_, _, _, _))
         .WillByDefault(Invoke([font = mock_typeface.get()](
@@ -120,7 +132,7 @@ class TextLayoutTest : public ::testing::Test {
     auto test_fontmgr = std::make_shared<TestFontMgr>(
         std::vector<std::shared_ptr<Typeface>>{typeface});
     auto mock_shaper = std::make_unique<NiceMock<MockTTShaper>>(
-        FontmgrCollection{test_fontmgr});
+        std::make_unique<FontmgrCollection>(WrapTestFontManager(test_fontmgr)));
     ON_CALL(*mock_shaper, OnShapeText(_, _))
         .WillByDefault(
             Invoke([typeface](const ShapeKey& key, ShapeResult* result) {
@@ -132,6 +144,7 @@ class TextLayoutTest : public ::testing::Test {
                 reader.advances_[i] = {font_size, font_size};
               }
               reader.font_ = typeface;
+              reader.font_size_ = key.style_.GetFontSize();
               result->AppendPlatformShapingResult(reader);
             }));
     return mock_shaper;
@@ -149,7 +162,7 @@ class TextLayoutTest : public ::testing::Test {
   LayoutContentWithRegionParams(float width, float height,
                                 LayoutMode width_mode, LayoutMode height_mode,
                                 const std::string& content) {
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     auto para = std::make_unique<ParagraphImpl>();
     ttoffice::tttext::Style style;
@@ -166,7 +179,7 @@ class TextLayoutTest : public ::testing::Test {
       last_result = layout.Layout(para.get(), new_region.get(), context);
       results.push_back(last_result);
       regions.push_back(std::move(new_region));
-      context.SetLayoutBottom(0);
+      context.layout_bottom = 0;
     }
     return std::make_tuple(std::move(para), std::move(results),
                            std::move(regions));
@@ -255,7 +268,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_DefaultStyle) {
 
 TEST_F(TextLayoutTest, DominantBaselineTopAlignsSmallerRun) {
   const auto layout_helper = [this](DominantBaseline baseline) {
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     auto para = std::make_unique<ParagraphImpl>();
     ParagraphStyle para_style;
@@ -299,7 +312,7 @@ TEST_F(TextLayoutTest, GetCharBoundingRectIncludesItalicExtraWidth) {
   para->AddTextRun(&style, "A");
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(100.f, 50.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -322,7 +335,7 @@ TEST_F(TextLayoutTest, GetCharBoundingRectIncludesTextSkewExtraWidth) {
   para->AddTextRun(&style, "A");
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(100.f, 50.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -354,7 +367,8 @@ TEST_F(TextLayoutTest, TrimTailSpacePreservesRtlMixedTextSeparator) {
         para->SetParagraphStyle(&para_style);
         para->AddTextRun(nullptr, text);
         textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-        context.EnableFeature(kTrimLineTailSpace, trim);
+        textra_text_context_set_feature(
+            &context, TEXTRA_FEATURE_TRIM_LINE_TAIL_SPACE, trim);
         TextLayout layout(TestUtils::getRealShaper());
         LayoutRegion region(800.f, 200.f);
         layout.Layout(para.get(), &region, context);
@@ -619,7 +633,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_Indent) {
     para->AddTextRun(nullptr, ltr_text);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
 
@@ -738,7 +752,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_Spacing) {
     para->AddTextRun(nullptr, text);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
 
@@ -817,12 +831,12 @@ TEST_F(TextLayoutTest, InlineObjectRespectsAtLeastLineHeight) {
   para_style.SetLineHeightInPxAtLeast(kLineHeight);
   para->SetParagraphStyle(&para_style);
   para->AddShapeRun(nullptr,
-                    std::make_shared<MockInlineObject>(
-                        kObjectWidth, kObjectAscent, kObjectDescent),
+                    MakeTestRunDelegate(std::make_shared<MockInlineObject>(
+                        kObjectWidth, kObjectAscent, kObjectDescent)),
                     false);
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(100.f, 100.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -847,12 +861,13 @@ TEST_F(TextLayoutTest, ExactLineBoxOnlyExpandsInlineObjectLine) {
   para->SetParagraphStyle(&para_style);
   para->AddTextRun(&text_style, "first\nsecond", 12);
   para->AddShapeRun(&text_style,
-                    std::make_shared<MockInlineObject>(20.f, -20.f, 10.f),
+                    MakeTestRunDelegate(
+                        std::make_shared<MockInlineObject>(20.f, -20.f, 10.f)),
                     false);
   para->AddTextRun(&text_style, "\nthird", 6);
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(1000.f, 200.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -882,10 +897,12 @@ TEST_F(TextLayoutTest, ExactLineBoxKeepsInlineObjectOutOfTextMetrics) {
   para->SetParagraphStyle(&para_style);
   para->AddTextRun(&text_style, "A");
   para->AddShapeRun(
-      &text_style, std::make_shared<MockInlineObject>(10.f, -60.f, 0.f), false);
+      &text_style,
+      MakeTestRunDelegate(std::make_shared<MockInlineObject>(10.f, -60.f, 0.f)),
+      false);
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(100.f, 100.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -911,11 +928,11 @@ TEST_F(TextLayoutTest, ExactLineBoxJointlyFitsTopAndBottomObjects) {
   para->AddTextRun(&text_style, "A");
   auto top_object = std::make_shared<MockInlineObject>(10.f, -40.f, 0.f);
   auto bottom_object = std::make_shared<MockInlineObject>(10.f, -40.f, 0.f);
-  para->AddShapeRun(&top_style, top_object, false);
-  para->AddShapeRun(&bottom_style, bottom_object, false);
+  para->AddShapeRun(&top_style, MakeTestRunDelegate(top_object), false);
+  para->AddShapeRun(&bottom_style, MakeTestRunDelegate(bottom_object), false);
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(100.f, 100.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -938,11 +955,13 @@ TEST_F(TextLayoutTest, ExactLineBoxRelayoutUsesResolvedObjectHeight) {
   para->SetParagraphStyle(&para_style);
   para->AddTextRun(&text_style, "A");
   para->AddShapeRun(
-      &text_style, std::make_shared<MockInlineObject>(10.f, -60.f, 0.f), false);
+      &text_style,
+      MakeTestRunDelegate(std::make_shared<MockInlineObject>(10.f, -60.f, 0.f)),
+      false);
   para->AddTextRun(&text_style, "B");
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<HeightSensitiveLayoutRegion>();
   auto* region_ptr = region.get();
   layout.Layout(para.get(), region.get(), context);
@@ -997,11 +1016,11 @@ TEST_F(TextLayoutTest, ExactLineBoxMatchesCssVerticalAlignGeometry) {
     para->AddTextRun(&text_style, "A", 1);
     auto object = std::make_shared<MockInlineObject>(
         10.f, -expectation.object_height, 0.f);
-    para->AddShapeRun(&object_style, object, false);
+    para->AddShapeRun(&object_style, MakeTestRunDelegate(object), false);
     para->AddTextRun(&text_style, "A", 1);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(1000.f, 300.f);
     layout.Layout(para.get(), region.get(), context);
 
@@ -1036,14 +1055,17 @@ TEST_F(TextLayoutTest,
   sub_style.SetVerticalAlignment(CharacterVerticalAlignment::kSubScript);
 
   para->AddTextRun(&parent_style, "x");
-  para->AddShapeRun(&containing_inline_style,
-                    std::make_shared<MockInlineObject>(20.f, -60.f, 0.f),
-                    false);
   para->AddShapeRun(
-      &sub_style, std::make_shared<MockInlineObject>(20.f, -60.f, 0.f), false);
+      &containing_inline_style,
+      MakeTestRunDelegate(std::make_shared<MockInlineObject>(20.f, -60.f, 0.f)),
+      false);
+  para->AddShapeRun(
+      &sub_style,
+      MakeTestRunDelegate(std::make_shared<MockInlineObject>(20.f, -60.f, 0.f)),
+      false);
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(100.f, 100.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -1077,11 +1099,12 @@ TEST_F(TextLayoutTest, ExactLineHeightDoesNotExpandInlineObjectLine) {
   para->SetParagraphStyle(&para_style);
   para->AddTextRun(&text_style, "text", 4);
   para->AddShapeRun(&text_style,
-                    std::make_shared<MockInlineObject>(20.f, -20.f, 10.f),
+                    MakeTestRunDelegate(
+                        std::make_shared<MockInlineObject>(20.f, -20.f, 10.f)),
                     false);
 
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   auto region = std::make_unique<LayoutRegion>(1000.f, 200.f);
   layout.Layout(para.get(), region.get(), context);
 
@@ -1113,7 +1136,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_WriteDirection) {
     para->AddTextRun(&style, text);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
     return std::make_pair(std::move(para), std::move(region));
@@ -1185,7 +1208,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_EllipsisWiderThanIndentedRange) {
   para->SetParagraphStyle(&para_style);
   para->AddTextRun(&style, "ab");
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto region = std::make_unique<LayoutRegion>(4.f, 3.f);
   layout.Layout(para.get(), region.get(), context);
@@ -1214,7 +1237,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_WriteDirectionUpdatesAfterLayout) {
   para_style.SetWriteDirection(WriteDirection::kLTR);
   para->AddTextRun(&style, text);
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto initial_region = std::make_unique<LayoutRegion>(page_width, page_height);
   layout.Layout(para.get(), initial_region.get(), context);
@@ -1258,7 +1281,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_MaxLines) {
     para->AddTextRun(nullptr, text);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
 
@@ -1286,8 +1309,9 @@ TEST_F(TextLayoutTest, ParagraphStyle_LineHeightOverride) {
   const char* text = "This is a test paragraph\nwith multiple lines of text";
   const float page_width = 20.0f;
   const float page_height = 20.0f;
-  // Our mock shaper returns textra_font_metrics_t with ascent = -0.75 and descent = 0.25
-  // So the metrics height is: |ascent| + descent = 0.75 + 0.25 = 1.0
+  // Our mock shaper returns textra_font_metrics_t with ascent = -0.75 and
+  // descent = 0.25 So the metrics height is: |ascent| + descent = 0.75 + 0.25
+  // = 1.0
   const float text_size = 2.0f;
   const float height_from_font_info = 1.0f * text_size;
 
@@ -1302,7 +1326,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_LineHeightOverride) {
     para->SetParagraphStyle(&para_style);
     para->AddTextRun(&style, text);
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
     return std::make_pair(std::move(para), std::move(region));
@@ -1336,7 +1360,7 @@ TEST_F(TextLayoutTest, LineHeightTrimRespectsAlignmentAndParagraphEdges) {
   };
   const std::pair<const char*, uint32_t> content_cases[] = {
       {"A", 1u}, {"ABC", 3u}, {"A\nB\nC", 3u}, {"A\n", 1u}};
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   for (auto rule : {RulerType::kExact, RulerType::kAtLeast, RulerType::kAuto}) {
     for (auto align :
          {ParagraphVerticalAlignment::kTop, ParagraphVerticalAlignment::kCenter,
@@ -1391,7 +1415,7 @@ TEST_F(TextLayoutTest, LineHeightTrimRespectsAlignmentAndParagraphEdges) {
 }
 
 TEST_F(TextLayoutTest, LineHeightTrimKeepsShortLineHeightAndExplicitSpacing) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   for (float line_height : {5.f, 10.f, 30.f}) {
     SCOPED_TRACE(line_height);
     ParagraphImpl para;
@@ -1425,7 +1449,7 @@ TEST_F(TextLayoutTest, LineHeightTrimKeepsShortLineHeightAndExplicitSpacing) {
 }
 
 TEST_F(TextLayoutTest, LineHeightTrimAppliesToMaxLinesAndHeightMeasurement) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   for (uint32_t max_lines : {1u, 2u}) {
     SCOPED_TRACE(max_lines);
     ParagraphImpl para;
@@ -1440,7 +1464,7 @@ TEST_F(TextLayoutTest, LineHeightTrimAppliesToMaxLinesAndHeightMeasurement) {
     para.SetParagraphStyle(&style);
     para.AddTextRun(nullptr, "ABCDEFGHI");
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    context.SetLastLineCanOverflow(false);
+    context.features.values[0] = false;
     LayoutRegion region(30.f, 30.f * max_lines - 20.f);
     layout.Layout(&para, &region, context);
 
@@ -1465,15 +1489,15 @@ TEST_F(TextLayoutTest, LineHeightTrimKeepsParagraphEdgesAcrossRegions) {
   para.SetParagraphStyle(&style);
   para.AddTextRun(nullptr, "ABC");
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  context.SetLastLineCanOverflow(false);
-  TextLayout layout(GetFixedSizeMockShaper());
+  context.features.values[0] = false;
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   LayoutRegion first(10.f, 50.f);
   layout.Layout(&para, &first, context);
   ASSERT_EQ(first.GetLineCount(), 2u);
   EXPECT_FLOAT_EQ(first.GetLine(0)->GetLineHeight(), 20.f);
   EXPECT_FLOAT_EQ(first.GetLine(1)->GetLineHeight(), 30.f);
 
-  context.SetLayoutBottom(0.f);
+  context.layout_bottom = 0.f;
   LayoutRegion second(10.f, 20.f);
   layout.Layout(&para, &second, context);
   ASSERT_EQ(second.GetLineCount(), 1u);
@@ -1482,7 +1506,7 @@ TEST_F(TextLayoutTest, LineHeightTrimKeepsParagraphEdgesAcrossRegions) {
 }
 
 TEST_F(TextLayoutTest, LineHeightTrimPreservesInlineObjectBounds) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   for (auto mode : {InlineVerticalAlignmentMode::kLegacy,
                     InlineVerticalAlignmentMode::kLineBox}) {
     SCOPED_TRACE(static_cast<int>(mode));
@@ -1497,7 +1521,7 @@ TEST_F(TextLayoutTest, LineHeightTrimPreservesInlineObjectBounds) {
     para.SetParagraphStyle(&style);
     para.AddTextRun(nullptr, "A");
     auto object = std::make_shared<MockInlineObject>(10.f, -20.f, 0.f);
-    para.AddShapeRun(nullptr, object, false);
+    para.AddShapeRun(nullptr, MakeTestRunDelegate(object), false);
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(100.f, 100.f);
     layout.Layout(&para, &region, context);
@@ -1529,7 +1553,7 @@ TEST_F(TextLayoutTest, ParagraphStyle_OverflowWrap) {
     para->AddTextRun(nullptr, long_word);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
     return std::make_pair(std::move(para), std::move(region));
@@ -1567,7 +1591,7 @@ TEST_F(TextLayoutTest, KeepAllMovesCJKWordToNextLine) {
   style.SetTextSize(10.f);
   style.SetWordBreak(WordBreakType::kKeepAll);
   paragraph->AddTextRun(&style, u8"ab 中文文本");
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(60.f, 200.f);
   layout.Layout(paragraph.get(), &region, context);
@@ -1591,7 +1615,7 @@ TEST_F(TextLayoutTest, KeepAllAllowsBreakAtBaselineChange) {
     paragraph->AddTextRun(&style, u8"中文");
     style.SetBaselineOffset(2.f);
     paragraph->AddTextRun(&style, u8"文本");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(30.f, 200.f);
     layout.Layout(paragraph.get(), &region, context);
@@ -1603,7 +1627,7 @@ TEST_F(TextLayoutTest, KeepAllAllowsBreakAtBaselineChange) {
 }
 
 TEST_F(TextLayoutTest, TextLine_GetTightBoundingRectByCharRange_GlyphBounds) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto para = std::make_unique<ParagraphImpl>();
   ttoffice::tttext::Style style;
@@ -1633,7 +1657,7 @@ TEST_F(TextLayoutTest, TextLine_GetTightBoundingRectByCharRange_GlyphBounds) {
 TEST_F(TextLayoutTest,
        TextLine_GetTightBoundingRectByCharRange_ItalicMiddleCharBounds) {
   constexpr float text_size = 10.f;
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto para = std::make_unique<ParagraphImpl>();
   ttoffice::tttext::Style style;
@@ -1668,7 +1692,7 @@ TEST_F(TextLayoutTest,
   };
 
   auto layout_helper = [this](Mode mode) {
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     auto para = std::make_unique<ParagraphImpl>();
     ParagraphStyle para_style;
@@ -1737,7 +1761,7 @@ TEST_F(TextLayoutTest,
 
 TEST_F(TextLayoutTest,
        TextLine_GetTightBoundingRectByCharRange_DominantBaselineTop) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto para = std::make_unique<ParagraphImpl>();
   ParagraphStyle para_style;
@@ -1765,7 +1789,7 @@ TEST_F(TextLayoutTest,
 
 TEST_F(TextLayoutTest,
        TextLine_GetTightBoundingRectByCharRange_MixedFontSizes_MiddleBaseline) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto para = std::make_unique<ParagraphImpl>();
   ParagraphStyle para_style;
@@ -1802,7 +1826,7 @@ TEST_F(TextLayoutTest,
 
 TEST_F(TextLayoutTest,
        TextLine_GetTightBoundingRectByCharRange_MixedFontSizes_TopBaseline) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto para = std::make_unique<ParagraphImpl>();
   ParagraphStyle para_style;
@@ -1840,7 +1864,7 @@ TEST_F(TextLayoutTest,
 TEST_F(
     TextLayoutTest,
     TextLine_GetTightBoundingRectByCharRange_MixedFontSizes_AlphabeticBaseline) {
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   auto para = std::make_unique<ParagraphImpl>();
   ParagraphStyle para_style;
@@ -1891,10 +1915,10 @@ TEST_F(TextLayoutTest, InlineObjectWithBaselineOffset) {
 
     auto inline_obj =
         std::make_shared<MockInlineObject>(width, ascent, descent);
-    para->AddShapeRun(style.GetImpl(), inline_obj, true, false, 0);
+    para->AddShapeRun(style, MakeTestRunDelegate(inline_obj), true, false, 0);
 
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     auto region = std::make_unique<LayoutRegion>(page_width, page_height);
     layout.Layout(para.get(), region.get(), context);
 
@@ -1966,7 +1990,7 @@ TEST_F(TextLayoutTest, PunctuationCompressionModesAndFallback) {
     }
     paragraph.AddTextRun(&text_style, test.text);
 
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(test.layout_width, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2013,6 +2037,7 @@ TEST_F(TextLayoutTest, PunctuationCompressionDoesNotReuseAdjacentKerning) {
                 reader.advances_[i] = {advance, 0};
               }
               reader.font_ = typeface;
+              reader.font_size_ = key.style_.GetFontSize();
               result->AppendPlatformShapingResult(reader);
             }));
 
@@ -2083,7 +2108,7 @@ TEST_F(TextLayoutTest, PunctuationCompressionRespectsInkBounds) {
         style.SetPunctuationCompressOptions(PunctuationCompressOption::kAll);
         style.UpdatePunctuationCompressConfig({U'，', type, ratio, 0.f, 0.f});
         paragraph.AddTextRun(&text_style, u8"，");
-        TextLayout layout(CreateFixedSizeMockShaper(typeface));
+        auto& layout = KeepLayout(CreateFixedSizeMockShaper(typeface));
         textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
         LayoutRegion region(10.f, 100.f);
         layout.Layout(&paragraph, &region, context);
@@ -2169,10 +2194,12 @@ TEST_F(TextLayoutTest, PunctuationInkBoundsAreSharedAcrossRunsAndLayouts) {
               reader.advances_[index] = {10.f, 0.f};
             }
             reader.font_ = next_typeface;
+            reader.font_size_ = key.style_.GetFontSize();
             result->AppendPlatformShapingResult(reader);
           }));
   textra_text_context_t second_context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
-  second_context.EnableFeature(kDisableShapeCache, true);
+  textra_text_context_set_feature(&second_context,
+                                  TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, true);
   LayoutRegion second_region(40.f, 100.f);
   layout.Layout(&paragraph, &second_region, second_context);
   ASSERT_EQ(second_region.GetLineCount(), 1u);
@@ -2201,7 +2228,7 @@ TEST_F(TextLayoutTest, PunctuationInkBoundsCacheSeparatesCharacters) {
         {unicode, PunctuationType::kCenter, 1.f, 0.f, 0.f});
   }
   paragraph.AddTextRun(&text_style, u8"，。，。");
-  TextLayout layout(CreateFixedSizeMockShaper(typeface));
+  auto& layout = KeepLayout(CreateFixedSizeMockShaper(typeface));
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(40.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2233,6 +2260,7 @@ TEST_F(TextLayoutTest, PunctuationInkBoundsAreSharedByGlyphAcrossCharacters) {
               reader.advances_[index] = {10.f, 0.f};
             }
             reader.font_ = typeface;
+            reader.font_size_ = key.style_.GetFontSize();
             result->AppendPlatformShapingResult(reader);
           }));
   ParagraphImpl paragraph;
@@ -2275,7 +2303,7 @@ TEST_F(TextLayoutTest, LineEndPunctuationCannotFitByCompressingInk) {
   style.UpdatePunctuationCompressConfig(
       {U'）', PunctuationType::kClose, 0.f, 1.f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A）");
-  TextLayout layout(CreateFixedSizeMockShaper(typeface));
+  auto& layout = KeepLayout(CreateFixedSizeMockShaper(typeface));
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(15.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2320,7 +2348,7 @@ TEST_F(TextLayoutTest, PunctuationCompressionBoundsRespectTextSizeAndSkew) {
     style.UpdatePunctuationCompressConfig(
         {U'，', PunctuationType::kCenter, 1.f, 0.f, 0.f});
     paragraph.AddTextRun(&text_style, u8"，");
-    TextLayout layout(CreateFixedSizeMockShaper(typeface));
+    auto& layout = KeepLayout(CreateFixedSizeMockShaper(typeface));
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(30.f, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2348,7 +2376,7 @@ TEST_F(TextLayoutTest,
         {U'（', PunctuationType::kOpen, 0.f, 0.f, 0.25f});
     paragraph.AddTextRun(&text_style, u8"）（");
 
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(layout_width, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2375,7 +2403,7 @@ TEST_F(TextLayoutTest, LineEndCompressionDoesNotPullFollowingText) {
       {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A）B");
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(25.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2398,7 +2426,7 @@ TEST_F(TextLayoutTest, LineEndCompressionAppendsNextPunctuationIfItFits) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
     paragraph.AddTextRun(&text_style, u8"A）B");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(width, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2421,7 +2449,7 @@ TEST_F(TextLayoutTest, AppendedPunctuationRecomputesFormerLineEndCompression) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, 0.75f, 0.f});
     paragraph.AddTextRun(&text_style, u8"A））B");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(width, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2441,7 +2469,7 @@ TEST_F(TextLayoutTest, LineEndCompressionDoesNotAppendAcrossHardBreak) {
   style.UpdatePunctuationCompressConfig(
       {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A\n）");
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(25.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2462,7 +2490,7 @@ TEST_F(TextLayoutTest, CompressionPostProcessFillsReleasedLineSpace) {
       {U'，', PunctuationType::kCenter, 0.5f, 0.f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A，B");
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(25.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2484,7 +2512,7 @@ TEST_F(TextLayoutTest, CompressionPostProcessRelayoutsNewPunctuation) {
       {U'，', PunctuationType::kCenter, 0.75f, 0.f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A，，B");
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(25.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2506,7 +2534,7 @@ TEST_F(TextLayoutTest, PunctuationCompressionIsRecomputedForEachLayout) {
       {U'，', PunctuationType::kCenter, 0.5f, 0.f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A，B");
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t first_context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion first_region(25.f, 100.f);
   layout.Layout(&paragraph, &first_region, first_context);
@@ -2535,7 +2563,7 @@ TEST_F(TextLayoutTest,
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.5f, 0.5f, 0.5f});
     paragraph.AddTextRun(&text_style, text);
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(30.f, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2569,7 +2597,7 @@ TEST_F(TextLayoutTest, PunctuationBoundarySingleCharacterAndRatioExtremes) {
       style.UpdatePunctuationCompressConfig(
           {item.unicode, item.type, ratio, 0.f, 0.f});
       paragraph.AddTextRun(&text_style, item.text);
-      TextLayout layout(GetFixedSizeMockShaper());
+      auto& layout = KeepLayout(GetFixedSizeMockShaper());
       textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
       LayoutRegion region(10.f, 100.f);
       layout.Layout(&paragraph, &region, context);
@@ -2597,7 +2625,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryLineEndExactFit) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
     paragraph.AddTextRun(&text_style, u8"A）");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(width, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2623,7 +2651,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryAdjacentCompressionBeforeLineEnd) {
   style.UpdatePunctuationCompressConfig(
       {U'）', PunctuationType::kClose, 0.f, 0.25f, 0.75f});
   paragraph.AddTextRun(&text_style, u8"A））B");
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(25.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2651,7 +2679,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryRulePriorityAndRatioFallback) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.125f, edge_ratio, adjacent_ratio});
     paragraph.AddTextRun(&text_style, u8"（）（）");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(40.f, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2689,7 +2717,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryOrdinaryCharactersSeparateNeighbors) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, 0.f, 0.25f});
     paragraph.AddTextRun(&text_style, item.text);
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(40.f, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2710,7 +2738,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryHardBreakVariants) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
     paragraph.AddTextRun(&text_style, text);
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(50.f, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2735,7 +2763,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryAppendedRunUpdatesLineHeight) {
   paragraph.AddTextRun(&small, "A");
   paragraph.AddTextRun(&large, u8"）");
   paragraph.AddTextRun(&small, "B");
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(20.f, 100.f);
   layout.Layout(&paragraph, &region, context);
@@ -2765,7 +2793,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryIndentAndAlignment) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
     paragraph.AddTextRun(&text_style, u8"A）B");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(30.f, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2790,7 +2818,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryLineEndStateResetsBetweenLayouts) {
   style.AllowBreakAroundPunctuation(true);
   style.SetPunctuationCompressOptions(PunctuationCompressOption::kLineEdge);
   paragraph.AddTextRun(&text_style, u8"A）B");
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   for (const auto ratio : {0.5f, 0.75f, 0.5f}) {
     style.UpdatePunctuationCompressConfig(
         {U'）', PunctuationType::kClose, 0.f, ratio, 0.f});
@@ -2820,7 +2848,7 @@ TEST_F(TextLayoutTest, PunctuationBoundaryLongCascadePreservesAllCharacters) {
     style.UpdatePunctuationCompressConfig(
         {U'，', PunctuationType::kCenter, 0.75f, 0.f, 0.f});
     paragraph.AddTextRun(&text_style, u8"A，，，，，，，，B");
-    TextLayout layout(GetFixedSizeMockShaper());
+    auto& layout = KeepLayout(GetFixedSizeMockShaper());
     textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
     LayoutRegion region(width, 100.f);
     layout.Layout(&paragraph, &region, context);
@@ -2845,7 +2873,7 @@ TEST_F(TextLayoutTest, RebuildDrawerPieceKeepsLineEndCompression) {
       {U'）', PunctuationType::kClose, 0.f, 0.5f, 0.f});
   paragraph.AddTextRun(&text_style, u8"A）");
 
-  TextLayout layout(GetFixedSizeMockShaper());
+  auto& layout = KeepLayout(GetFixedSizeMockShaper());
   textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
   LayoutRegion region(30.f, 100.f);
   layout.Layout(&paragraph, &region, context);

@@ -26,8 +26,8 @@ class GradientCoreGraphicsTest : public testing::Test {
   const uint8_t* Pixel(size_t x, size_t y) const {
     return pixels_ + (y * 160 + x) * 4;
   }
-  Gradient MakeGradient(GradientType type) {
-    Gradient gradient;
+  TestGradient MakeGradient(textra_gradient_type_t type) {
+    TestGradient gradient;
     gradient.type = type;
     gradient.linear.angle = 90;
     gradient.stops = {{TEXTRA_COLOR_RED, 0}, {TEXTRA_COLOR_BLUE, 1}};
@@ -39,7 +39,7 @@ class GradientCoreGraphicsTest : public testing::Test {
 }  // namespace
 
 TEST_F(GradientCoreGraphicsTest, LinearUsesRegionCoordinates) {
-  auto gradient = MakeGradient(GradientType::kLinear);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_LINEAR);
   DrawCoreGraphicsGradient(context_, *gradient.Resolve({10, 10, 140, 80}));
   EXPECT_GT(Pixel(20, 50)[0], Pixel(20, 50)[2]);
   EXPECT_GT(Pixel(140, 50)[2], Pixel(140, 50)[0]);
@@ -47,7 +47,7 @@ TEST_F(GradientCoreGraphicsTest, LinearUsesRegionCoordinates) {
 
 TEST_F(GradientCoreGraphicsTest,
        LinearVerticalDirectionUsesTopLeftCoordinates) {
-  auto gradient = MakeGradient(GradientType::kLinear);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_LINEAR);
   gradient.linear.angle = 180;
   DrawCoreGraphicsGradient(context_, *gradient.Resolve({0, 0, 160, 100}));
   EXPECT_GT(Pixel(80, 10)[0], 220);
@@ -55,10 +55,9 @@ TEST_F(GradientCoreGraphicsTest,
 }
 
 TEST_F(GradientCoreGraphicsTest, EllipseUsesResolvedCenterAndRadii) {
-  auto gradient = MakeGradient(GradientType::kRadial);
-  gradient.radial.size = RadialGradientSize::kExplicit;
-  gradient.radial.radius_x = {60, GradientUnit::kLength};
-  gradient.radial.radius_y = {30, GradientUnit::kLength};
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_RADIAL);
+  gradient.radial.radius_x = {60, false};
+  gradient.radial.radius_y = {30, false};
   DrawCoreGraphicsGradient(context_, *gradient.Resolve({0, 0, 160, 100}));
   EXPECT_GT(Pixel(80, 50)[0], 230);
   EXPECT_GT(Pixel(139, 50)[2], 230);
@@ -66,9 +65,9 @@ TEST_F(GradientCoreGraphicsTest, EllipseUsesResolvedCenterAndRadii) {
 }
 
 TEST_F(GradientCoreGraphicsTest, ConicStartsAtTopAndPreservesAlpha) {
-  auto gradient = MakeGradient(GradientType::kConic);
-  gradient.stops[0].color = 0x80ff0000;
-  gradient.stops[1].color = 0x800000ff;
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_CONIC);
+  gradient.stops[0].argb = 0x80ff0000;
+  gradient.stops[1].argb = 0x800000ff;
   DrawCoreGraphicsGradient(context_, *gradient.Resolve({0, 0, 160, 100}));
   auto top = Pixel(81, 15);
   EXPECT_GT(top[0], top[2]);
@@ -78,15 +77,15 @@ TEST_F(GradientCoreGraphicsTest, ConicStartsAtTopAndPreservesAlpha) {
 }
 
 TEST_F(GradientCoreGraphicsTest, ConicCoversGlyphsOutsideReferenceBounds) {
-  auto gradient = MakeGradient(GradientType::kConic);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_CONIC);
   DrawCoreGraphicsGradient(context_, *gradient.Resolve({40, 30, 80, 40}));
   EXPECT_NEAR(Pixel(10, 50)[3], 255, 1);
   EXPECT_NEAR(Pixel(150, 50)[3], 255, 1);
 }
 
 TEST_F(GradientCoreGraphicsTest, ConicFallbackPreservesColorAndAlpha) {
-  auto gradient = MakeGradient(GradientType::kConic);
-  gradient.stops[0].color = 0x40ff0000;
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_CONIC);
+  gradient.stops[0].argb = 0x40ff0000;
   auto space = CGColorSpaceCreateDeviceRGB();
   DrawCoreGraphicsConicGradientFallback(
       context_, *gradient.Resolve({0, 0, 160, 100}), space);
@@ -97,7 +96,7 @@ TEST_F(GradientCoreGraphicsTest, ConicFallbackPreservesColorAndAlpha) {
 }
 
 TEST_F(GradientCoreGraphicsTest, ConicMatchesLynxNativeDrawing) {
-  auto gradient = MakeGradient(GradientType::kConic);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_CONIC);
   gradient.conic.start_angle = 75;
   gradient.stops = {{0x40ff0000u, 0}, {TEXTRA_COLOR_BLUE, 1}};
   DrawCoreGraphicsGradient(context_, *gradient.Resolve({10, 20, 100, 60}));
@@ -141,26 +140,28 @@ TEST_F(GradientCoreGraphicsTest, GradientPreservesSyntheticBoldCoverage) {
   ASSERT_TRUE(CTFontGetGlyphsForCharacters(font, &character, &glyph, 1));
   CFRelease(font);
   float x = 0, y = 0;
-  auto gradient = MakeGradient(GradientType::kLinear);
-  textra_paint_t painter;
-  painter.SetFillColor(TEXTRA_COLOR_WHITE);
-  painter.SetTextSize(64);
-  painter.SetFillGradient(gradient.Resolve({0, 0, 160, 100}));
-  auto canvas = cg_canvas::Create(context_);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_LINEAR);
+  auto painter = TestCreatePaint();
+  textra_paint_set_fill_color(painter.get(), TEXTRA_COLOR_WHITE);
+  textra_paint_set_text_size(painter.get(), 64);
+  textra_paint_set_fill_gradient(painter.get(),
+                                 gradient.Resolve({0, 0, 160, 100}).get());
+  auto record = cg_canvas::MakeCanvas(context_);
+  auto* canvas = &record;
   auto coverage = [&] {
     uint32_t sum = 0;
     for (size_t i = 3; i < sizeof(pixels_); i += 4) sum += pixels_[i];
     return sum;
   };
-  ttoffice::tttext::TestCanvasDrawGlyphs(canvas.get(), typeface.get(), 1,
-                                         &glyph, nullptr, 0, 15, 75, &x, &y,
-                                         &painter);
+  ttoffice::tttext::TestCanvasDrawGlyphs(canvas, typeface.get(), 1, &glyph,
+                                         TEXTRA_WRITE_DIRECTION_LTR, 15, 75, &x,
+                                         &y, painter.get());
   const auto regular = coverage();
   std::fill(std::begin(pixels_), std::end(pixels_), 0);
-  painter.SetBold(true);
-  ttoffice::tttext::TestCanvasDrawGlyphs(canvas.get(), typeface.get(), 1,
-                                         &glyph, nullptr, 0, 15, 75, &x, &y,
-                                         &painter);
+  textra_paint_set_fake_bold(painter.get(), true);
+  ttoffice::tttext::TestCanvasDrawGlyphs(canvas, typeface.get(), 1, &glyph,
+                                         TEXTRA_WRITE_DIRECTION_LTR, 15, 75, &x,
+                                         &y, painter.get());
   EXPECT_GT(coverage(), regular * 1.1f);
 }
 
@@ -173,28 +174,29 @@ TEST_F(GradientCoreGraphicsTest,
   ASSERT_TRUE(CTFontGetGlyphsForCharacters(font, characters, glyphs, 2));
   CFRelease(font);
   float x[2]{0, 65};
-  auto gradient = MakeGradient(GradientType::kLinear);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_LINEAR);
   auto fill = gradient.Resolve({0, 0, 160, 100});
-  textra_paint_t painter;
-  painter.SetFillColor(TEXTRA_COLOR_WHITE);
-  painter.SetTextSize(64);
-  painter.SetBold(true);
-  painter.SetItalic(true);
-  auto canvas = cg_canvas::Create(context_);
+  auto painter = TestCreatePaint();
+  textra_paint_set_fill_color(painter.get(), TEXTRA_COLOR_WHITE);
+  textra_paint_set_text_size(painter.get(), 64);
+  textra_paint_set_fake_bold(painter.get(), true);
+  textra_paint_set_fake_italic(painter.get(), true);
+  auto record = cg_canvas::MakeCanvas(context_);
+  auto* canvas = &record;
   for (float offset : {10.f, -10.f}) {
     SCOPED_TRACE(offset);
     float y[2]{0, offset};
-    painter.SetFillGradient(nullptr);
+    textra_paint_set_fill_gradient(painter.get(), nullptr);
     std::fill(std::begin(pixels_), std::end(pixels_), 0);
-    ttoffice::tttext::TestCanvasDrawGlyphs(canvas.get(), typeface.get(), 2,
-                                           glyphs, nullptr, 0, 15, 75, x, y,
-                                           &painter);
+    ttoffice::tttext::TestCanvasDrawGlyphs(canvas, typeface.get(), 2, glyphs,
+                                           TEXTRA_WRITE_DIRECTION_LTR, 15, 75,
+                                           x, y, painter.get());
     std::vector<uint8_t> solid(std::begin(pixels_), std::end(pixels_));
-    painter.SetFillGradient(fill);
+    textra_paint_set_fill_gradient(painter.get(), fill.get());
     std::fill(std::begin(pixels_), std::end(pixels_), 0);
-    ttoffice::tttext::TestCanvasDrawGlyphs(canvas.get(), typeface.get(), 2,
-                                           glyphs, nullptr, 0, 15, 75, x, y,
-                                           &painter);
+    ttoffice::tttext::TestCanvasDrawGlyphs(canvas, typeface.get(), 2, glyphs,
+                                           TEXTRA_WRITE_DIRECTION_LTR, 15, 75,
+                                           x, y, painter.get());
     uint32_t coverage = 0;
     int maximum_alpha_error = 0;
     for (size_t i = 3; i < sizeof(pixels_); i += 4) {
@@ -218,17 +220,19 @@ TEST_F(GradientCoreGraphicsTest, GlyphFillAndSolidStrokeUseIndependentPaints) {
   uint16_t glyphs[2]{glyph, glyph};
   float x[2]{0, 90};
   float y[2]{0, 0};
-  auto gradient = MakeGradient(GradientType::kLinear);
-  textra_paint_t painter;
-  painter.SetFillColor(TEXTRA_COLOR_WHITE);
-  painter.SetTextSize(64);
-  painter.SetStrokeColor(TEXTRA_COLOR_GREEN);
-  painter.SetStrokeWidth(2);
-  painter.SetFillGradient(gradient.Resolve({0, 0, 160, 100}));
-  auto canvas = cg_canvas::Create(context_);
-  ttoffice::tttext::TestCanvasDrawGlyphs(canvas.get(), typeface.get(), 2,
-                                         glyphs, nullptr, 0, 15, 75, x, y,
-                                         &painter);
+  auto gradient = MakeGradient(TEXTRA_GRADIENT_TYPE_LINEAR);
+  auto painter = TestCreatePaint();
+  textra_paint_set_fill_color(painter.get(), TEXTRA_COLOR_WHITE);
+  textra_paint_set_text_size(painter.get(), 64);
+  textra_paint_set_stroke_color(painter.get(), TEXTRA_COLOR_GREEN);
+  textra_paint_set_stroke_width(painter.get(), 2);
+  textra_paint_set_fill_gradient(painter.get(),
+                                 gradient.Resolve({0, 0, 160, 100}).get());
+  auto record = cg_canvas::MakeCanvas(context_);
+  auto* canvas = &record;
+  ttoffice::tttext::TestCanvasDrawGlyphs(canvas, typeface.get(), 2, glyphs,
+                                         TEXTRA_WRITE_DIRECTION_LTR, 15, 75, x,
+                                         y, painter.get());
   int red = 0, blue = 0, green = 0;
   for (size_t i = 0; i < sizeof(pixels_); i += 4) {
     if (pixels_[i + 3] < 128) continue;

@@ -6,7 +6,6 @@
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
-#include "src/textlayout/font_descriptor_internal.h"
 
 #include <array>
 #include <atomic>
@@ -20,6 +19,7 @@
 #include <vector>
 
 #include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
 #include "test/callback_providers.h"
 #include "test/capi/typeface_operations_test_support.h"
 
@@ -95,7 +95,8 @@ class AdjacentFlagFontManager final
     return primary_typeface_;
   }
 
-  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+  TypefaceRef matchFamilyStyleCharacter(const char[],
+                                        const textra_font_style_t&,
                                         const char*[], int,
                                         uint32_t character) {
     if (textra_typeface_unichar_to_glyph(first_flag_typeface_.get(), character,
@@ -141,7 +142,8 @@ class SessionCacheFontManager final
     while (blocked_) release_cv_.wait(lock);
     return typeface_;
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+  TypefaceRef matchFamilyStyleCharacter(const char[],
+                                        const textra_font_style_t&,
                                         const char*[], int, uint32_t) {
     return typeface_;
   }
@@ -176,8 +178,17 @@ class SessionCacheFontManager final
   bool entered_ = false, blocked_ = false;
 };
 
-FontDescriptor SessionCacheDescriptor() {
-  return {{"OfficeSessionCache"}, textra_font_style_t{400, 5, 0}, 0};
+const FontDescriptor& SessionCacheDescriptor() {
+  static const auto descriptor = [] {
+    FontDescriptor* value = nullptr;
+    textra_font_descriptor_create(&value);
+    textra_font_descriptor_add_family(value, "OfficeSessionCache", 18,
+                                      TEXTRA_TRUE);
+    return std::unique_ptr<FontDescriptor,
+                           decltype(&textra_font_descriptor_destroy)>(
+        value, textra_font_descriptor_destroy);
+  }();
+  return *descriptor;
 }
 
 class CountingTypefaceHelper final
@@ -280,7 +291,8 @@ class SingleTypefaceFontManager final
   TypefaceRef matchFamilyStyle(const char[], const textra_font_style_t&) {
     return typeface_;
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+  TypefaceRef matchFamilyStyleCharacter(const char[],
+                                        const textra_font_style_t&,
                                         const char*[], int, uint32_t) {
     return typeface_;
   }
@@ -757,7 +769,7 @@ TEST(TTShaper, ShapeTextCallsOnShapeText) {
 
 TEST(TTShaper, UsesSeparateFallbackFontsForAdjacentFlagClusters) {
   auto font_manager = std::make_shared<AdjacentFlagFontManager>();
-  FontmgrCollection font_collection(std::move(font_manager));
+  FontmgrCollection font_collection(WrapTestFontManager(font_manager));
   ShaperSkShaper shaper(font_collection);
   const std::u32string text = U"🏳️‍🌈🇨🇳";
   const ShapeStyle style(FontDescriptor(), 12.f);
@@ -767,18 +779,18 @@ TEST(TTShaper, UsesSeparateFallbackFontsForAdjacentFlagClusters) {
   shaper.OnShapeText(key, &result);
 
   ASSERT_EQ(result.CharCount(), text.size());
-  EXPECT_EQ(result.FontByCharId(0)->typeface,
-            (font_manager->first_flag_typeface()).get());
-  EXPECT_EQ(result.FontByCharId(1)->typeface,
-            (font_manager->first_flag_typeface()).get());
-  EXPECT_EQ(result.FontByCharId(2)->typeface,
-            (font_manager->first_flag_typeface()).get());
-  EXPECT_EQ(result.FontByCharId(3)->typeface,
-            (font_manager->first_flag_typeface()).get());
-  EXPECT_EQ(result.FontByCharId(4)->typeface,
-            (font_manager->second_flag_typeface()).get());
-  EXPECT_EQ(result.FontByCharId(5)->typeface,
-            (font_manager->second_flag_typeface()).get());
+  EXPECT_EQ(UnwrapTestTypeface(result.FontByCharId(0)),
+            font_manager->first_flag_typeface());
+  EXPECT_EQ(UnwrapTestTypeface(result.FontByCharId(1)),
+            font_manager->first_flag_typeface());
+  EXPECT_EQ(UnwrapTestTypeface(result.FontByCharId(2)),
+            font_manager->first_flag_typeface());
+  EXPECT_EQ(UnwrapTestTypeface(result.FontByCharId(3)),
+            font_manager->first_flag_typeface());
+  EXPECT_EQ(UnwrapTestTypeface(result.FontByCharId(4)),
+            font_manager->second_flag_typeface());
+  EXPECT_EQ(UnwrapTestTypeface(result.FontByCharId(5)),
+            font_manager->second_flag_typeface());
 }
 
 TEST(TTShaper, HarfBuzzUsesPerTableLoadingWithoutCallingGetFontData) {
@@ -791,10 +803,10 @@ TEST(TTShaper, HarfBuzzUsesPerTableLoadingWithoutCallingGetFontData) {
   auto blob_typeface =
       std::make_shared<CountingTypefaceHelper>(9102, TFH_DEFAULT, false);
 
-  FontmgrCollection table_collection(
-      std::make_shared<SingleTypefaceFontManager>(table_typeface));
-  FontmgrCollection blob_collection(
-      std::make_shared<SingleTypefaceFontManager>(blob_typeface));
+  FontmgrCollection table_collection(WrapTestFontManager(
+      std::make_shared<SingleTypefaceFontManager>(table_typeface)));
+  FontmgrCollection blob_collection(WrapTestFontManager(
+      std::make_shared<SingleTypefaceFontManager>(blob_typeface)));
   ShaperSkShaper table_shaper(table_collection);
   ShaperSkShaper blob_shaper(blob_collection);
 

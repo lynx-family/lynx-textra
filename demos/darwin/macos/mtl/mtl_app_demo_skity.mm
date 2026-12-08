@@ -2,36 +2,42 @@
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "src/textlayout/fontmgr_collection.h"
-#include <textra/platform/skity/skity_canvas_helper.h>
-
 #include "demos/darwin/macos/ttreaderdemo/paragraph_test.h"
 #include "mtl_app.h"
 #include "skity_adaptor.h"
-using namespace tttext;
 
 class MTLExample : public example::MTLApp {
  public:
   MTLExample()
       : example::MTLApp(800, 600, "MTL Shape Example", {1.f, 1.f, 1.f, 1.f}),
-        font_collection_(nullptr) {
-    auto font_mgr = CreateSkityTestFontManager();
-    font_collection_.SetDefaultFontManager(std::move(font_mgr));
-  }
+        manager_(CreateSkityTestFontManager()) {}
 
-  ~MTLExample() override = default;
+  ~MTLExample() override {
+    textra_text_layout_clear_shape_cache();
+    manager_.manager_callbacks->destroy(manager_.userdata,
+                                        manager_.font_manager);
+  }
 
  protected:
   void OnUpdate(float) override {
     GetCanvas()->Save();
     GetCanvas()->DrawColor(0xFFFFFF00);
-    auto canvas = CreateSkityCanvas(GetCanvas());
+    auto bridge = skity_canvas_from_native(GetCanvas());
+    textra_canvas_t canvas{};
+    canvas.struct_size = sizeof(canvas);
+    canvas.native_canvas = bridge;
+    textra_skity_canvas_callbacks_initialize(&canvas);
     GetCanvas()->DrawColor(0xFFFFFFFF);
     skity::Paint paint;
     paint.SetFillColor(1.0, 0, 0, 1.0f);
     paint.SetStyle(skity::Paint::kFill_Style);
-    ParagraphTest paragraph_test_(RenderingBackend::kSkity, &font_collection_);
-    paragraph_test_.TestWithId(canvas.get(), width_, test_id);
+    textra_text_layout_options_t options{};
+    options.struct_size = sizeof(options);
+    options.backend = TEXTRA_RENDERING_BACKEND_SKITY;
+    options.default_font_manager = &manager_;
+    ParagraphTest paragraph_test_(options);
+    paragraph_test_.TestWithId(&canvas, width_, test_id);
+    skity_canvas_destroy(bridge);
     GetCanvas()->Restore();
     GetCanvas()->Flush();
   }
@@ -59,7 +65,7 @@ class MTLExample : public example::MTLApp {
  private:
   uint32_t test_id = 37;
   float width_ = 500;
-  FontmgrCollection font_collection_;
+  textra_font_manager_options_t manager_;
 };
 
 int main(int, const char**) {

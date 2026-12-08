@@ -1,6 +1,8 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
-#pragma once
+#ifndef SRC_PORTS_NATIVE_ARK_GRAPHICS_AG_TYPEFACE_HELPER_H_
+#define SRC_PORTS_NATIVE_ARK_GRAPHICS_AG_TYPEFACE_HELPER_H_
+#include <dlfcn.h>
 #include <native_drawing/drawing_font.h>
 #include <native_drawing/drawing_typeface.h>
 #include <native_drawing/drawing_types.h>
@@ -29,17 +31,20 @@ inline const textra_backend_typeface_api_t& Callbacks() {
                       textra_font_style_t* out) -> textra_status_t {
       auto* font = static_cast<State*>(object)->font;
       *out = {400, 5, TEXTRA_FONT_SLANT_UPRIGHT};
-      // The public SDK exposes bold/italic queries from API 23, but no
-      // numeric weight query. Older systems keep the legacy regular fallback.
-      if (__builtin_available(ohos 23, *)) {
-        bool bold = false;
-        bool italic = false;
-        auto* typeface = OH_Drawing_FontGetTypeface(font);
-        OH_Drawing_TypefaceIsBold(typeface, &bold);
-        OH_Drawing_TypefaceIsItalic(typeface, &italic);
-        if (bold) out->weight = 700;
-        if (italic) out->slant = TEXTRA_FONT_SLANT_ITALIC;
-      }
+      // SDKs before API 23 do not declare typeface trait queries. Resolve
+      // optional symbols so the adapter also builds against those SDKs.
+      using TraitQuery =
+          OH_Drawing_ErrorCode (*)(const OH_Drawing_Typeface*, bool*);
+      static auto is_bold = reinterpret_cast<TraitQuery>(
+          dlsym(RTLD_DEFAULT, "OH_Drawing_TypefaceIsBold"));
+      static auto is_italic = reinterpret_cast<TraitQuery>(
+          dlsym(RTLD_DEFAULT, "OH_Drawing_TypefaceIsItalic"));
+      auto* typeface = OH_Drawing_FontGetTypeface(font);
+      bool bold = false;
+      bool italic = false;
+      if (is_bold && is_bold(typeface, &bold) == 0 && bold) out->weight = 700;
+      if (is_italic && is_italic(typeface, &italic) == 0 && italic)
+        out->slant = TEXTRA_FONT_SLANT_ITALIC;
       // Some typography fonts already carry native synthesis.
       if (OH_Drawing_FontIsFakeBoldText(font)) out->weight = 700;
       if (OH_Drawing_FontGetTextSkewX(font) != 0)
@@ -151,3 +156,4 @@ inline const textra_backend_typeface_api_t& Callbacks() {
 }  // namespace ag_font
 }  // namespace tttext
 }  // namespace ttoffice
+#endif  // SRC_PORTS_NATIVE_ARK_GRAPHICS_AG_TYPEFACE_HELPER_H_

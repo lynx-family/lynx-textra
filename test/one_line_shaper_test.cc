@@ -111,7 +111,8 @@ class CoverageFontManager : public FontManagerProvider<CoverageFontManager> {
   TypefaceRef matchFamilyStyle(const char[], const textra_font_style_t&) {
     return fonts.empty() ? nullptr : fonts.front();
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+  TypefaceRef matchFamilyStyleCharacter(const char[],
+                                        const textra_font_style_t&,
                                         const char*[], int,
                                         uint32_t character) {
     for (const auto& font : fonts) {
@@ -479,7 +480,7 @@ TEST(OneLineShaperMissingFonts, LayoutAndDrawingPreserveLogicalText) {
   });
   EXPECT_CALL(canvas, DrawGlyphs(testing::_, testing::_, testing::_, testing::_,
                                  testing::_, testing::_, testing::_, testing::_,
-                                 testing::_, testing::_))
+                                 testing::_))
       .Times(0);
   LayoutDrawer drawer(&canvas);
   drawer.DrawLayoutPage(&region);
@@ -573,14 +574,16 @@ class OrderedFamilyManager final : public CoverageFontManager {
   OrderedFamilyManager() : CoverageFontManager({{U'A'}, {U'中'}, {U'中'}}) {
     BindProvider<OrderedFamilyManager>();
   }
-  TypefaceRef matchFamilyStyle(const char family[], const textra_font_style_t&) {
+  TypefaceRef matchFamilyStyle(const char family[],
+                               const textra_font_style_t&) {
     return fonts[std::string(family) == "secondary" ? 1 : 0];
   }
   TypefaceRef matchFamilyStyleLiteral(const char family[],
                                       const textra_font_style_t& style) {
     return matchFamilyStyle(family, style);
   }
-  TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+  TypefaceRef matchFamilyStyleCharacter(const char[],
+                                        const textra_font_style_t&,
                                         const char*[], int, uint32_t ch) {
     return textra_typeface_unichar_to_glyph((fonts[2]).get(), ch, 0) ? fonts[2]
                                                                      : nullptr;
@@ -608,11 +611,15 @@ TEST_P(OneLineShaperFallbackTest, PreselectionRespectsFamilyPriority) {
 TEST_P(OneLineShaperFallbackTest, PreselectionRespectsDisabledFallback) {
   auto manager = std::make_shared<CoverageFontManager>(
       std::initializer_list<std::initializer_list<Unichar>>{{U'A'}, {U'中'}});
-  FontmgrCollection collection;
+  FontmgrCollection collection(WrapTestFontManager(manager));
   collection.SetAssetFontManager(WrapTestFontManager(manager));
   collection.disableFontFallback();
   ShaperSkShaper shaper(collection);
-  const ShapeStyle style(FontDescriptor(), 16.f);
+  FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  std::unique_ptr<FontDescriptor, decltype(&textra_font_descriptor_reset)>
+      descriptor_cleanup(&descriptor, textra_font_descriptor_reset);
+  textra_font_descriptor_add_family(&descriptor, "primary", 7, TEXTRA_TRUE);
+  const ShapeStyle style(descriptor, 16.f);
   auto result = shaper.ShapeText(U"A中", 2, &style, GetParam());
   ASSERT_TRUE(result);
   ASSERT_EQ(result->CharCount(), 2u);
@@ -670,7 +677,8 @@ TEST_P(OneLineShaperFallbackTest, FailedFallbackDoesNotAdvanceAnotherBlock) {
     UnresolvedEmojiManager() : CoverageFontManager({{U'A'}, {U'ا'}, {U'ا'}}) {
       BindProvider<UnresolvedEmojiManager>();
     }
-    TypefaceRef matchFamilyStyleCharacter(const char[], const textra_font_style_t&,
+    TypefaceRef matchFamilyStyleCharacter(const char[],
+                                          const textra_font_style_t&,
                                           const char*[], int, uint32_t ch) {
       if (ch == 0x1F600) return fonts[1];  // Candidate cannot resolve emoji.
       return ch == U'ا' ? fonts[2] : nullptr;

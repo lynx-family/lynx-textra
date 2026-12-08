@@ -20,11 +20,6 @@ def extractSkityCapi = tasks.register('extractSkityCapi', Sync) {
         include 'prefab/modules/skity/include/**'
         include 'jni/**'
     }
-    from(zipTree(skityReleaseAar)) {
-        include 'jni/**/libskity.so'
-        include 'jni/**/libskity-codec.so'
-        into 'runtime'
-    }
     into skityCapiDir
 }
 
@@ -83,7 +78,7 @@ android {
     }
     sourceSets {
         main {
-            jniLibs.srcDirs = ['jni', new File(skityCapiDir, 'runtime/jni')]
+            jniLibs.srcDirs = ['jni']
         }
     }
     buildFeatures {

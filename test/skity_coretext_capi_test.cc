@@ -82,7 +82,7 @@ TEST(SkityCoreTextCapiTest, ImportedFontKeepsShapingAndDrawingTokensAlive) {
   EXPECT_EQ(CFGetTypeID(token), CTFontGetTypeID());
   EXPECT_NE(face, token);
   const void* manager_token = nullptr;
-  ASSERT_EQ(options.value.manager_callbacks->platform_font(
+  ASSERT_EQ(options.value.manager_callbacks->get_native_font(
                 nullptr, options.value.font_manager, face, &manager_token),
             TEXTRA_STATUS_OK);
   EXPECT_EQ(token, manager_token);
@@ -96,13 +96,14 @@ TEST(SkityCoreTextCapiTest, ImportedFontKeepsShapingAndDrawingTokensAlive) {
       options.value.typeface_callbacks, nullptr, owner.release(), 0,
       TEXTRA_RENDERING_BACKEND_SKITY_CORETEXT);
   ASSERT_NE(resource, nullptr);
-  ttoffice::tttext::FontRef font(textra_font_create(resource, 24),
-                                 textra_font_unref);
+  ttoffice::tttext::FontRef measurement_font(textra_font_create(resource, 24),
+                                             textra_font_unref);
   textra_typeface_unref(resource);
-  ASSERT_NE(font, nullptr);
-  ASSERT_EQ(font->callbacks.horizontal_advance(font->userdata, font.get(),
-                                               glyph, &advance),
-            TEXTRA_STATUS_OK);
+  ASSERT_NE(measurement_font, nullptr);
+  ASSERT_EQ(
+      measurement_font->callbacks.horizontal_advance(
+          measurement_font->userdata, measurement_font.get(), glyph, &advance),
+      TEXTRA_STATUS_OK);
   EXPECT_GT(advance, 0);
   options.value.manager_callbacks->destroy(nullptr, options.value.font_manager);
   options.value.manager_callbacks = nullptr;
@@ -168,7 +169,8 @@ TEST(SkityCoreTextCapiTest, CustomSdkManagerRemainsBorrowed) {
   EXPECT_GT(sdk->CountFamilies(), 0);
 }
 
-TEST(SkityCoreTextCapiTest, AlternatingRunsReuseFontsAcrossShapingAndParagraphs) {
+TEST(SkityCoreTextCapiTest,
+     AlternatingRunsReuseFontsAcrossShapingAndParagraphs) {
   ManagerOptions manager;
   ASSERT_EQ(
       textra_skity_coretext_font_manager_callbacks_initialize(&manager.value),
@@ -225,7 +227,7 @@ TEST(SkityCoreTextCapiTest, AlternatingRunsReuseFontsAcrossShapingAndParagraphs)
         "Hello مرحبا world بالعالم Hello مرحبا world بالعالم "
         "Hello مرحبا world بالعالم Hello مرحبا world بالعالم ";
     ASSERT_EQ(textra_paragraph_add_text_run(paragraph, style, kText,
-                                          sizeof(kText) - 1),
+                                            sizeof(kText) - 1),
               TEXTRA_STATUS_OK);
     textra_layout_region_options_t region_options{};
     region_options.struct_size = sizeof(region_options);
@@ -241,15 +243,16 @@ TEST(SkityCoreTextCapiTest, AlternatingRunsReuseFontsAcrossShapingAndParagraphs)
         region_owner(region, textra_layout_region_destroy);
     textra_text_context_t* context = nullptr;
     ASSERT_EQ(textra_text_context_create(&context), TEXTRA_STATUS_OK);
-    std::unique_ptr<textra_text_context_t, decltype(&textra_text_context_destroy)>
+    std::unique_ptr<textra_text_context_t,
+                    decltype(&textra_text_context_destroy)>
         context_owner(context, textra_text_context_destroy);
     ASSERT_EQ(textra_text_context_set_feature(
                   context, TEXTRA_FEATURE_DISABLE_SHAPE_CACHE, TEXTRA_TRUE),
               TEXTRA_STATUS_OK);
     textra_layout_flow_t flow;
-    ASSERT_EQ(textra_text_layout_layout(layout, paragraph, region, context,
-                                       &flow),
-              TEXTRA_STATUS_OK);
+    ASSERT_EQ(
+        textra_text_layout_layout(layout, paragraph, region, context, &flow),
+        TEXTRA_STATUS_OK);
     if (pass != 1) {
       EXPECT_GT(imports.fonts.size(), 1u);
       EXPECT_LE(imports.fonts.size(), 4u);
