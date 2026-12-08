@@ -146,10 +146,10 @@ int main() {
   CHECK(!ttoffice::tttext::AdoptFontManager(CreatePlatformFontManager(
       static_cast<textra_rendering_backend_t>(RenderingBackend::kSkity),
       nullptr)));
-  auto font = CTFontCreateWithName(CFSTR("Helvetica"), 20, nullptr);
+  auto native_font = CTFontCreateWithName(CFSTR("Helvetica"), 20, nullptr);
   auto face = ttoffice::tttext::AdoptTypefaceRef(ImportPlatformTypeface(
-      static_cast<textra_rendering_backend_t>(RenderingBackend::kMacOS), font,
-      manager.get()));
+      static_cast<textra_rendering_backend_t>(RenderingBackend::kMacOS),
+      native_font, manager.get()));
   ttoffice::tttext::FontRef font(textra_font_create(face.get(), 20),
                                  textra_font_unref);
   CHECK(font && textra_font_get_metrics(font.get())->ascent < 0);
@@ -159,16 +159,16 @@ int main() {
   CHECK(ttoffice::tttext::AdoptFontManager(
       CreatePlatformFontManager(GetDefaultRenderingBackend(), &mo)));
   OK(textra_font_descriptor_create(&descriptor));
-  textra_typeface_options_t fo{sizeof(fo), 0, 0, font};
-  CHECK(ttoffice::tttext::AdoptTypefaceRef(
-      ImportPlatformTypeface(GetDefaultRenderingBackend(), font, nullptr)));
+  textra_typeface_options_t fo{sizeof(fo), 0, 0, native_font};
+  CHECK(ttoffice::tttext::AdoptTypefaceRef(ImportPlatformTypeface(
+      GetDefaultRenderingBackend(), native_font, nullptr)));
   CHECK(ttoffice::tttext::AdoptTypefaceRef(CreatePlatformTypeface(&fo)));
   OK(textra_font_descriptor_set_typeface(descriptor, &fo));
   // Imported faces have independent resources and distinct engine identities.
   auto sibling = ttoffice::tttext::AdoptTypefaceRef(
-      textra_font_manager_get_typeface_from_native(manager.get(), font));
+      textra_font_manager_get_typeface_from_native(manager.get(), native_font));
   CHECK(sibling && sibling->unique_id != descriptor->typeface->unique_id);
-  CFRelease(font);
+  CFRelease(native_font);
   font = ttoffice::tttext::FontRef(textra_font_create(descriptor->typeface, 20),
                                    textra_font_unref);
   CHECK(font && textra_font_get_metrics(font.get())->descent >= 0);
