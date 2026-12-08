@@ -18,7 +18,7 @@ if(TEXTRA_ENABLE_SKIA)
     target_link_libraries(GradientSkiaTest PRIVATE skia lynxtextra)
     add_subdirectory(${PROJECT_SOURCE_DIR}/public/textra/platform host_adapters)
     add_executable(SkiaHeaderOnlyTest capi/skia_header_only_test.cc capi/skia_header_peer.cc)
-    target_link_libraries(SkiaHeaderOnlyTest PRIVATE textra_capi_skia)
+    target_link_libraries(SkiaHeaderOnlyTest PRIVATE textra_capi_skia lynxtextra)
     return()
 endif()
 
