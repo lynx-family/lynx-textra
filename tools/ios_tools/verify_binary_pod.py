@@ -76,7 +76,7 @@ int main() {
     region_options.height_mode = TEXTRA_LAYOUT_MODE_DEFINITE;
     const char text[] = "LynxTextra binary $👨‍🦰🥰😈 👩‍🦱🧶🐻";
     textra_layout_flow_t flow;
-    textra_region_metrics_t metrics = {};
+    textra_layout_region_metrics_t metrics = {};
     metrics.struct_size = sizeof(metrics);
     const bool failed =
         textra_text_layout_create(&options, &layout) ||
