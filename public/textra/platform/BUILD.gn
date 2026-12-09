@@ -40,6 +40,8 @@ skity_canvas_headers = [
 source_set("textra_capi_skity") {
   sources = skity_canvas_headers + [
               "skity/textra_skity_backend.h",
+              "skity/textra_skity_font_source.h",
+              "skity/textra_skity_paint.h",
               "skity_common/textra_skity_font_manager_impl.h",
               "textra_capi_skity.h",
             ]

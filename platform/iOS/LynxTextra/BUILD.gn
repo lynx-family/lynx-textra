@@ -22,6 +22,8 @@ source_set("LynxTextra") {
     "$root_path/public/textra/platform/skia/textra_skia_support.hpp",
     "$root_path/public/textra/platform/skia/textra_skia_typeface_impl.hpp",
     "$root_path/public/textra/platform/skity/textra_skity_backend.h",
+    "$root_path/public/textra/platform/skity/textra_skity_font_source.h",
+    "$root_path/public/textra/platform/skity/textra_skity_paint.h",
     "$root_path/public/textra/platform/skity_common/textra_skity_canvas_impl.h",
     "$root_path/public/textra/platform/skity_common/textra_skity_common.h",
     "$root_path/public/textra/platform/skity_common/textra_skity_font_manager_impl.h",

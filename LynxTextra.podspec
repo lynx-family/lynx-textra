@@ -72,6 +72,8 @@ Pod::Spec.new do |s|
                                 "public/textra/platform/skia/textra_skia_support.hpp",
                                 "public/textra/platform/skia/textra_skia_typeface_impl.hpp",
                                 "public/textra/platform/skity/textra_skity_backend.h",
+                                "public/textra/platform/skity/textra_skity_font_source.h",
+                                "public/textra/platform/skity/textra_skity_paint.h",
                                 "public/textra/platform/skity_common/textra_skity_canvas_impl.h",
                                 "public/textra/platform/skity_common/textra_skity_common.h",
                                 "public/textra/platform/skity_common/textra_skity_font_manager_impl.h",
