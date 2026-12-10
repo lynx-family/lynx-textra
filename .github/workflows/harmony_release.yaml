@@ -34,6 +34,8 @@ jobs:
       env:
         RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       run: python3 tools/ios_tools/release_utils.py resolve --tag "$RELEASE_TAG"
+    - name: Install GitHub CLI
+      run: command -v gh || (sudo apt-get update && sudo apt-get install -y gh)
     - name: Resolve package registry publication policy
       id: policy
       env:

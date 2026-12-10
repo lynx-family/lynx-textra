@@ -107,6 +107,8 @@ jobs:
         RELEASE_TOOLS="$RUNNER_TEMP/textra-release-tools"
         cp -R tools/ios_tools "$RELEASE_TOOLS"
         echo "RELEASE_TOOLS=$RELEASE_TOOLS" >> "$GITHUB_ENV"
+    - name: Install GitHub CLI
+      run: command -v gh || (sudo apt-get update && sudo apt-get install -y gh)
     - name: Restore verified release package
       run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
         android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release ${{ inputs.publish_only
