@@ -6,10 +6,7 @@ import("//config.gni")
 # This harness is copied unchanged into both engine checkouts by run_platform.py.
 template("perf_target") {
   target(invoker.kind, target_name) {
-    sources = [
-                "rendering_benchmark.cc",
-                "shaping_benchmark.cc",
-              ] + invoker.host_sources
+    sources = [ "shaping_benchmark.cc" ] + invoker.host_sources
     include_dirs = [
       "//",
       "//public",
@@ -17,7 +14,6 @@ template("perf_target") {
     ]
     deps = [ "//src:capi" ]
     defines = []
-    libs = []
     if (is_ios || is_android || is_harmony) {
       defines += [ "TEXTRA_PERF_NO_MAIN" ]
     }
@@ -31,10 +27,7 @@ template("perf_target") {
       ]
     }
     if (is_android) {
-      libs = [
-        "log",
-        "jnigraphics",
-      ]
+      libs = [ "log" ]
       ldflags = [ "-Wl,--undefined=JNI_OnLoad" ]
     }
     if (is_harmony) {
@@ -51,20 +44,6 @@ template("perf_target") {
         "//src:harmony_public",
         "//src:icu",
       ]
-    }
-    if ((is_ios || is_android) && getenv("TEXTRA_PERF_SKITY_LIBRARY") != "") {
-      defines += [ "TEXTRA_PERF_SKITY" ]
-      include_dirs += [ getenv("TEXTRA_PERF_SKITY_INCLUDE") ]
-      libs += [ getenv("TEXTRA_PERF_SKITY_LIBRARY") ]
-      if (is_ios) {
-        cflags_cc = [ "-F" + getenv("TEXTRA_PERF_SKITY_FRAMEWORK") ]
-        frameworks += [
-          "Metal.framework",
-          "ImageIO.framework",
-          "CoreVideo.framework",
-          "QuartzCore.framework",
-        ]
-      }
     }
     if (is_win) {
       # Match the platform library's dependency for non-ICU SkShaper bidi.

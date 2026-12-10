@@ -2,14 +2,13 @@
 // Licensed under the Apache License, Version 2.0.
 const fs = require('node:fs');
 const path = require('node:path');
-const COVERAGE = {
-  macos: [['macos', true], ['macos', false], ['skity', true]],
-  ios: [['ios', true], ['ios', false], ['skity_coretext', true]],
-  android: [['android', true], ['android', false], ['skity', true]],
-};
-const MEASUREMENT_STEP = 'Run paired performance measurement';
+const COVERAGE = {macos: [['macos', true], ['skity', true]], ios: [['ios', true]], android: [['android', true]]};
+const STEPS = {macos: 'Compare CoreText and SkShaper using one engine pair',
+  ios: 'Compare native iOS on one owned simulator', android: 'Compare native Android on the same emulator'};
+const JOBS = {macos: 'macOS / Build, Tests & Performance', ios: 'iOS (Simulator) / Build & Performance',
+  android: 'Android (Emulator) / Build & Performance'};
 const LABELS = {macos: 'CoreText', ios: 'CoreText', android: 'Java', skity: 'Skity', skity_coretext: 'Skity-CoreText'};
-const PHASES = ['setup', 'layout', 'draw', 'cleanup', 'total'];
+const PHASES = ['shape', 'cleanup', 'total'];
 const marker = platform => `<!-- textra-performance-report:${platform} -->`;
 const escape = value => String(value).replace(/[&<>|`\r\n@\[\]()*!_]/g, ' ')
   .replace(/[\u202a-\u202e\u2066-\u2069]/g, ch => `\\u${ch.charCodeAt(0).toString(16)}`);
@@ -53,13 +52,13 @@ function render(report, platform, pr, run, measured) {
   const lines = [marker(platform), `<!-- performance-run:${run.id}:${run.run_attempt} -->`,
     `## Performance Report — ${platform}`, '',
     `Base: \`${pr.base.sha}\` · Head: \`${pr.head.sha}\``, '',
-    'Synchronous CPU bitmap (384×512). Timings in µs: base → head (paired change). Negative is faster.',
-    'Total directly measures paragraph setup + layout + draw + cleanup. Bitmap clearing, engine/canvas setup, correctness checks and IPC are excluded.',
-    'Cache means ShapeCache; cache-on covers native renderers only. Simulator measurements are not physical-device results.', '',
+    'ShapeCache disabled. Timings in µs: base → head (paired change). Negative is faster.',
+    'Total directly measures ShapeText plus result release. Layout, draw, startup and IPC are excluded.',
+    'Simulator measurements are not physical-device results.', '',
     'Gate: paired total >5%, >1 µs and slower in ≥87.5% of rounds. Phase deltas remain visible even when total passes.', ''];
   const valid = measured && report?.schema === 1 && report.platform === platform &&
     report.baseline === pr.base.sha && report.candidate === pr.head.sha &&
-    report.scope === 'cpu-layout-draw' && Array.isArray(report.results) && report.results.length === COVERAGE[platform].length;
+    report.scope === 'shape' && Array.isArray(report.results) && report.results.length === COVERAGE[platform].length;
   for (const [backend, disabled] of COVERAGE[platform]) {
     const matches = valid ? report.results.filter(r => r.backend === backend && r.cache_disabled === disabled) : [];
     const attested = measured === true || (measured instanceof Set && measured.has(`${backend}/${disabled ? 'off' : 'on'}`));
@@ -70,10 +69,10 @@ function render(report, platform, pr, run, measured) {
       `Device: ${escape(result.identity.device)} · OS: ${escape(result.identity.os)} · arch: ${escape(result.identity.arch)}`,
       `Decision: ${result.decision_stage}; ${result.rounds} paired rounds; ${result.iterations} iterations/batch; schedule: ${escape(result.request_schedule || 'case-paired')}.`,
       result.confirmation?.attempted ? `Initial suspects: ${escape(result.confirmation.initial_regressions?.join(', ') || '—')}; independent confirmation retained in artifacts.` : '', '',
-      '| Case / text preview | Layout µs | Draw µs | Cleanup µs | Total µs | Total Δµs | Slower pairs | Result |',
-      '|---|---:|---:|---:|---:|---:|---:|---|');
-    for (const row of result.cases) lines.push(`| ${escape(row.case)} / ${preview(row.text)} | ${phase(row.layout)} | ${phase(row.draw)} | ${phase(row.cleanup)} | ${phase(row.total)} | ${row.total ? row.total.paired_absolute_us.toFixed(2) : '—'} | ${row.total ? row.total.slower_pairs : '—'}/${result.rounds} | ${row.status} |`);
-    lines.push('', 'Setup is included in total; its separate metrics and full text are in the artifact.');
+      '| Case / text preview | Shape µs | Cleanup µs | Total µs | Total Δµs | Slower pairs | Result |',
+      '|---|---:|---:|---:|---:|---:|---|');
+    for (const row of result.cases) lines.push(`| ${escape(row.case)} / ${preview(row.text)} | ${phase(row.shape)} | ${phase(row.cleanup)} | ${phase(row.total)} | ${row.total ? row.total.paired_absolute_us.toFixed(2) : '—'} | ${row.total ? row.total.slower_pairs : '—'}/${result.rounds} | ${row.status} |`);
+    lines.push('', 'Full texts, raw samples and independent confirmation are retained in the artifact.');
     if (result.issues.length) lines.push(`Execution/identity errors: ${escape(JSON.stringify(result.issues).slice(0, 1000))}`);
     lines.push('', '</details>', '');
   }
@@ -107,12 +106,8 @@ async function publish({github, context, core, directory}) {
       if (fs.statSync(file).size > 2 * 1024 * 1024) throw new Error('oversized report');
       report = JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch { core.info(`${platform}: report unavailable`); }
-    const measured = new Set(COVERAGE[platform].filter(([backend, disabled]) =>
-      jobs.some(j => (j.name === `Performance / ${platform} / render / ${backend} / ${disabled ? 'off' : 'on'}` ||
-        j.name.endsWith(` / Performance / ${platform} / render / ${backend} / ${disabled ? 'off' : 'on'}`)) &&
-        j.status === 'completed' && j.steps?.some(s => s.name === MEASUREMENT_STEP &&
-          ['success', 'failure'].includes(s.conclusion))))
-      .map(([backend, disabled]) => `${backend}/${disabled ? 'off' : 'on'}`));
+    const measured = jobs.some(j => j.name === JOBS[platform] && j.status === 'completed' &&
+      j.steps?.some(s => s.name === STEPS[platform] && ['success', 'failure'].includes(s.conclusion)));
     const previous = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker(platform)));
     if (previous && newer(previous.body, run)) continue;
     const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});

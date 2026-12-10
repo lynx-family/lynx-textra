@@ -11,24 +11,21 @@ const run = {id: 100, run_attempt: 2, run_number: 9, event: 'pull_request', conc
 function metric() {return {baseline_us: 10, candidate_us: 10.2, paired_percent: 2, paired_absolute_us: 0.2, slower_pairs: 5};}
 function result(backend, disabled) {
   const row = {case: 'mixed-scripts', text: 'Hello 中文 مرحبا ภาษาไทย', status: 'pass', output_equal: true, missing: 0};
-  for (const phase of ['setup', 'layout', 'draw', 'cleanup', 'total']) row[phase] = metric();
+  for (const phase of ['shape', 'cleanup', 'total']) row[phase] = metric();
   return {backend, cache_disabled: disabled, status: 'pass', rounds: 8, iterations: 1000, issues: [], decision_stage: 'initial', confirmation: {attempted: false},
     identity: {device: 'device', os: 'os', arch: 'arm64', backend, fonts: 'fonts', dependencies: 'deps', benchmark: 'bench'}, cases: [row]};
 }
-function report() {return {schema: 1, platform: 'ios', baseline: pr.base.sha, candidate: pr.head.sha, scope: 'cpu-layout-draw', results: [result('ios', true), result('ios', false), result('skity_coretext', true)]};}
-test('macOS reports native cache states and Skity without Skity-CoreText', () => {
-  const r = {...report(), platform: 'macos', results: [result('macos', true), result('macos', false), result('skity', true)]};
+function report() {return {schema: 1, platform: 'ios', baseline: pr.base.sha, candidate: pr.head.sha, scope: 'shape', results: [result('ios', true)]};}
+test('macOS reports only existing CoreText and Skity shape scopes', () => {
+  const r = {...report(), platform: 'macos', results: [result('macos', true), result('skity', true)]};
   const body = render(r, 'macos', pr, run, true);
   assert.match(body, /CoreText \(macos\) · ShapeCache off: PASS/);
-  assert.match(body, /CoreText \(macos\) · ShapeCache on: PASS/);
   assert.match(body, /Skity \(skity\) · ShapeCache off: PASS/);
   assert.doesNotMatch(body, /Skity-CoreText|NOT MEASURED/);
 });
-test('all native cache states and backend details retain small slowdowns', () => {
+test('shape and cleanup reports retain small slowdowns', () => {
   const body = render(report(), 'ios', pr, run, true);
   assert.match(body, /CoreText \(ios\) · ShapeCache off: PASS/);
-  assert.match(body, /CoreText \(ios\) · ShapeCache on: PASS/);
-  assert.match(body, /Skity-CoreText \(skity_coretext\) · ShapeCache off: PASS/);
   assert.match(body, /\+2.00%/); assert.match(body, /Hello 中文 مرحبا ภาษาไทย/);
   assert.match(body, /10.00 → 10.20/); assert.match(body, /5\/8/);
   assert.doesNotMatch(body, /Skity-CoreText \(skity_coretext\) · ShapeCache on/);
@@ -38,7 +35,7 @@ test('unmeasured, stale and malformed artifacts never become pass', () => {
     const body = render(r, 'ios', pr, run, measured);
     assert.match(body, /NOT MEASURED/); assert.doesNotMatch(body, /: PASS/);
   }
-  for (const mutate of [r => {r.results[0].cases[0].draw.candidate_us = Infinity;},
+  for (const mutate of [r => {r.results[0].cases[0].shape.candidate_us = Infinity;},
     r => {r.results[0].cases[0].missing = 1;}, r => {r.results[0].cases[0].status = 'output_changed';},
     r => {r.results[0].cases.push(r.results[0].cases[0]);}]) {
     const r = report(); mutate(r);
@@ -73,7 +70,7 @@ async function fixture(overrides = {}) {
   const actions = {listJobsForWorkflowRun: 'jobs'};
   const github = {rest: {pulls, issues, actions}, paginate: async method => {
     if (method === 'pulls') return overrides.prs || [pr];
-    if (method === 'jobs') return [{name: `${overrides.prefix || ''}Performance / ios / render / ios / off`, status: 'completed', steps: [{name: 'Run paired performance measurement', conclusion: overrides.step || 'success'}]}];
+    if (method === 'jobs') return [{name: `${overrides.prefix || ''}iOS (Simulator) / Build & Performance`, status: 'completed', steps: [{name: 'Compare native iOS on one owned simulator', conclusion: overrides.step || 'success'}]}];
     return overrides.comments || [];
   }};
   try {
@@ -84,8 +81,8 @@ async function fixture(overrides = {}) {
 test('fork PR publishes three sticky reports and checks actual execution', async () => {
   let calls = await fixture();assert.equal(calls.length, 3);
   assert.match(calls[1][1].body, /CoreText \(ios\) · ShapeCache off: PASS/);
-  assert.match(calls[1][1].body, /CoreText \(ios\) · ShapeCache on: UNAVAILABLE/);
-  calls = await fixture({prefix: 'ios / '});assert.match(calls[1][1].body, /CoreText \(ios\) · ShapeCache off: PASS/);
+  assert.doesNotMatch(calls[1][1].body, /ShapeCache on|Layout µs|Draw µs/);
+  calls = await fixture({prefix: 'wrong / '});assert.doesNotMatch(calls[1][1].body, /: PASS/);
   calls = await fixture({step: 'skipped'});assert.doesNotMatch(calls[1][1].body, /: PASS/);
   assert.match(calls[1][1].body, /NOT MEASURED/);
 });

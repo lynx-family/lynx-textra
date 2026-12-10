@@ -24,27 +24,13 @@ Arabic, Hebrew, Thai, Indic scripts, Japanese, Korean, Emoji and script mixing.
   glyphs; stale responses; wrong revisions; changing identity; adapter failures;
   and timeouts fail the gate separately from a timing regression. Correctness
   improvements require review too; there are no automatic output exemptions.
-- A failed case/version is not retried every round. A persistent host exit or
-  transport timeout stops remaining samples for that version in the comparison;
-  skipped cases remain invalid and fail the gate. The host is not relaunched for
-  every remaining text. Timeouts terminate its local adapter process group.
-  Device adapters must also stop outstanding device work before returning on
-  error; otherwise subsequent measurements are invalid.
+- A failed case/version is not retried every round. Timeouts terminate its local
+  adapter process group. Device adapters must also stop outstanding device work
+  before returning on error; otherwise subsequent measurements are invalid.
 
 `results/report.json`, `summary.md`, raw responses, stderr and input/configuration
 checksums are retained. Build errors fail the job before performance reporting.
 A missing device/toolchain is **not** a passing performance result.
-
-Responses are appended to `samples.jsonl` as they arrive, while `raw.json` is
-checkpointed once per paired round. This preserves interrupted-run evidence
-without rewriting the growing history after every request. Each raw record also
-includes `adapter_wall_seconds`, outside the native timers, to help distinguish
-transport/control overhead from engine work. Stage names and round wall times
-are printed in CI logs. Sampling order, counts and regression policy are unchanged.
-
-iOS adapters cache the installed app's container directory per host session.
-They still foreground the selected app for every request: baseline and candidate
-alternate, and a backgrounded UIKit host may otherwise be suspended.
 
 ## Timing-only confirmation
 
@@ -123,9 +109,9 @@ they must not be mistaken for a PR comparison.
 ## Platform CQ configuration
 
 Android, macOS and Windows also run an advisory [package size comparison](../size/README.md)
-in ordinary build CI on PRs. Growth above 10 KiB warns without failing
-CI; unavailable size comparisons are reported separately. Performance runs in
-a separate workflow and runner; compiler work does not share its measurement runner.
+after performance measurement on PRs. Growth above 10 KiB warns without failing
+CI; unavailable size comparisons are reported separately. The extra builds
+never overlap with paired performance sampling.
 
 The workflow reuses Lynx develop's existing runner labels and platform setup:
 
@@ -151,25 +137,22 @@ output directories. `--jobs` specifies the **total** Ninja budget (default:
 available CPUs, capped at eight), divided between the two builds. A single-job
 budget falls back to serial compilation. Even if one build fails, both compiler
 workers are joined before cleanup. Packaging, deployment, functional tests and
-performance sampling do not overlap with these compilers. The performance workflow exports each platform pair once as a checksummed
-portable artifact. Backend/cache measurements use separate runners, reusing
-that exact pair without recompilation. A/B measurements are serial on the same
-device within each job; different jobs can run concurrently.
+performance sampling do not overlap with these compilers. CoreText and Skity
+comparisons are serial; baseline/candidate sampling still alternates within each.
 
 macOS `--backend both` writes `config.macos.json`, `config.skity.json`, and
 `results/{macos,skity}/`, all referencing one baseline/candidate executable pair.
 Single-backend CLI invocations retain `config.json` and `results/`.
 
 PRs that touch only demos still run build checks; performance runs for engine,
-backend, benchmark, dependency or workflow changes. The independent
-`Lynx Textra Performance` workflow runs without waiting for demos, image
-comparisons or package-size checks. Manual dispatch accepts the baseline SHA.
+backend, benchmark, dependency or workflow changes. Manual dispatch selects a
+platform and runs its paired gate, without rebuilding unrelated demos.
 
 These are fixed workflow jobs: no `TEXTRA_PERF_RUNNERS` or
 `TEXTRA_PERF_BUILDERS` repository variables or externally installed builders are
 required. `run_platform.py` and the test hosts under `hosts/` are repository-owned.
 PR jobs build the exact PR base/head; manual dispatch accepts a full baseline SHA
-using the selected workflow ref as the candidate.
+and a platform (or `all`), using the selected workflow ref as the candidate.
 
 `run_platform.py` makes two owned worktrees. It overlays the same benchmark and
 host into each and adds an owned root GN group to make the new test target
@@ -311,107 +294,25 @@ missing-glyph, identity-drift, stale-revision, checksum and timeout scenarios
 exercise the gate's decisions. Real platform results must be reported separately
 from these synthetic detector tests.
 
-## CPU layout/draw coverage and PR bot
+## PR shape report bot
 
-The existing cache-disabled shaping gate remains enabled. `--rendering` adds a
-separate CPU bitmap benchmark on the **same pair of executables**. Native and
-Skity measurements run in separate jobs; each job compares the two versions
-on the same device after both builds finish. No compiler or second benchmark
-runs on that measurement runner. Rendering uses
-8 paired rounds, 20 warmups and 6 batches of 100 iterations; independent
-confirmation uses 16 rounds. The existing shorter shaping-only benchmark keeps
-1,000 iterations per batch. Rendering reports record their own iteration count.
+The PR bot displays the existing cache-disabled ShapeText gate: macOS
+CoreText/Skity, iOS Simulator CoreText, and Android Emulator Java. It records
+shape, result-release cleanup, and directly measured total for every manifest
+text, including small differences that do not fail the existing gate.
 
-| Platform | ShapeCache off | ShapeCache on |
-|---|---|---|
-| macOS | CoreText, Skity | CoreText |
-| iOS Simulator | CoreText, Skity-CoreText | CoreText |
-| Android Emulator | Java, Skity | Java |
+The benchmark hosts, build/measurement steps, sampling order, rounds, iterations,
+thresholds and independent confirmation are unchanged. After the existing
+measurement, `report.py` reads its original `report.json` and selected-stage
+`config.json`, attaches manifest text, and exports a small data-only artifact.
+Extraction/upload are advisory and cannot change the existing check outcome.
+Missing, stale, incomplete or rendering reports are explicitly unavailable.
 
-Each rendering request creates one engine, canvas and drawer outside timing.
-Each iteration clears its 384×512 CPU bitmap outside timing, then measures
-paragraph/region setup, layout, synchronous draw, and paragraph/region cleanup
-plus context reset. Total spans those phases directly; phase medians are never
-added to synthesize a total. This is warm-font steady-state rendering, including
-paragraph allocation, rather than application frame time, GPU submission or
-cold startup. Native cache-on requests warm the ShapeCache before sampling;
-Skity and Skity-CoreText are measured only with ShapeCache disabled.
+`performance-report.yml` runs default-branch code after `Lynx Textra CI`. It
+checks the actual measurement step, PR base/head and run attempt before updating
+one bot-owned comment per platform. It supports fork PRs without executing
+artifact code. Live publication starts only after the workflow lands on main.
 
-Outside timing, each response validates the shaping signature, laid-out line
-geometry and rendered bitmap, including nonblank pixels. Changed output,
-execution errors and timeouts fail independently of timing. The rendering gate
-uses the same total-time thresholds and independent confirmation policy as the
-shaping gate. Separate setup/layout/draw/cleanup/total paired metrics remain in
-`rendering/<backend>/<off|on>/report.json`, including original text and both
-initial/confirmation evidence. The current manifest is used unchanged by both
-revisions and by all backends.
-
-Apple uses the same released Skity XCFramework as the demos. Android uses the
-checksummed AAR in `hab.ci/skity.json`, packages its ABI library and fixed font
-bytes into both test APKs, and resolves canonical font filenames inside each
-app sandbox. The simulator CoreText backends use system fonts. Android builds
-record removal of an unsupported old-NDK warning flag and, for historical GN
-snapshots, removal of the second identical dynamic ICU wrapper object from the
-combined Java/SkShaper link. These adjustments are symmetric and never edit
-engine sources or suppress other duplicate symbols.
-
-`report.py` exports small `performance-report-{macos,ios,android}` data artifacts.
-`.github/workflows/performance-report.yml` runs trusted default-branch code with
-PR comment permission after CI completes. It updates one sticky bot comment per
-platform, with folded backend/cache tables showing every text preview, baseline
-and candidate phase time, paired percent/absolute total change, slower-pair
-count and correctness/regression status. Small slowdowns remain visible even
-when they do not meet the gate threshold. Full texts and raw data stay in the
-linked CI artifacts. A missing, skipped, stale, malformed or oversized report
-is never shown as passing; the publisher also checks whether the measurement
-step actually executed. It verifies current PR base/head and run attempt before
-updating, supports fork PRs, and never executes artifact code. Timing gates do
-not depend on successful bot publication.
-
-The `workflow_run` publisher must exist on the default branch before GitHub can
-run it. Before merge, renderer and publisher tests can run locally, but they do
-not prove a live bot comment was published with repository permissions.
-
-## Independent build and measurement jobs
-
-`performance.yml` has three build jobs and thirteen measurement scopes: four
-cache-off shape scopes and nine layout/draw scopes in the table above. One
-portable baseline/current pair per platform is reused by every scope. Archives
-record file checksums, full source revisions, architecture, current case digest
-and benchmark digest; a mismatch fails before sampling. macOS Skity load paths
-are relocated with the bundle. Only font LFS assets are fetched for build jobs;
-an unresolved LFS pointer is rejected before packaging.
-
-Mobile hosts accept one request envelope per version and round, then stream one
-response per text. With 33 cases and eight paired rounds this reduces foreground
-commands from 528 to 16. The native timed operation, warmups, batches, iterations,
-thresholds and independent confirmation are unchanged. Each case retains its
-request ID, identity and output checks and its own timeout. Missing responses
-fail the scope. Cases rotate each round, both versions receive the same order,
-and the version order alternates. This changes mobile scheduling from per-case
-A/B interleaving to whole-round A/B interleaving; A/A calibration must check
-noise before interpreting new timing deltas. macOS retains per-case pairing.
-
-Small `performance-shard-*` artifacts contain final reports; `performance-evidence-*`
-retain raw samples, request/response logs and independent confirmation. Build
-artifacts retain the exact measured binaries/apps. Aggregation never treats a
-missing scope as a pass. The PR bot additionally checks the specific completed
-backend/cache job and measurement step against GitHub's job API, so one measured
-backend cannot validate a skipped sibling.
-
-## Runner and color-font compatibility
-
-Apple jobs use the runner's existing Python (3.9 or newer), avoiding the
-privileged framework/symlink installation performed by setup-python on these
-self-hosted machines. Linux jobs explicitly provision Python; the protocol
-job also provisions Node.js for report tests.
-
-Android Skity uses the pinned CBDT/CBLC Noto Color Emoji in
-`fonts.android-emoji.lock.json`. The released Skity SDK produces unstable
-COLRv1 emoji bitmap pixels on Android even when shaping and line geometry are
-stable. The benchmark retains the emoji/RTL-emoji texts and exact pixel
-comparison using the compatible color font; it does not validate COLRv1
-rendering. This is a benchmark font change, not a production renderer fix.
-Shaping, geometry and pixel signatures are recorded separately alongside the
-combined signature to distinguish these failures. Historical results using
-the previous font must not be compared directly to this benchmark version.
+Daily SDK packaging and complete layout/draw performance validation are separate
+from this PR reporting flow. They must not introduce additional PR timing gates
+or registry publication through Maven, CocoaPods or OHPM.

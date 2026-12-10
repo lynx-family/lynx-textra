@@ -7,17 +7,13 @@ import argparse
 import hashlib
 import json
 import os
-import platform
 import re
 import subprocess
 import sys
 from pathlib import Path
 
 from gate import benchmark_digest, digest, run
-from report import COVERAGE
 from paired_build import build_pair, verify_shared_dependencies
-from fetch_fonts import require_font
-from bundle import export
 
 HERE = Path(__file__).resolve().parent
 GN_ARGS = 'is_debug=false use_xcode=true use_flutter_cxx=false dynamic_load_harfbuzz=false'
@@ -69,8 +65,6 @@ def main():
     parser.add_argument('--candidate', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--backend', choices=['macos', 'skity', 'both'], default='macos')
-    parser.add_argument('--rendering', action='store_true', help='also compare CPU layout/draw, including native cache-on')
-    parser.add_argument('--build-only', action='store_true', help='export one relocatable engine pair without sampling')
     parser.add_argument('--jobs', type=int, help='total Ninja job budget shared by both revisions')
     parser.add_argument('--skity-framework', type=Path,
                         help='directory containing the released skity.framework')
@@ -88,7 +82,7 @@ def main():
     if command(['git', '-C', source, 'diff', 'HEAD', '--', 'src', 'public', 'platform',
                 'BUILD.gn', 'config.gni']):
         parser.error('candidate engine has uncommitted changes')
-    if (args.backend in ('skity', 'both') or args.rendering) and (not skity or not args.fonts):
+    if args.backend in ('skity', 'both') and (not skity or not args.fonts):
         parser.error('Skity requires a release framework and a fixed font manifest')
     # The same source tree supplies headers to the external benchmark only via
     # each engine's own compile command. No candidate engine headers leak into
@@ -113,8 +107,6 @@ def main():
     for font in config['fonts']:
         if not Path(font).is_file():
             parser.error('fixed font unavailable: ' + font)
-        require_font(font)
-    config['architecture'] = platform.machine()
     try:
         prepare(source, args.baseline, output)
         revisions = [('baseline', before, args.baseline), ('candidate', source, args.candidate)]
@@ -140,13 +132,7 @@ def main():
                          ([args.harfbuzz_library.resolve()] if args.harfbuzz_library else []) +
                          [Path(f) for f in config['fonts']]]
             config[version] = dict(revision=revision, protocol='jsonl',
-                                   command=runtime + [str(executable), str(meta), '--server'], artifacts=artifacts,
-                                   executable=str(executable), metadata=str(meta))
-        if args.build_only:
-            if args.harfbuzz_library:
-                parser.error('portable builds use bundled HarfBuzz')
-            print(export(config, output/'portable'))
-            return 0
+                                   command=runtime + [str(executable), str(meta), '--server'], artifacts=artifacts)
         manifest = json.loads((HERE / 'cases.json').read_text())
         config['cases_sha256'] = digest(HERE / 'cases.json')
         passed = True
@@ -160,12 +146,6 @@ def main():
             directory = output/'results'/backend if args.backend == 'both' else output/'results'
             report = run(selected, manifest['cases'], directory)
             passed = report['passed'] and passed
-        if args.rendering:
-            for backend, disabled in COVERAGE['macos']:
-                selected = dict(config, backend=backend, mode='render', cache_disabled=disabled,
-                                iterations=100, fonts=config['fonts'] if backend == 'skity' else [])
-                report = run(selected, manifest['cases'], output/'rendering'/backend/('off' if disabled else 'on'))
-                passed = report['passed'] and passed
         return 0 if passed else 1
     finally:
         # Leave binaries/reports as artifacts, remove only this owned checkout.

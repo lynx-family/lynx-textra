@@ -17,10 +17,8 @@ import zipfile
 from pathlib import Path
 
 from gate import benchmark_digest, digest, run
-from report import COVERAGE
 from paired_build import build_pair
-from bundle import export
-from fetch_fonts import fetch, require_font
+from fetch_fonts import fetch
 from platform_build import HERE, artifacts, build, checkout, cleanup, execute, write_metadata
 
 VERSIONS = ('baseline', 'candidate')
@@ -44,7 +42,7 @@ def ios_simulator(requested):
     raise ValueError('no available iOS simulator runtime/device type')
 
 
-def ios_app(executable, metadata, package, destination, fonts=()):
+def ios_app(executable, metadata, package, destination):
     destination.mkdir()
     shutil.copy2(executable,destination/'perf_host')
     shutil.copy2(metadata,destination/'metadata.json')
@@ -57,9 +55,6 @@ def ios_app(executable, metadata, package, destination, fonts=()):
                     UISceneConfigurations={'UIWindowSceneSessionRoleApplication': [dict(
                         UISceneConfigurationName='Textra Perf',
                         UISceneDelegateClassName='TextraPerfSceneDelegate')]}))
-    if fonts:
-        (destination/'fonts').mkdir()
-        for font in fonts: shutil.copy2(font,destination/'fonts'/font.name)
     (destination/'Info.plist').write_bytes(plistlib.dumps(info))
     subprocess.run(['codesign','--force','--sign','-',str(destination)],check=True)
     archive = destination.with_suffix('.zip')
@@ -83,7 +78,7 @@ def android_tools():
     return sdk,next((p for p in platforms if p.name=='android-35'),platforms[-1]),next((p for p in tools if p.name=='35.0.0'),tools[-1]),ndk
 
 
-def android_apk(tree, native, metadata, package, output, abi, tools, fonts=(), shared=()):
+def android_apk(tree, native, metadata, package, output, abi, tools):
     sdk,android_platform,build_tools,ndk = tools
     directory = output/(package+'.apk-build')
     directory.mkdir()
@@ -104,9 +99,6 @@ def android_apk(tree, native, metadata, package, output, abi, tools, fonts=(), s
     subprocess.run([str(build_tools/'d8'),'--lib',str(android_platform/'android.jar'),
                     '--min-api','28','--output',str(dex),str(jar)],check=True)
     assets = directory/'assets';assets.mkdir();shutil.copy2(metadata,assets/'metadata.json')
-    if fonts:
-        (assets/'fonts').mkdir()
-        for font in fonts: shutil.copy2(font,assets/'fonts'/font.name)
     unsigned = directory/'unsigned.apk'
     subprocess.run([str(build_tools/'aapt'),'package','-f','-M',str(manifest),'-I',
                     str(android_platform/'android.jar'),'-A',str(assets),'-F',str(unsigned)],check=True)
@@ -119,7 +111,6 @@ def android_apk(tree, native, metadata, package, output, abi, tools, fonts=(), s
         archive.write(dex/'classes.dex','classes.dex')
         archive.write(native,'lib/'+abi+'/libperf_host.so')
         archive.write(runtime,'lib/'+abi+'/libc++_shared.so')
-        for library in shared: archive.write(library,'lib/'+abi+'/'+library.name)
     aligned = directory/'aligned.apk'
     subprocess.run([str(build_tools/'zipalign'),'-f','4',str(unsigned),str(aligned)],check=True)
     key = output/'debug.keystore'
@@ -157,51 +148,9 @@ def windows_skity(source, output):
     return [output/'skity.dll',library],fonts
 
 
-def mobile_skity(source, output, target, abi):
-    """Use one pinned renderer and identical sandbox font files for both apps."""
-    if target == 'ios':
-        framework = source/'third_party/skity_release/apple/skity.xcframework/ios-arm64_x86_64-simulator/skity.framework'
-        library = framework/'skity'
-        if not library.is_file(): raise ValueError('Skity simulator framework missing')
-        os.environ['TEXTRA_PERF_SKITY_FRAMEWORK'] = str(framework.parent)
-        os.environ['TEXTRA_PERF_SKITY_LIBRARY'] = str(library)
-        os.environ['TEXTRA_PERF_SKITY_INCLUDE'] = str(framework/'Headers')
-        return []  # CoreText and Skity-CoreText use this simulator's system fonts.
-    fonts = [source/p for p in [
-        'fonts/Inter/Inter-VariableFont_opsz,wght.ttf',
-        'fonts/Noto_Sans_SC/NotoSansSC-VariableFont_wght.ttf',
-        'fonts/Noto_Kufi_Arabic/NotoKufiArabic-VariableFont_wght.ttf',
-        'fonts/Noto_Sans_Thai/NotoSansThai-VariableFont_wdth,wght.ttf',
-        'fonts/Noto_Sans_Hebrew/NotoSansHebrew-VariableFont_wdth,wght.ttf']]
-    # The released Skity software renderer has unstable COLRv1 emoji pixels.
-    # Keep color-emoji coverage with pinned CBDT data instead of relaxing output checks.
-    emoji = fetch(output/'fonts', HERE/'fonts.android-emoji.lock.json')
-    fonts.insert(4, emoji[0])
-    fonts += fetch(output/'fonts')
-    lock = json.loads((source/'hab.ci/skity.json').read_text())['artifacts']['android']
-    aar = source/'third_party/skity_release/android'/lock['filename']
-    if digest(aar) != lock['sha256']: raise ValueError('Skity AAR checksum mismatch')
-    sdk = output/'skity-sdk'
-    with zipfile.ZipFile(aar) as archive:
-        archive.extractall(sdk)
-    library = sdk/'jni'/abi/'libskity.so'
-    includes = sdk/'prefab/modules/skity/include'
-    if not library.is_file() or not all(f.is_file() for f in fonts):
-        raise ValueError('renderer SDK or fixed font missing')
-    for font in fonts:
-        require_font(font)
-    os.environ['TEXTRA_PERF_SKITY_LIBRARY'] = str(library)
-    os.environ['TEXTRA_PERF_SKITY_INCLUDE'] = str(includes)
-    return fonts
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--platform',choices=['ios','android','windows','harmony'],required=True)
-    parser.add_argument('--rendering',action='store_true',help='also compare all CPU rendering backends and native cache-on')
-    parser.add_argument('--build-only',action='store_true',help='export apps without creating a device or sampling')
-    parser.add_argument('--abi',choices=['x86','x86_64','arm64-v8a','armeabi-v7a'],
-                        help='Android ABI for device-independent builds')
     parser.add_argument('--baseline',required=True)
     parser.add_argument('--jobs',type=int,help='total Ninja job budget shared by both revisions')
     parser.add_argument('--candidate',required=True)
@@ -209,8 +158,6 @@ def main():
     parser.add_argument('--source',type=Path,default=HERE.parents[1])
     parser.add_argument('--device',help='optional existing simulator; CI auto-selects/creates one')
     args = parser.parse_args()
-    if args.rendering and args.platform not in ('ios', 'android'):
-        parser.error('--rendering only supports iOS and Android here; use run_macos.py for macOS')
     source,output = args.source.resolve(),args.output.resolve()
     if not all(re.fullmatch('[0-9a-f]{40}',x) for x in [args.baseline,args.candidate]):
         parser.error('full commit SHAs are required')
@@ -226,39 +173,32 @@ def main():
     config = dict(iterations=1000, confirmation_rounds=16, schema=1,platform=args.platform,backend=args.platform,fonts=[],
                   benchmark_sha256=benchmark_digest(HERE),timeout=60)
     arguments = dict(is_debug=False,enable_lto=True,dynamic_load_harfbuzz=False)
-    fixed_fonts = []
     shared,extra = [],dict(hosts={str(f.relative_to(HERE)):digest(f)
                                  for f in (HERE/'hosts').rglob('*') if f.is_file()},
                            gn_target=digest(HERE/'BUILD.gn'))
     try:
         if args.platform=='ios':
-            if not args.build_only:
-                device,owned = ios_simulator(args.device)
-                (output/'device.json').write_text(json.dumps(dict(platform='ios',device=device,owned=owned)))
-                state = json.loads(execute(['xcrun','simctl','list','devices','--json']))['devices']
-                if not any(d['udid']==device and d['state']=='Booted' for ds in state.values() for d in ds):
-                    subprocess.run(['xcrun','simctl','boot',device],check=True)
-                    subprocess.run(['xcrun','simctl','bootstatus',device,'-b'],check=True,timeout=300)
+            device,owned = ios_simulator(args.device)
+            (output/'device.json').write_text(json.dumps(dict(platform='ios',device=device,owned=owned)))
+            state = json.loads(execute(['xcrun','simctl','list','devices','--json']))['devices']
+            if not any(d['udid']==device and d['state']=='Booted' for ds in state.values() for d in ds):
+                subprocess.run(['xcrun','simctl','boot',device],check=True)
+                subprocess.run(['xcrun','simctl','bootstatus',device,'-b'],check=True,timeout=300)
             arguments.update(target_os='ios',target_cpu='arm64' if platform.machine()=='arm64' else 'x64',
-                use_xcode=True,use_flutter_cxx=not args.rendering,use_ios_simulator=True,ios_deployment_target='13.0')
+                use_xcode=True,use_flutter_cxx=True,use_ios_simulator=True,ios_deployment_target='13.0')
             extra['sdk'] = execute(['xcrun','--sdk','iphonesimulator','--show-sdk-version'])
         elif args.platform=='android':
             tools = android_tools()
             adb = str(tools[0]/'platform-tools/adb')
-            if args.build_only:
-                if not args.abi:
-                    parser.error('--build-only for Android requires --abi')
-                abi = args.abi
-            else:
-                devices = [line.split()[0] for line in execute([adb,'devices']).splitlines()[1:]
-                           if len(line.split())==2 and line.split()[1]=='device' and line.startswith('emulator-')]
-                device = args.device or (devices[0] if devices else None)
-                if not device or not device.startswith('emulator-'):
-                    raise ValueError('start the Lynx CI AVD before invoking the Android gate')
-                abi = execute([adb,'-s',device,'shell','getprop','ro.product.cpu.abi'])
+            devices = [line.split()[0] for line in execute([adb,'devices']).splitlines()[1:]
+                       if len(line.split())==2 and line.split()[1]=='device' and line.startswith('emulator-')]
+            device = args.device or (devices[0] if devices else None)
+            if not device or not device.startswith('emulator-'):
+                raise ValueError('start the Lynx CI AVD before invoking the Android gate')
+            abi = execute([adb,'-s',device,'shell','getprop','ro.product.cpu.abi'])
             cpu = {'x86':'x86','x86_64':'x64','arm64-v8a':'arm64','armeabi-v7a':'arm'}[abi]
             arguments.update(target_os='android',target_cpu=cpu,use_flutter_cxx=False,use_ndk_cxx=True,
-                enable_skshaper=args.rendering,
+                enable_skshaper=False,
                 android_sdk_root=str(tools[0]),android_sdk_version=tools[1].name.split('-',1)[1],
                 android_sdk_build_tools_version=tools[2].name)
             extra.update(ndk=digest(tools[3]/'source.properties'),sdk=tools[1].name)
@@ -271,15 +211,6 @@ def main():
             arguments.update(target_os='harmony',target_cpu='arm64',harmony_sdk_version='default',
                              enable_skshaper=False,
                              use_flutter_cxx=False)
-        if args.rendering and args.platform in ('ios','android'):
-            fixed_fonts = mobile_skity(source, output, args.platform,
-                                       abi if args.platform == 'android' else None)
-            shared = ([Path(os.environ['TEXTRA_PERF_SKITY_LIBRARY'])]
-                      if args.platform == 'android' else [])
-            config['fonts'] = [f.name for f in fixed_fonts]
-            extra['renderer'] = digest(Path(os.environ['TEXTRA_PERF_SKITY_LIBRARY']))
-        config['architecture'] = {'x64':'x86_64','arm64':'arm64','x86':'x86','arm':'arm'}.get(
-            arguments.get('target_cpu'), platform.machine())
         revisions = [('baseline',args.baseline),('candidate',args.candidate)]
         # Git worktree registration is serial; only independent GN/Ninja builds
         # run concurrently. Deployment and sampling start after both join.
@@ -293,20 +224,18 @@ def main():
         for (version,revision),executable in zip(revisions,compiled):
             tree,build_dir = output/(version+'-source'),output/(version+'-build')
             metadata = write_metadata(source,revision,arguments,output/(version+'.metadata.json'),
-                                      extra,fixed_fonts or config['fonts'])
+                                      extra,config['fonts'])
             package = packages[version]
             if args.platform=='ios':
                 app = output/(version+'.app')
-                archive = ios_app(executable,metadata,package,app,fixed_fonts)
-                if not args.build_only:
-                    subprocess.run(['xcrun','simctl','install',device,str(app)],check=True)
-                measured = [archive,metadata]+fixed_fonts
+                archive = ios_app(executable,metadata,package,app)
+                subprocess.run(['xcrun','simctl','install',device,str(app)],check=True)
+                measured = [archive,metadata]
             elif args.platform=='android':
                 native = build_dir/'libperf_host.so'
-                apk = android_apk(tree,native,metadata,package,output,abi,tools,fixed_fonts,shared)
-                if not args.build_only:
-                    subprocess.run([adb,'-s',device,'install','--no-incremental','-r',str(apk)],check=True)
-                measured = [apk,metadata]+shared+fixed_fonts
+                apk = android_apk(tree,native,metadata,package,output,abi,tools)
+                subprocess.run([adb,'-s',device,'install','--no-incremental','-r',str(apk)],check=True)
+                measured = [apk,metadata]
             elif args.platform=='windows':
                 # Windows resolves DLLs next to the executable, not next to the
                 # parent output directory or the JSON configuration file.
@@ -322,28 +251,14 @@ def main():
             else:
                 cmd = [str(executable),str(metadata),'--server']
             config[version] = dict(revision=revision,protocol='jsonl',command=cmd,artifacts=artifacts(measured))
-            if args.platform in ('ios','android'):
-                config[version].update(app=str(archive if args.platform=='ios' else apk),
-                                       package=package, metadata=str(metadata))
         if args.platform=='harmony':
             (output/'build-only.json').write_text(json.dumps(dict(built=True,performance_measured=False,
                  reason='Harmony SDK container has no device execution pool'),indent=2))
             return 0
-        if args.build_only:
-            print(export(config, output/'portable'))
-            return 0
         (output/'config.json').write_text(json.dumps(config,indent=2))
         config['cases_sha256'] = digest(HERE/'cases.json')
         report = run(config,json.loads((HERE/'cases.json').read_text())['cases'],output/'results')
-        passed = report['passed']
-        if args.rendering:
-            for backend, disabled in COVERAGE[args.platform]:
-                selected = dict(config, backend=backend, mode='render', cache_disabled=disabled,
-                                iterations=100)
-                directory = output/'rendering'/backend/('off' if disabled else 'on')
-                report = run(selected,json.loads((HERE/'cases.json').read_text())['cases'],directory)
-                passed = report['passed'] and passed
-        return 0 if passed else 1
+        return 0 if report['passed'] else 1
     finally:
         if device:
             for package in packages.values():
