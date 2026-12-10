@@ -455,6 +455,14 @@ ParagraphStyle ParseParagraphStyle(const Value& style_data) {
     }
   }
 
+  if (HasOptionalField(style_data, "max_justify_ratio")) {
+    auto ratio = GetRequiredField<float>(style_data, "max_justify_ratio");
+    if (ratio < 0.f || ratio > 1.f) {
+      throw std::runtime_error("max_justify_ratio must be between 0 and 1");
+    }
+    para_style.SetMaxJustifyRatio(ratio);
+  }
+
   // Parse vertical_alignment
   if (HasOptionalField(style_data, "vertical_alignment")) {
     auto alignment =

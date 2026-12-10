@@ -258,6 +258,13 @@ static void test_values(void) {
 
   textra_paragraph_style_t* paragraph_style = NULL;
   OK(textra_paragraph_style_create(&paragraph_style));
+  OK(textra_paragraph_style_get_max_justify_ratio(paragraph_style, &number));
+  CHECK(number == 1.f);
+  OK(textra_paragraph_style_set_max_justify_ratio(paragraph_style, 0.25f));
+  CHECK(textra_paragraph_style_set_max_justify_ratio(paragraph_style, 1.5f) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  OK(textra_paragraph_style_get_max_justify_ratio(paragraph_style, &number));
+  CHECK(number == 0.25f);
   const char ellipsis[] = "\xe2\x80\xa6\xf0\x9f\x98\x80";
   OK(textra_paragraph_style_set_ellipsis(paragraph_style, ellipsis, 7));
   char copied_ellipsis[7];

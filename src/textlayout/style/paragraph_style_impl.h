@@ -41,6 +41,8 @@ class ParagraphStyleImpl {
   void SetHorizontalAlign(ParagraphHorizontalAlignment align) {
     horizontal_alignment_ = align;
   }
+  float GetMaxJustifyRatio() const { return max_justify_ratio_; }
+  void SetMaxJustifyRatio(float ratio) { max_justify_ratio_ = ratio; }
   ParagraphVerticalAlignment GetVerticalAlign() const {
     return vertical_alignment_;
   }
@@ -204,6 +206,7 @@ class ParagraphStyleImpl {
   ParagraphHorizontalAlignment horizontal_alignment_;
   ParagraphVerticalAlignment vertical_alignment_;
   DominantBaseline dominant_baseline_;
+  float max_justify_ratio_{1.f};
   Style default_style_;
   std::unique_ptr<Indent> indent_;
   std::unique_ptr<Spacing> spacing_;

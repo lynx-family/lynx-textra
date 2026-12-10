@@ -554,6 +554,76 @@ TEST_F(TextLayoutTest, ParagraphStyle_HorizontalAlignment) {
   // Note: kDistributed currently not implemented
 }
 
+TEST_F(TextLayoutTest, JustifyUsesNaturalSpacingAboveMaxRatio) {
+  // The first line has 4 units after indentation. Two CJK characters use 2,
+  // and the following word wraps as a whole, leaving exactly 50% free.
+  for (auto direction : {WriteDirection::kLTR, WriteDirection::kRTL}) {
+    for (float ratio : {0.f, 0.49f, 0.5f, 1.f}) {
+      SCOPED_TRACE(::testing::Message()
+                   << static_cast<int>(direction) << "/" << ratio);
+      ParagraphStyle style;
+      EXPECT_FLOAT_EQ(style.GetMaxJustifyRatio(), 1.f);
+      style.SetHorizontalAlign(ParagraphHorizontalAlignment::kJustify);
+      style.SetWriteDirection(direction);
+      style.SetFirstLineIndentInPx(2.f);
+      style.SetMaxJustifyRatio(ratio);
+      ParagraphImpl paragraph;
+      paragraph.SetParagraphStyle(&style);
+      Style text_style;
+      text_style.SetTextSize(1.f);
+      paragraph.AddTextRun(&text_style, u8"中文ABCD");
+
+      TTTextContext context;
+      TextLayout layout(GetFixedSizeMockShaper());
+      LayoutRegion region(6.f, 20.f);
+      layout.Layout(&paragraph, &region, context);
+      ASSERT_EQ(region.GetLineCount(), 2u);
+      const auto* line = region.GetLine(0);
+      ASSERT_EQ(line->GetCharCount(), 2u);
+      const bool justified = ratio >= 0.5f;
+      EXPECT_FLOAT_EQ(line->GetLineRight() - line->GetLineLeft(),
+                      justified ? 4.f : 2.f);
+      if (direction == WriteDirection::kLTR) {
+        EXPECT_FLOAT_EQ(line->GetLineLeft(), 2.f);
+      } else {
+        EXPECT_FLOAT_EQ(line->GetLineRight(), 6.f);
+      }
+    }
+  }
+}
+
+TEST_F(TextLayoutTest, JustifyRatioIsAppliedPerRange) {
+  class SplitRegion : public LayoutRegion {
+   public:
+    SplitRegion() : LayoutRegion(12.f, 20.f) {}
+    std::vector<std::array<float, 2>> GetRangeList(float*, float, float,
+                                                   float) override {
+      return {{0.f, 4.5f}, {6.f, 11.5f}};
+    }
+  };
+  ParagraphImpl paragraph;
+  auto& style = paragraph.GetParagraphStyle();
+  style.SetHorizontalAlign(ParagraphHorizontalAlignment::kJustify);
+  style.SetMaxJustifyRatio(0.4f);
+  Style text_style;
+  text_style.SetTextSize(1.f);
+  paragraph.AddTextRun(&text_style, u8"甲乙丙丁戊己ABCD");
+  TTTextContext context;
+  TextLayout layout(GetFixedSizeMockShaper());
+  SplitRegion region;
+  layout.Layout(&paragraph, &region, context);
+  ASSERT_EQ(region.GetLineCount(), 2u);
+  auto* line = region.GetLine(0);
+  ASSERT_EQ(line->GetCharCount(), 6u);
+
+  // The first range stretches (0.5 / 4.5 free), the second keeps its
+  // natural spacing (3.5 / 5.5 free).
+  float rect[4];
+  line->GetCharBoundingRect(rect, 3);
+  EXPECT_FLOAT_EQ(rect[0], 3.5f);
+  EXPECT_FLOAT_EQ(line->GetLineRight(), 8.f);
+}
+
 TEST_F(TextLayoutTest, GetCharPosByCoordinateX_RTL) {
   auto para = std::make_unique<ParagraphImpl>();
   Style style;
