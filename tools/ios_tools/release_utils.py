@@ -12,9 +12,12 @@ import os
 from pathlib import Path
 import plistlib
 import re
+import shutil
 import subprocess
 import tempfile
-from urllib.parse import quote
+from urllib.error import HTTPError
+from urllib.parse import quote, urlencode
+from urllib.request import Request, urlopen
 import zipfile
 
 
@@ -28,26 +31,43 @@ VALIDATION_TAG_RE = re.compile(r"v?(0\.0\.1-alpha\.(?:0|[1-9][0-9]*)(?:\.(?:0|[1
 COMMIT_RE = re.compile(r"[0-9a-fA-F]{40}\Z")
 
 
+def repository_path(repository):
+    if (not REPOSITORY_RE.fullmatch(repository)
+            or any(part in (".", "..") for part in repository.split("/"))):
+        raise ValueError("Invalid GitHub repository")
+    return "repos/" + repository
+
+
+def github_request(url, *, method="GET", data=None,
+                   accept="application/vnd.github+json", headers=None):
+    request = Request(url, method=method, data=data, headers={
+        "Accept": accept,
+        "User-Agent": "textra-release-tools",
+        "X-GitHub-Api-Version": "2022-11-28",
+        **(headers or {}),
+    })
+    token = os.environ.get("GH_TOKEN")
+    if token:
+        # Asset downloads can redirect to signed URLs on a different host.
+        request.add_unredirected_header("Authorization", "Bearer " + token)
+    elif method != "GET":
+        raise ValueError("Writing GitHub releases requires GH_TOKEN")
+    return urlopen(request, timeout=60)
+
+
 def github_api(repository, path, *, method="GET", payload=None, missing_ok=False):
     """Only an HTTP 404 may mean an optional resource is absent."""
-    command = ["gh", "api", "--include", "--method", method,
-               f"repos/{repository}/{path}"]
-    if payload is not None:
-        command += ["--input", "-"]
-    response = subprocess.run(command, input=json.dumps(payload) if payload is not None else None,
-                              text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    status = re.match(r"HTTP/\S+\s+([0-9]{3})\b", response.stdout)
-    if missing_ok and method == "GET" and status and status.group(1) == "404":
-        return None
-    if response.returncode:
-        raise subprocess.CalledProcessError(response.returncode, command,
-                                            output=response.stdout, stderr=response.stderr)
-    if not status or not 200 <= int(status.group(1)) < 300:
-        raise ValueError("GitHub API did not return a successful HTTP response")
-    sections = re.split(r"\r?\n\r?\n", response.stdout, maxsplit=1)
-    if len(sections) != 2:
-        raise ValueError("GitHub API response has no body separator")
-    return json.loads(sections[1])
+    url = "https://api.github.com/" + repository_path(repository) + "/" + path
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    headers = {"Content-Type": "application/json"} if data is not None else None
+    try:
+        with github_request(url, method=method, data=data, headers=headers) as response:
+            return json.load(response)
+    except HTTPError as error:
+        if missing_ok and method == "GET" and error.code == 404:
+            error.close()
+            return None
+        raise
 
 
 def tag_commit(repository, reference):
@@ -88,7 +108,7 @@ def create_then_confirm(repository, path, payload, read_path):
     write_error = None
     try:
         github_api(repository, path, method="POST", payload=payload)
-    except (subprocess.CalledProcessError, ValueError) as error:
+    except (OSError, ValueError) as error:
         write_error = error
     actual = github_api(repository, read_path, missing_ok=True)
     if actual is None:
@@ -105,9 +125,7 @@ def prepare_validation(repository, tag, source_sha):
     repository-token release events do not recursively trigger other releases.
     """
     version = VALIDATION_TAG_RE.fullmatch(tag)
-    if (not REPOSITORY_RE.fullmatch(repository)
-            or any(part in (".", "..") for part in repository.split("/"))):
-        raise ValueError("Invalid GitHub repository")
+    repository_path(repository)
     if not version:
         raise ValueError("Validation requires a 0.0.1-alpha.<numbers> prerelease tag")
     if not COMMIT_RE.fullmatch(source_sha):
@@ -164,30 +182,41 @@ def resolve(tag, repository_path):
 
 
 def release(repository, tag):
-    if not REPOSITORY_RE.fullmatch(repository) or not VERSION_RE.fullmatch(tag):
-        raise ValueError("Invalid GitHub repository or release tag")
-    data = json.loads(subprocess.check_output(
-        ["gh", "release", "view", tag, "--repo", repository,
-         "--json", "tagName,isDraft,isPrerelease,assets"], text=True
-    ))
-    if data["tagName"] != tag or data["isDraft"]:
+    if not VERSION_RE.fullmatch(tag):
+        raise ValueError("Invalid GitHub release tag")
+    data = github_api(repository, "releases/tags/" + tag)
+    if not isinstance(data, dict) or data.get("tag_name") != tag or data.get("draft") is not False:
         raise ValueError("The release must already be published before installing its binary pod")
     return data
 
 
 def publication_policy(repository, tag):
     data = release(repository, tag)
-    prerelease = data.get("isPrerelease")
+    prerelease = data.get("prerelease")
     if not isinstance(prerelease, bool):
         raise ValueError("GitHub Release has no boolean prerelease status")
     return {"publish_registries": str(not prerelease and not tag.startswith("v0.0.1-daily.")).lower()}
 
 
 def download(repository, tag, filename, directory):
-    subprocess.run(
-        ["gh", "release", "download", tag, "--repo", repository,
-         "--pattern", filename, "--dir", str(directory), "--clobber"], check=True
-    )
+    if filename in ("", ".", "..") or Path(filename).name != filename or "\\" in filename:
+        raise ValueError("Release asset name must be a filename")
+    assets = [asset for asset in release(repository, tag)["assets"] if asset["name"] == filename]
+    if len(assets) != 1 or assets[0].get("state") != "uploaded":
+        raise ValueError("Expected one uploaded release asset named " + filename)
+    asset = assets[0]
+    asset_id, size = asset.get("id"), asset.get("size")
+    if type(asset_id) is not int or asset_id <= 0 or type(size) is not int or size < 0:
+        raise ValueError("Invalid GitHub release asset metadata")
+    url = f"https://api.github.com/{repository_path(repository)}/releases/assets/{asset_id}"
+    directory = Path(directory)
+    with tempfile.TemporaryDirectory(prefix=".textra-download-", dir=directory) as work:
+        staging = Path(work) / filename
+        with github_request(url, accept="application/octet-stream") as response, staging.open("wb") as output:
+            shutil.copyfileobj(response, output)
+        if staging.stat().st_size != size:
+            raise ValueError("Downloaded release asset size does not match GitHub metadata: " + filename)
+        staging.replace(directory / filename)
 
 
 def restore_archive(repository, tag, directory):
@@ -260,14 +289,24 @@ def compare_asset(repository, tag, path):
 
 def upload_asset(repository, tag, path):
     """Never replace an asset, including after an ambiguous upload failure."""
-    if path.name in {asset["name"] for asset in release(repository, tag)["assets"]}:
+    data = release(repository, tag)
+    if path.name in {asset["name"] for asset in data["assets"]}:
         compare_asset(repository, tag, path)
         return
+    release_id = data.get("id")
+    if type(release_id) is not int or release_id <= 0:
+        raise ValueError("Invalid GitHub release ID")
+    url = f"https://uploads.github.com/{repository_path(repository)}/releases/{release_id}/assets"
+    url += "?" + urlencode({"name": path.name})
     try:
-        subprocess.run(
-            ["gh", "release", "upload", tag, str(path), "--repo", repository], check=True
-        )
-    except subprocess.CalledProcessError:
+        with path.open("rb") as asset:
+            headers = {
+                "Content-Type": "application/octet-stream",
+                "Content-Length": str(os.fstat(asset.fileno()).st_size),
+            }
+            with github_request(url, method="POST", data=asset, headers=headers) as response:
+                response.read()
+    except OSError:
         # The upload may have succeeded before the connection failed.
         if path.name not in {asset["name"] for asset in release(repository, tag)["assets"]}:
             raise
