@@ -1,7 +1,7 @@
 name: Performance Report
 on:
   workflow_run:
-    workflows: [Lynx Textra CI]
+    workflows: [Lynx Textra Performance]
     types: [completed]
 permissions:
   contents: read

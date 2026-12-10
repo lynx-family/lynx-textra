@@ -73,7 +73,7 @@ async function fixture(overrides = {}) {
   const actions = {listJobsForWorkflowRun: 'jobs'};
   const github = {rest: {pulls, issues, actions}, paginate: async method => {
     if (method === 'pulls') return overrides.prs || [pr];
-    if (method === 'jobs') return [{steps: [{name: 'Compare native iOS on one owned simulator', conclusion: overrides.step || 'success'}]}];
+    if (method === 'jobs') return [{name: `${overrides.prefix || ''}Performance / ios / render / ios / off`, status: 'completed', steps: [{name: 'Run paired performance measurement', conclusion: overrides.step || 'success'}]}];
     return overrides.comments || [];
   }};
   try {
@@ -84,6 +84,8 @@ async function fixture(overrides = {}) {
 test('fork PR publishes three sticky reports and checks actual execution', async () => {
   let calls = await fixture();assert.equal(calls.length, 3);
   assert.match(calls[1][1].body, /CoreText \(ios\) · ShapeCache off: PASS/);
+  assert.match(calls[1][1].body, /CoreText \(ios\) · ShapeCache on: UNAVAILABLE/);
+  calls = await fixture({prefix: 'ios / '});assert.match(calls[1][1].body, /CoreText \(ios\) · ShapeCache off: PASS/);
   calls = await fixture({step: 'skipped'});assert.doesNotMatch(calls[1][1].body, /: PASS/);
   assert.match(calls[1][1].body, /NOT MEASURED/);
 });

@@ -7,8 +7,7 @@ const COVERAGE = {
   ios: [['ios', true], ['ios', false], ['skity_coretext', true]],
   android: [['android', true], ['android', false], ['skity', true]],
 };
-const STEPS = {macos: 'Compare CoreText and SkShaper using one engine pair',
-  ios: 'Compare native iOS on one owned simulator', android: 'Compare native Android on the same emulator'};
+const MEASUREMENT_STEP = 'Run paired performance measurement';
 const LABELS = {macos: 'CoreText', ios: 'CoreText', android: 'Java', skity: 'Skity', skity_coretext: 'Skity-CoreText'};
 const PHASES = ['setup', 'layout', 'draw', 'cleanup', 'total'];
 const marker = platform => `<!-- textra-performance-report:${platform} -->`;
@@ -63,12 +62,13 @@ function render(report, platform, pr, run, measured) {
     report.scope === 'cpu-layout-draw' && Array.isArray(report.results) && report.results.length === COVERAGE[platform].length;
   for (const [backend, disabled] of COVERAGE[platform]) {
     const matches = valid ? report.results.filter(r => r.backend === backend && r.cache_disabled === disabled) : [];
-    const result = matches.length === 1 ? matches[0] : null;
+    const attested = measured === true || (measured instanceof Set && measured.has(`${backend}/${disabled ? 'off' : 'on'}`));
+    const result = attested && matches.length === 1 ? matches[0] : null;
     const title = `${LABELS[backend]} (${backend}) · ShapeCache ${disabled ? 'off' : 'on'}`;
     if (!validResult(result, backend, disabled)) { lines.push(`**${title}: UNAVAILABLE / NOT MEASURED**`, ''); continue; }
     lines.push(`<details><summary>${title}: ${result.status.toUpperCase()} (${result.cases.length} cases)</summary>`, '',
       `Device: ${escape(result.identity.device)} · OS: ${escape(result.identity.os)} · arch: ${escape(result.identity.arch)}`,
-      `Decision: ${result.decision_stage}; ${result.rounds} paired rounds; ${result.iterations} iterations/batch.`,
+      `Decision: ${result.decision_stage}; ${result.rounds} paired rounds; ${result.iterations} iterations/batch; schedule: ${escape(result.request_schedule || 'case-paired')}.`,
       result.confirmation?.attempted ? `Initial suspects: ${escape(result.confirmation.initial_regressions?.join(', ') || '—')}; independent confirmation retained in artifacts.` : '', '',
       '| Case / text preview | Layout µs | Draw µs | Cleanup µs | Total µs | Total Δµs | Slower pairs | Result |',
       '|---|---:|---:|---:|---:|---:|---:|---|');
@@ -107,7 +107,12 @@ async function publish({github, context, core, directory}) {
       if (fs.statSync(file).size > 2 * 1024 * 1024) throw new Error('oversized report');
       report = JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch { core.info(`${platform}: report unavailable`); }
-    const measured = jobs.some(j => j.steps?.some(s => s.name === STEPS[platform] && ['success', 'failure'].includes(s.conclusion)));
+    const measured = new Set(COVERAGE[platform].filter(([backend, disabled]) =>
+      jobs.some(j => (j.name === `Performance / ${platform} / render / ${backend} / ${disabled ? 'off' : 'on'}` ||
+        j.name.endsWith(` / Performance / ${platform} / render / ${backend} / ${disabled ? 'off' : 'on'}`)) &&
+        j.status === 'completed' && j.steps?.some(s => s.name === MEASUREMENT_STEP &&
+          ['success', 'failure'].includes(s.conclusion))))
+      .map(([backend, disabled]) => `${backend}/${disabled ? 'off' : 'on'}`));
     const previous = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker(platform)));
     if (previous && newer(previous.body, run)) continue;
     const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});

@@ -123,9 +123,9 @@ they must not be mistaken for a PR comparison.
 ## Platform CQ configuration
 
 Android, macOS and Windows also run an advisory [package size comparison](../size/README.md)
-after performance measurement on PRs. Growth above 10 KiB warns without failing
-CI; unavailable size comparisons are reported separately. The extra builds
-never overlap with paired performance sampling.
+in ordinary build CI on PRs. Growth above 10 KiB warns without failing
+CI; unavailable size comparisons are reported separately. Performance runs in
+a separate workflow and runner; compiler work does not share its measurement runner.
 
 The workflow reuses Lynx develop's existing runner labels and platform setup:
 
@@ -151,22 +151,25 @@ output directories. `--jobs` specifies the **total** Ninja budget (default:
 available CPUs, capped at eight), divided between the two builds. A single-job
 budget falls back to serial compilation. Even if one build fails, both compiler
 workers are joined before cleanup. Packaging, deployment, functional tests and
-performance sampling do not overlap with these compilers. CoreText and Skity
-comparisons are serial; baseline/candidate sampling still alternates within each.
+performance sampling do not overlap with these compilers. The performance workflow exports each platform pair once as a checksummed
+portable artifact. Backend/cache measurements use separate runners, reusing
+that exact pair without recompilation. A/B measurements are serial on the same
+device within each job; different jobs can run concurrently.
 
 macOS `--backend both` writes `config.macos.json`, `config.skity.json`, and
 `results/{macos,skity}/`, all referencing one baseline/candidate executable pair.
 Single-backend CLI invocations retain `config.json` and `results/`.
 
 PRs that touch only demos still run build checks; performance runs for engine,
-backend, benchmark, dependency or workflow changes. Manual dispatch selects a
-platform and runs its paired gate, without rebuilding unrelated demos.
+backend, benchmark, dependency or workflow changes. The independent
+`Lynx Textra Performance` workflow runs without waiting for demos, image
+comparisons or package-size checks. Manual dispatch accepts the baseline SHA.
 
 These are fixed workflow jobs: no `TEXTRA_PERF_RUNNERS` or
 `TEXTRA_PERF_BUILDERS` repository variables or externally installed builders are
 required. `run_platform.py` and the test hosts under `hosts/` are repository-owned.
 PR jobs build the exact PR base/head; manual dispatch accepts a full baseline SHA
-and a platform (or `all`), using the selected workflow ref as the candidate.
+using the selected workflow ref as the candidate.
 
 `run_platform.py` makes two owned worktrees. It overlays the same benchmark and
 host into each and adds an owned root GN group to make the new test target
@@ -312,8 +315,9 @@ from these synthetic detector tests.
 
 The existing cache-disabled shaping gate remains enabled. `--rendering` adds a
 separate CPU bitmap benchmark on the **same pair of executables**. Native and
-Skity measurements run serially on the same device after both builds finish.
-No renderer, compilation or font-loading work overlaps sampling. Rendering uses
+Skity measurements run in separate jobs; each job compares the two versions
+on the same device after both builds finish. No compiler or second benchmark
+runs on that measurement runner. Rendering uses
 8 paired rounds, 20 warmups and 6 batches of 100 iterations; independent
 confirmation uses 16 rounds. The existing shorter shaping-only benchmark keeps
 1,000 iterations per batch. Rendering reports record their own iteration count.
@@ -367,3 +371,30 @@ not depend on successful bot publication.
 The `workflow_run` publisher must exist on the default branch before GitHub can
 run it. Before merge, renderer and publisher tests can run locally, but they do
 not prove a live bot comment was published with repository permissions.
+
+## Independent build and measurement jobs
+
+`performance.yml` has three build jobs and thirteen measurement scopes: four
+cache-off shape scopes and nine layout/draw scopes in the table above. One
+portable baseline/current pair per platform is reused by every scope. Archives
+record file checksums, full source revisions, architecture, current case digest
+and benchmark digest; a mismatch fails before sampling. macOS Skity load paths
+are relocated with the bundle. Only font LFS assets are fetched for build jobs;
+an unresolved LFS pointer is rejected before packaging.
+
+Mobile hosts accept one request envelope per version and round, then stream one
+response per text. With 33 cases and eight paired rounds this reduces foreground
+commands from 528 to 16. The native timed operation, warmups, batches, iterations,
+thresholds and independent confirmation are unchanged. Each case retains its
+request ID, identity and output checks and its own timeout. Missing responses
+fail the scope. Cases rotate each round, both versions receive the same order,
+and the version order alternates. This changes mobile scheduling from per-case
+A/B interleaving to whole-round A/B interleaving; A/A calibration must check
+noise before interpreting new timing deltas. macOS retains per-case pairing.
+
+Small `performance-shard-*` artifacts contain final reports; `performance-evidence-*`
+retain raw samples, request/response logs and independent confirmation. Build
+artifacts retain the exact measured binaries/apps. Aggregation never treats a
+missing scope as a pass. The PR bot additionally checks the specific completed
+backend/cache job and measurement step against GitHub's job API, so one measured
+backend cannot validate a skipped sibling.

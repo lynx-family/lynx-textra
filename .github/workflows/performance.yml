@@ -1,0 +1,107 @@
+name: Lynx Textra Performance
+permissions:
+  contents: read
+'on':
+  pull_request:
+    branches:
+    - main
+    paths:
+    - public/**
+    - src/**
+    - platform/**
+    - test/perf/**
+    - patches/**
+    - .github/actions/**
+    - .github/workflows/**
+    - tools/ci/performance_comment.cjs
+    - DEPS
+    - BUILD.gn
+    - config.gni
+    - .gn
+    - .habitat
+    - hab.ci/**
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: Full baseline commit SHA
+        required: true
+        type: string
+concurrency:
+  group: textra-performance-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+env:
+  BASELINE: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+  CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+jobs:
+  protocol:
+    runs-on: lynx-ubuntu-22.04-medium
+    timeout-minutes: 10
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ env.CANDIDATE }}
+    - name: Test measurement contracts
+      run: |-
+        python3 -m unittest discover -s test/perf -p 'test_*.py'
+        node --test test/perf/test_comment.cjs
+  platform:
+    name: ${{ matrix.platform }}
+    needs: protocol
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: macos
+          runner: lynx-darwin-15.6.1-medium
+          scopes: '[{"backend": "macos", "mode": "shape", "cache": "off"}, {"backend": "macos", "mode": "render", "cache":
+            "off"}, {"backend": "macos", "mode": "render", "cache": "on"}, {"backend": "skity", "mode": "shape", "cache":
+            "off"}, {"backend": "skity", "mode": "render", "cache": "off"}]'
+        - platform: ios
+          runner: lynx-darwin-15.6.1-medium
+          scopes: '[{"backend": "ios", "mode": "shape", "cache": "off"}, {"backend": "ios", "mode": "render", "cache": "off"},
+            {"backend": "ios", "mode": "render", "cache": "on"}, {"backend": "skity_coretext", "mode": "render", "cache":
+            "off"}]'
+        - platform: android
+          runner: lynx-ubuntu-22.04-physical-medium
+          scopes: '[{"backend": "android", "mode": "shape", "cache": "off"}, {"backend": "android", "mode": "render", "cache":
+            "off"}, {"backend": "android", "mode": "render", "cache": "on"}, {"backend": "skity", "mode": "render", "cache":
+            "off"}]'
+    uses: ./.github/workflows/performance-platform.yml
+    with:
+      platform: ${{ matrix.platform }}
+      runner: ${{ matrix.runner }}
+      baseline: ${{ github.event.pull_request.base.sha || inputs.baseline }}
+      candidate: ${{ github.event.pull_request.head.sha || github.sha }}
+      scopes: ${{ matrix.scopes }}
+  report:
+    name: Collect performance reports
+    if: always() && !cancelled()
+    needs: platform
+    runs-on: lynx-ubuntu-22.04-medium
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ env.CANDIDATE }}
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      continue-on-error: true
+      with:
+        pattern: performance-shard-*
+        path: ${{ runner.temp }}/shards
+    - name: Collect all backend results
+      run: python3 test/perf/aggregate.py --root "$RUNNER_TEMP/shards" --baseline "$BASELINE" --candidate "$CANDIDATE" --output
+        "$RUNNER_TEMP/reports"
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: performance-report-macos
+        path: ${{ runner.temp }}/reports/macos/report.json
+        retention-days: 14
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: performance-report-ios
+        path: ${{ runner.temp }}/reports/ios/report.json
+        retention-days: 14
+    - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      with:
+        name: performance-report-android
+        path: ${{ runner.temp }}/reports/android/report.json
+        retention-days: 14
