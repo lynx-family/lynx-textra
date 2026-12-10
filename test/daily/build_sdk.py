@@ -11,6 +11,10 @@ import subprocess
 import sys
 import tarfile
 
+TOOLS = Path(__file__).resolve().parents[2] / "tools/ios_tools"
+sys.path.insert(0, str(TOOLS))
+from build_release_sdk import build_sdk
+
 ROOT = Path(os.environ.get("TEXTRA_SOURCE_ROOT", Path(__file__).resolve().parents[2]))
 
 
@@ -94,78 +98,13 @@ def build(target, source_sha, version, output):
             ]
         )
         run(["codesign", "--force", "--sign", "-", sdk / "lib/liblynxtextra.dylib"])
-    elif target == "android":
-        env = dict(os.environ)
-        java = env.get("JAVA_HOME_11_X64")
-        if not java:
-            raise ValueError(
-                "JDK 11 is required for the existing Android Gradle plugin"
-            )
-        env.update(JAVA_HOME=java, PATH=java + "/bin:" + env["PATH"])
-        project = ROOT / "platform/android"
-        (project / "local.properties").write_text(
-            "sdk.dir=" + os.environ["ANDROID_HOME"] + "\n"
-        )
-        run(["./gradlew", "assembleRelease", "--no-daemon"], cwd=project, env=env)
-        shutil.copyfile(
-            project / "lynxtextra/build/outputs/aar/lynxtextra-release.aar",
-            sdk / "lynxtextra.aar",
-        )
-    elif target == "ios":
-        project = ROOT / "demos/darwin/ios/TextlayoutDemo"
-        run(["bash", "bundle_install.sh"], cwd=project)
-        for kind, destination in [
-            ("device", "generic/platform=iOS"),
-            ("simulator", "generic/platform=iOS Simulator"),
-        ]:
-            run(
-                [
-                    "xcodebuild",
-                    "archive",
-                    "-workspace",
-                    "TextlayoutDemo.xcworkspace",
-                    "-scheme",
-                    "LynxTextra",
-                    "-configuration",
-                    "Release",
-                    "-archivePath",
-                    output / (kind + ".xcarchive"),
-                    "-destination",
-                    destination,
-                    "SKIP_INSTALL=NO",
-                    "BUILD_LIBRARIES_FOR_DISTRIBUTION=YES",
-                    "IPHONEOS_DEPLOYMENT_TARGET=12.0",
-                    "ONLY_ACTIVE_ARCH=NO",
-                    "CODE_SIGNING_ALLOWED=NO",
-                ],
-                cwd=project,
-            )
-        run(
-            [
-                "xcodebuild",
-                "-create-xcframework",
-                "-framework",
-                output
-                / "device.xcarchive/Products/Library/Frameworks/LynxTextra.framework",
-                "-framework",
-                output
-                / "simulator.xcarchive/Products/Library/Frameworks/LynxTextra.framework",
-                "-output",
-                sdk / "LynxTextra.xcframework",
-            ]
-        )
     else:
-        module = ROOT / "platform/harmony/lynxtextra"
-        shutil.copyfile(ROOT / "LICENSE", module / "LICENSE")
-        # Version editing and HAR assembly are local operations. Never ohpm publish.
-        run(["ohpm", "version", version], cwd=module)
-        project = ROOT / "demos/harmony/lynxtextra_demo"
-        run(["ohpm", "install"], cwd=project)
-        run([sys.executable, "publish.py", "--modules", "lynxtextra"], cwd=project)
-        shutil.copyfile(
-            module / "build/default/outputs/default/lynxtextra.har",
-            sdk / "lynxtextra.har",
-        )
+        package_name = {
+            "android": "lynxtextra.aar",
+            "ios": "LynxTextra.xcframework",
+            "harmony": "lynxtextra.har",
+        }[target]
+        build_sdk(target, ROOT, sdk / package_name, version)
     (sdk / "sdk.json").write_text(
         json.dumps(
             dict(
@@ -203,7 +142,7 @@ def main():
     build(
         args.platform,
         args.source_sha,
-        args.tag.removeprefix("v"),
+        args.tag.removeprefix("v") + "-SNAPSHOT",
         args.output.resolve(),
     )
 
