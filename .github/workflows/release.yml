@@ -17,6 +17,7 @@ name: Build and Release SDK
         options:
         - ios
         - android
+        - macos
         - all
       validation:
         description: Create a non-latest test prerelease and validate the iOS binary package
@@ -279,6 +280,60 @@ jobs:
           ${{ runner.temp }}/textra-ios-consumer
           ${{ runner.temp }}/textra-ios-specs-consumer
         if-no-files-found: ignore
+  github-macos-release:
+    name: Build macOS SDK for GitHub Release
+    needs: resolve-release
+    if: github.event_name == 'release' || inputs.platform == 'all' || inputs.platform == 'macos'
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
+      PACKAGE_PLATFORM: ${{ needs.resolve-release.outputs.channel == 'prerelease' && 'macos-snapshot' || 'macos' }}
+      RELEASE_VERSION: ${{ needs.resolve-release.outputs.registry_version }}
+      SOURCE_SHA: ${{ needs.resolve-release.outputs.checkout_ref }}
+      TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - name: Check out release tooling
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        persist-credentials: false
+    - name: Preserve release tooling before SDK checkout
+      run: |
+        RELEASE_TOOLS="$RUNNER_TEMP/textra-release-tools"
+        cp -R tools/ios_tools "$RELEASE_TOOLS"
+        echo "RELEASE_TOOLS=$RELEASE_TOOLS" >> "$GITHUB_ENV"
+    - name: Restore verified release package
+      run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
+        "$PACKAGE_PLATFORM" --source-sha "$SOURCE_SHA" --directory out/macos-release ${{ inputs.publish_only && '--require-existing' || '' }}
+      id: package
+    - name: Check out exact SDK source
+      if: steps.package.outputs.restored != 'true'
+      uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ env.SOURCE_SHA }}
+        persist-credentials: false
+    - name: Install Common Dependencies
+      if: steps.package.outputs.restored != 'true'
+      uses: ./.github/actions/common-deps
+      with:
+        cache-backend: github
+    - name: Build universal macOS SDK
+      if: steps.package.outputs.restored != 'true'
+      run: |
+        set -eo pipefail
+        source tools/envsetup.sh
+        python3 "$RELEASE_TOOLS/package_release_sdk.py" --platform macos \
+          --source-sha "$SOURCE_SHA" --version "$RELEASE_VERSION" --output out/macos-sdk
+        mkdir -p out/macos-release
+        mv out/macos-sdk/sdk-macos.tar.gz "out/macos-release/lynxtextra-macos-${TAG_NAME}.tar.gz"
+    - name: Upload immutable package and completion manifest
+      if: steps.package.outputs.restored != 'true'
+      run: python3 "$RELEASE_TOOLS/release_assets.py" upload --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
+        "$PACKAGE_PLATFORM" --source-sha "$SOURCE_SHA" --directory out/macos-release
   publish-android:
     needs:
     - resolve-release

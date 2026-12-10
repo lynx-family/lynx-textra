@@ -25,6 +25,9 @@ Daily keeps the date/SHA GitHub tag and records the `-SNAPSHOT` package version
 in `sdk.json` and the Harmony HAR descriptor. macOS builds its universal dylib
 in the Daily job.
 
+The macOS build and archive assembly are shared with the regular Release and
+prerelease workflows through `tools/ios_tools/package_release_sdk.py`.
+
 All SDK archives contain public headers, license and `sdk.json` identifying the
 source. Runtime platforms also upload `performance-<platform>.tar.gz`, containing
 an SDK-linked test host, text manifest, font licenses and checksummed metadata.

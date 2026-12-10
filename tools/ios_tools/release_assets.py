@@ -24,6 +24,8 @@ def asset_names(platform, tag):
     if not match:
         raise ValueError("Invalid release tag")
     version = match.group(1)
+    if platform in ("macos", "macos-snapshot"):
+        return [f"lynxtextra-macos-{tag}.tar.gz"]
     if platform in ("ios", "ios-snapshot"):
         return [f"LynxTextra-{tag}.xcframework.zip", "LynxTextra.podspec",
                 "LynxTextra.podspec.json"]
@@ -78,7 +80,7 @@ def verify_android(directory, tag):
                 raise ValueError("Maven POM does not match package " + field)
 
 
-def verify_package(platform, tag, directory):
+def verify_package(platform, tag, source_sha, directory):
     for name in asset_names(platform, tag):
         if not (directory / name).is_file() or not (directory / name).stat().st_size:
             raise ValueError("Missing or empty release asset: " + name)
@@ -94,6 +96,26 @@ def verify_package(platform, tag, directory):
                 info = json.load(descriptor)
         if info.get("name") != "@lynx/lynxtextra" or info.get("version") != expected:
             raise ValueError("Harmony snapshot package identity mismatch")
+    elif platform in ("macos", "macos-snapshot"):
+        version = release_utils.VERSION_RE.fullmatch(tag).group(1)
+        if platform == "macos-snapshot":
+            version += "-SNAPSHOT"
+        with tarfile.open(directory / asset_names(platform, tag)[0], "r:gz") as archive:
+            metadata = archive.getmember("sdk.json")
+            library = archive.getmember("lib/liblynxtextra.dylib")
+            license_file = archive.getmember("LICENSE")
+            headers = any(entry.isfile() and entry.size and entry.name.startswith("public/textra/")
+                          and entry.name.endswith(".h") for entry in archive.getmembers())
+            if (not headers or metadata.size > 1024 * 1024
+                    or not all(entry.isfile() and entry.size
+                               for entry in (metadata, library, license_file))):
+                raise ValueError("Incomplete macOS SDK archive")
+            with archive.extractfile(metadata) as descriptor:
+                info = json.load(descriptor)
+        if (info.get("schema") != 1 or info.get("platform") != "macos"
+                or info.get("source_sha") != source_sha or info.get("version") != version
+                or info.get("publish_registries") is not False):
+            raise ValueError("macOS SDK metadata does not match the source or package channel")
     elif platform in ("ios", "ios-snapshot"):
         version = release_utils.VERSION_RE.fullmatch(tag).group(1)
         if platform == "ios-snapshot":
@@ -105,7 +127,7 @@ def verify_package(platform, tag, directory):
 
 
 def package_manifest(repository, platform, tag, source_sha, directory):
-    verify_package(platform, tag, directory)
+    verify_package(platform, tag, source_sha, directory)
     return {
         "schema": 1, "repository": repository, "platform": platform,
         "tag": tag, "source_sha": source_sha,
@@ -164,7 +186,7 @@ def main():
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--platform", choices=["android", "android-snapshot", "ios", "ios-snapshot",
-                                               "harmony", "harmony-snapshot"])
+                                               "harmony", "harmony-snapshot", "macos", "macos-snapshot"])
     parser.add_argument("--source-sha")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--require-existing", action="store_true")

@@ -22,12 +22,13 @@ jobs download and verify those packages; they contain no SDK compilation steps.
 | --- | --- | --- |
 | Android | `lynxtextra-<tag>.aar`, plus a signed Maven ZIP for regular releases | Sonatype Snapshots or Maven Central |
 | iOS | `LynxTextra-<tag>.xcframework.zip` and both Podspec formats with the channel's version | `lynx-family/Specs` |
+| macOS | `lynxtextra-macos-<tag>.tar.gz` with a universal dylib, public headers, license and `sdk.json` | GitHub Release only |
 | Harmony | One HAR with the channel's version, plus a changelog asset for regular releases | OHPM |
 
 Each platform also uploads `textra-<platform>-<tag>.manifest.json`, containing its
 repository, tag, exact source commit, file sizes and SHA256 hashes. The manifest
 is uploaded last as the package completion marker. Prereleases use
-`android-snapshot`, `ios-snapshot`, and `harmony-snapshot` in the manifest name. Uploads never replace assets:
+`android-snapshot`, `ios-snapshot`, `harmony-snapshot`, and `macos-snapshot` in the manifest name. Uploads never replace assets:
 existing files must have identical bytes. Restore verifies the manifest, current
 tag commit and all files in an isolated directory before making them available
 to a publisher. An optional leading `v` is retained in the tag and removed from
@@ -52,8 +53,20 @@ SDK sources are checked out at the resolved tag commit. Tooling is preserved
 from the workflow commit before that checkout, so manual runs do not silently
 switch to older publication helpers from the SDK tag.
 
-Daily uses the same AAR, XCFramework and HAR build entry point. Its packages
-are stored as GitHub assets for benchmarking.
+## Shared packaging tools
+
+| Tool | Used by | Responsibility |
+| --- | --- | --- |
+| `tools/ios_tools/build_release_sdk.py` | Regular Release, prerelease, Daily | Build the Android AAR, iOS XCFramework and Harmony HAR from a prepared checkout |
+| `tools/ios_tools/package_release_sdk.py` | Regular Release, prerelease, Daily | Build the macOS arm64/x86_64 universal dylib and assemble the SDK archive. Also wraps mobile SDKs in archives for Daily |
+| `tools/ios_tools/release_utils.py` | Regular Release, prerelease, Daily | Share GitHub asset access and checksums. Regular Release and prerelease also use it to validate the tag and channel |
+| `tools/ios_tools/release_assets.py` | Regular Release, prerelease | Verify and restore per-platform packages for a tag, including macOS |
+| `tools/daily_release.py` | Daily | Track current and previous Daily builds and verify SDK and performance-host archives |
+
+Ordinary release events include macOS. Both release channels upload the macOS
+archive only to GitHub. The archive records the tag version for regular releases
+and the Snapshot version for prereleases. Daily uses the same archive format
+and additionally stores the linked performance hosts for comparison.
 
 ## Start a regular release
 
@@ -68,7 +81,7 @@ to avoid double publication. Per-tag concurrency serializes runs.
 If needed, retry from Actions using an existing Release tag:
 
 ```sh
-# Android and iOS: strictly reuse existing packages.
+# Android, iOS, and macOS: strictly reuse existing packages.
 gh workflow run release.yml --ref main \
   -f tag=1.2.3 -f platform=all -f release_channel=stable -f publish_only=true
 
@@ -77,7 +90,7 @@ gh workflow run harmony_release.yaml --ref main \
   -f tag=1.2.3 -f release_channel=stable -f publish_only=true
 ```
 
-`release.yml` accepts `ios` (default), `android`, and `all` (Android and iOS).
+`release.yml` accepts `ios` (default), `android`, `macos`, and `all` (Android, iOS, and macOS).
 Harmony has its own workflow. `publish_only=true` fails if the verified package
 is absent; it never falls back to compilation. Normal runs build only when no
 package or partial package exists for that platform. A missing manifest, missing
