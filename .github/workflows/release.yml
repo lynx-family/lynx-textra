@@ -26,6 +26,10 @@ name: Build and Release SDK
         description: Use existing verified GitHub packages only; fail instead of compiling missing packages
         type: boolean
         default: false
+      recover_android_aar_sha256:
+        description: SHA-256 of the existing standalone AAR when completing an interrupted prerelease upload
+        required: false
+        type: string
 concurrency:
   group: textra-release-${{ github.event.release.tag_name || inputs.tag }}${{ github.event_name == 'release' && github.event.action == 'published' && !github.event.release.prerelease && '-ignored' || '' }}
   cancel-in-progress: false
@@ -76,6 +80,12 @@ jobs:
       env:
         RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
       run: python3 tools/ios_tools/release_utils.py resolve --tag "$RELEASE_TAG"
+    - name: Check Android package recovery inputs
+      if: inputs.recover_android_aar_sha256
+      env:
+        PLATFORM: ${{ inputs.platform }}
+        PUBLISH_ONLY: ${{ inputs.publish_only }}
+      run: test "$PLATFORM" = android && test "$PUBLISH_ONLY" = false
     - name: Resolve package registry publication policy
       id: policy
       env:
@@ -113,6 +123,7 @@ jobs:
       run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
         android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release ${{ inputs.publish_only
         && '--require-existing' || '' }}
+      if: ${{ !inputs.recover_android_aar_sha256 }}
       id: package
     - name: Check out exact SDK source
       if: steps.package.outputs.restored != 'true'
@@ -130,6 +141,15 @@ jobs:
     - name: Install Common Dependencies
       uses: ./.github/actions/common-deps
       if: steps.package.outputs.restored != 'true'
+    - name: Recover the uploaded AAR
+      if: inputs.recover_android_aar_sha256
+      env:
+        EXPECTED_AAR_SHA256: ${{ inputs.recover_android_aar_sha256 }}
+      run: |
+        python3 "$RELEASE_TOOLS/release_assets.py" recover-android-aar \
+          --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform android \
+          --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" \
+          --directory platform/android/lynxtextra/build/outputs/aar --expected-sha256 "$EXPECTED_AAR_SHA256"
     - name: Build AAR with Gradle
       run: |
         source tools/envsetup.sh
@@ -137,7 +157,7 @@ jobs:
         echo $ANDROID_HOME
         ./gradlew assembleRelease
         popd
-      if: steps.package.outputs.restored != 'true'
+      if: steps.package.outputs.restored != 'true' && !inputs.recover_android_aar_sha256
     - name: Prepare signed Maven publication bundle
       if: steps.package.outputs.restored != 'true'
       run: |

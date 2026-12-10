@@ -134,6 +134,25 @@ def upload(repository, platform, tag, source_sha, directory):
         release_utils.upload_asset(repository, tag, directory / name)
 
 
+def recover_android_aar(repository, tag, source_sha, directory, expected_sha256):
+    data = release_utils.release(repository, tag)
+    require_source(repository, tag, source_sha)
+    aar, bundle = asset_names("android", tag)
+    expected = {aar, bundle, manifest_name("android", tag)}
+    present = {asset["name"] for asset in data["assets"]} & expected
+    if data.get("isPrerelease") is not True or present != {aar}:
+        raise ValueError("Android recovery requires a prerelease with only the standalone AAR")
+    with tempfile.TemporaryDirectory(prefix="textra-android-recovery-") as temporary:
+        staging = Path(temporary)
+        release_utils.download(repository, tag, aar, staging)
+        archive = staging / aar
+        if release_utils.sha256(archive) != expected_sha256:
+            raise ValueError("Release AAR does not match the requested recovery checksum")
+        directory.mkdir(parents=True, exist_ok=True)
+        with (directory / "lynxtextra-release.aar").open("xb") as output, archive.open("rb") as source:
+            shutil.copyfileobj(source, output)
+
+
 def require_stable(repository, tag):
     if release_utils.publication_policy(repository, tag)["publish_registries"] != "true":
         raise ValueError("Registry publication requires a regular GitHub Release")
@@ -141,13 +160,14 @@ def require_stable(repository, tag):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["restore", "upload", "require-stable"])
+    parser.add_argument("command", choices=["restore", "upload", "recover-android-aar", "require-stable"])
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
     parser.add_argument("--platform", choices=["android", "ios", "harmony"])
     parser.add_argument("--source-sha")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--require-existing", action="store_true")
+    parser.add_argument("--expected-sha256")
     args = parser.parse_args()
     if args.command == "require-stable":
         require_stable(args.repository, args.tag)
@@ -156,6 +176,12 @@ def main():
         parser.error("Package operations require platform, source-sha and directory")
     arguments = (args.repository, args.platform, args.tag, args.source_sha,
                  args.directory)
+    if args.command == "recover-android-aar":
+        if args.platform != "android" or not args.expected_sha256:
+            parser.error("Android AAR recovery requires --expected-sha256")
+        recover_android_aar(args.repository, args.tag, args.source_sha,
+                            args.directory, args.expected_sha256)
+        return
     if args.command == "upload":
         upload(*arguments)
         return

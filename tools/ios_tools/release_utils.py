@@ -186,7 +186,7 @@ def publication_policy(repository, tag):
 def download(repository, tag, filename, directory):
     subprocess.run(
         ["gh", "release", "download", tag, "--repo", repository,
-         "--pattern", filename, "--dir", str(directory), "--clobber"], check=True
+         "--pattern", filename, "--dir", str(directory)], check=True
     )
 
 
