@@ -282,9 +282,10 @@ class ReleasePlanTest(unittest.TestCase):
 
 
 class PublicationPolicyTest(unittest.TestCase):
-    def test_release_flag_controls_policy_independently_of_version_name(self):
-        for tag in ["1.2.3", "v1.2.3-rc.1"]:
-            for prerelease in [True, False]:
+    def test_allowed_versions_use_the_expected_registry_channel(self):
+        for tag in ["1.2.3", "v1.2.3", "v1.2.3-rc.1"]:
+            channels = [True] if tag.endswith("-rc.1") else [True, False]
+            for prerelease in channels:
                 with self.subTest(tag=tag, prerelease=prerelease):
                     data = {"tag_name": tag, "draft": False,
                             "prerelease": prerelease, "assets": []}
@@ -297,6 +298,14 @@ class PublicationPolicyTest(unittest.TestCase):
                                 "registry_version": tag.lstrip("v") + ("-SNAPSHOT" if prerelease else ""),
                             })
                         api.assert_called_once_with("owner/repo", "releases/tags/" + tag)
+
+    def test_regular_release_rejects_version_suffixes(self):
+        for tag in ["v1.2.3-rc.1", "1.2.3-alpha.1", "1.2.3-4"]:
+            data = {"tag_name": tag, "draft": False, "prerelease": False}
+            with self.subTest(tag=tag), mock.patch.object(
+                    release_utils, "github_api", return_value=data):
+                with self.assertRaisesRegex(ValueError, r"format a\.b\.c"):
+                    release_utils.publication_policy("owner/repo", tag, "stable")
 
     def test_channel_mismatch_and_daily_tag_are_rejected(self):
         with mock.patch.object(release_utils, "release", return_value={"prerelease": False}) as release:

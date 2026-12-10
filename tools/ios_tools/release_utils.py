@@ -21,9 +21,9 @@ from urllib.request import Request, urlopen
 import zipfile
 
 
+STABLE_VERSION_PATTERN = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 VERSION_RE = re.compile(
-    r"v?((?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
-    r"(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\Z"
+    rf"v?({STABLE_VERSION_PATTERN}(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?)\Z"
 )
 REPOSITORY_RE = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+\Z")
 # A 0.0.0 prerelease is below CocoaPods' default external dependency floor (>= 0).
@@ -204,6 +204,8 @@ def publication_policy(repository, tag, expected_channel=None):
     if expected_channel and channel != expected_channel:
         raise ValueError("GitHub Release channel does not match " + expected_channel)
     if not prerelease:
+        if not re.fullmatch(STABLE_VERSION_PATTERN, version):
+            raise ValueError("Regular Release versions must have the format a.b.c without a suffix")
         names = {asset["name"] for asset in data.get("assets", [])}
         snapshot_assets = {
             f"textra-{platform}-snapshot-{tag}.manifest.json"
