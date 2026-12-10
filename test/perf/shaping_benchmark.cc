@@ -264,6 +264,8 @@ int RunShapingBenchmark(const std::string& input,
   }
   const auto glyphs = first->GlyphCount();
   first.reset();
+  const auto shaping_signature = signature;
+  uint64_t geometry = 0, pixels = 0;
   std::unique_ptr<RenderingBenchmark> renderer;
   if (rendering) {
     if (!request["case"].HasMember("text") ||
@@ -272,7 +274,6 @@ int RunShapingBenchmark(const std::string& input,
     renderer = std::make_unique<RenderingBenchmark>(
         &fonts, backend, request["case"]["text"].GetString(),
         request["case"]["rtl"].GetBool(), request["cache_disabled"].GetBool());
-    uint64_t geometry = 0, pixels = 0;
     if (!renderer->Signature(&geometry, &pixels)) return 5;
     signature = Mix(Mix(signature, geometry), pixels);
   }
@@ -341,6 +342,11 @@ int RunShapingBenchmark(const std::string& input,
   out.Key("missing");
   out.Uint(missing);
   String(&out, "signature", std::to_string(signature));
+  String(&out, "shaping_signature", std::to_string(shaping_signature));
+  if (renderer) {
+    String(&out, "geometry_signature", std::to_string(geometry));
+    String(&out, "pixel_signature", std::to_string(pixels));
+  }
   out.EndObject();
   out.Key("batches");
   out.StartArray();

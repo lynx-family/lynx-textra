@@ -36,6 +36,36 @@ class PlatformTest(unittest.TestCase):
                 self.assertEqual([], run_platform.mobile_skity(root, root/'out', 'ios', None))
                 fetch.assert_not_called()
 
+    def test_android_uses_pinned_cbdt_emoji_instead_of_colrv1(self):
+        import zipfile
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            names = ['Inter/Inter-VariableFont_opsz,wght.ttf',
+                     'Noto_Sans_SC/NotoSansSC-VariableFont_wght.ttf',
+                     'Noto_Kufi_Arabic/NotoKufiArabic-VariableFont_wght.ttf',
+                     'Noto_Sans_Thai/NotoSansThai-VariableFont_wdth,wght.ttf',
+                     'Noto_Sans_Hebrew/NotoSansHebrew-VariableFont_wdth,wght.ttf']
+            for name in names:
+                font = root/'fonts'/name
+                font.parent.mkdir(parents=True, exist_ok=True)
+                font.write_bytes(b'OTTO')
+            emoji = root/'NotoColorEmoji-CBDT.ttf';emoji.write_bytes(b'OTTO')
+            sdk = root/'third_party/skity_release/android/fixed.aar'
+            sdk.parent.mkdir(parents=True)
+            with zipfile.ZipFile(sdk, 'w') as archive:
+                archive.writestr('jni/arm64-v8a/libskity.so', b'library')
+            lock = root/'hab.ci/skity.json';lock.parent.mkdir()
+            lock.write_text(json.dumps(dict(artifacts=dict(android=dict(
+                filename=sdk.name, sha256=hashlib.sha256(sdk.read_bytes()).hexdigest())))))
+            output = root/'out';output.mkdir()
+            def fetch(directory, manifest=None):
+                return [emoji] if manifest else []
+            with mock.patch('run_platform.fetch', side_effect=fetch), mock.patch.dict('os.environ'):
+                fonts = run_platform.mobile_skity(root, output, 'android', 'arm64-v8a')
+            self.assertEqual(6, len(fonts))
+            self.assertEqual(emoji, fonts[4])
+            self.assertFalse(any(f.name == 'NotoColorEmoji-Regular.ttf' for f in fonts))
+
     def test_windows_ci_dependency_profile_preserves_every_used_pin(self):
         source = Path(__file__).resolve().parents[2]
         with mock.patch('os.getcwd',return_value=str(source)), \

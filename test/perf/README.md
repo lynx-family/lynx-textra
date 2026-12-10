@@ -398,3 +398,20 @@ artifacts retain the exact measured binaries/apps. Aggregation never treats a
 missing scope as a pass. The PR bot additionally checks the specific completed
 backend/cache job and measurement step against GitHub's job API, so one measured
 backend cannot validate a skipped sibling.
+
+## Runner and color-font compatibility
+
+Apple jobs use the runner's existing Python (3.9 or newer), avoiding the
+privileged framework/symlink installation performed by setup-python on these
+self-hosted machines. Linux jobs explicitly provision Python; the protocol
+job also provisions Node.js for report tests.
+
+Android Skity uses the pinned CBDT/CBLC Noto Color Emoji in
+`fonts.android-emoji.lock.json`. The released Skity SDK produces unstable
+COLRv1 emoji bitmap pixels on Android even when shaping and line geometry are
+stable. The benchmark retains the emoji/RTL-emoji texts and exact pixel
+comparison using the compatible color font; it does not validate COLRv1
+rendering. This is a benchmark font change, not a production renderer fix.
+Shaping, geometry and pixel signatures are recorded separately alongside the
+combined signature to distinguish these failures. Historical results using
+the previous font must not be compared directly to this benchmark version.
