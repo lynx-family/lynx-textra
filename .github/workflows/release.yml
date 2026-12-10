@@ -262,6 +262,7 @@ jobs:
       run: |
         python3 "$RELEASE_TOOLS/verify_binary_pod.py" \
           --spec out/ios-release/LynxTextra.podspec.json \
+          --archive "out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" \
           --gemfile "$BUNDLE_GEMFILE" \
           --deployment-target "$IOS_DEPLOYMENT_TARGET" \
           --output-dir "$RUNNER_TEMP/textra-ios-consumer"
@@ -378,6 +379,7 @@ jobs:
       env:
         CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
         CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
+        PORTAL_API_TOKEN: ${{ secrets.PORTAL_API_TOKEN }}
       run: |
         set -euo pipefail
         python3 tools/ios_tools/release_utils.py publication-policy --repository "$GITHUB_REPOSITORY" \

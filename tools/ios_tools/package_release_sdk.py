@@ -23,6 +23,14 @@ def build_archive(source, target, source_sha, version, output):
     shutil.copytree(source / "public", sdk / "public")
     shutil.copyfile(source / "LICENSE", sdk / "LICENSE")
     if target == "macos":
+        warning_flags = " -Wno-error=shorten-64-to-32"
+        probe = subprocess.run(
+            ["xcrun", "clang++", "-Werror=unknown-warning-option",
+             "-Wno-error=nontrivial-memcall", "-fsyntax-only", "-x", "c++", "-"],
+            input="", text=True, capture_output=True,
+        )
+        if probe.returncode == 0:
+            warning_flags += " -Wno-error=nontrivial-memcall"
         for cpu in ("arm64", "x64"):
             build = output / cpu
             flags = " ".join(
@@ -50,8 +58,7 @@ def build_archive(source, target, source_sha, version, output):
                 ninja.write_text(
                     "\n".join(
                         (
-                            line
-                            + " -Wno-error=shorten-64-to-32 -Wno-error=nontrivial-memcall"
+                            line + warning_flags
                             if line.startswith("cflags_cc = ")
                             else line
                         )
