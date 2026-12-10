@@ -68,6 +68,8 @@ class ReleasePackageTest(unittest.TestCase):
             self.make_xcframework("1.2.3-SNAPSHOT" if platform == "ios-snapshot" else "1.2.3")
         elif platform == "harmony-snapshot":
             self.make_harmony_snapshot("1.2.3-SNAPSHOT")
+        elif platform in ("macos", "macos-snapshot"):
+            self.make_macos_package("1.2.3-SNAPSHOT" if platform == "macos-snapshot" else "1.2.3")
 
     def make_maven_bundle(self, version="1.2.3", aar=b"package content"):
         prefix = "org/lynxsdk/lynx/lynxtextra/1.2.3/lynxtextra-1.2.3"
@@ -117,6 +119,29 @@ class ReleasePackageTest(unittest.TestCase):
             entry.size = len(descriptor)
             archive.addfile(entry, io.BytesIO(descriptor))
 
+    def make_macos_package(self, version):
+        name, = release_assets.asset_names("macos", self.tag)
+        metadata = {"schema": 1, "platform": "macos", "version": version,
+                    "source_sha": self.sha, "publish_registries": False}
+        with tarfile.open(self.build / name, "w:gz") as archive:
+            for path, content in {
+                "sdk.json": json.dumps(metadata).encode(),
+                "lib/liblynxtextra.dylib": b"library",
+                "public/textra/capi/textra.h": b"header",
+                "LICENSE": b"license",
+            }.items():
+                entry = tarfile.TarInfo(path)
+                entry.size = len(content)
+                archive.addfile(entry, io.BytesIO(content))
+
+    def test_macos_archive_must_match_its_channel(self):
+        self.make_macos_package("1.2.3")
+        with self.assertRaisesRegex(ValueError, "metadata does not match"):
+            self.upload("macos-snapshot")
+        self.make_macos_package("1.2.3-SNAPSHOT")
+        with self.assertRaisesRegex(ValueError, "metadata does not match"):
+            self.upload("macos")
+
     def test_ios_podspec_must_match_its_channel(self):
         self.make_package("ios")
         with self.assertRaisesRegex(ValueError, "Podspec version"):
@@ -131,8 +156,8 @@ class ReleasePackageTest(unittest.TestCase):
             self.upload("harmony-snapshot")
 
     def test_retries_restore_identical_assets_for_each_channel(self):
-        for platform in ("android", "ios", "harmony",
-                         "android-snapshot", "ios-snapshot", "harmony-snapshot"):
+        for platform in ("android", "ios", "harmony", "macos",
+                         "android-snapshot", "ios-snapshot", "harmony-snapshot", "macos-snapshot"):
             with self.subTest(platform=platform):
                 self.remote.clear()
                 self.uploads.clear()
@@ -149,7 +174,7 @@ class ReleasePackageTest(unittest.TestCase):
 
     def test_switch_to_regular_release_is_rejected_for_snapshot_assets(self):
         self.prerelease = False
-        for platform in ("android-snapshot", "ios-snapshot", "harmony-snapshot"):
+        for platform in ("android-snapshot", "ios-snapshot", "harmony-snapshot", "macos-snapshot"):
             with self.subTest(platform=platform):
                 marker = release_assets.manifest_name(platform, self.tag)
                 self.remote = {marker: b"manifest"}

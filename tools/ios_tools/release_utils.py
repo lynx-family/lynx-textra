@@ -209,7 +209,7 @@ def publication_policy(repository, tag, expected_channel=None):
         names = {asset["name"] for asset in data.get("assets", [])}
         snapshot_assets = {
             f"textra-{platform}-snapshot-{tag}.manifest.json"
-            for platform in ("android", "ios", "harmony")
+            for platform in ("android", "ios", "harmony", "macos")
         }
         snapshot_assets.add(f"lynxtextra-harmony-{version}-SNAPSHOT.har")
         if names & snapshot_assets:
