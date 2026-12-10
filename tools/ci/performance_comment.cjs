@@ -9,7 +9,8 @@ const JOBS = {macos: 'macOS / Build, Tests & Performance', ios: 'iOS (Simulator)
   android: 'Android (Emulator) / Build & Performance'};
 const LABELS = {macos: 'CoreText', ios: 'CoreText', android: 'Java', skity: 'Skity', skity_coretext: 'Skity-CoreText'};
 const PHASES = ['shape', 'cleanup', 'total'];
-const marker = platform => `<!-- textra-performance-report:${platform} -->`;
+const MARKER = '<!-- textra-performance-report -->';
+const PLATFORM_NAMES = {macos: 'macOS', ios: 'iOS (Simulator)', android: 'Android (Emulator)'};
 const escape = value => String(value).replace(/[&<>|`\r\n@\[\]()*!_]/g, ' ')
   .replace(/[\u202a-\u202e\u2066-\u2069]/g, ch => `\\u${ch.charCodeAt(0).toString(16)}`);
 const preview = text => escape(Array.from(text).slice(0, 28).join('')) + (Array.from(text).length > 28 ? '…' : '');
@@ -28,7 +29,7 @@ function validResult(result, backend, disabled) {
       result.confirmation.initial_regressions.some(name => typeof name !== 'string' || name.length > 100))) return false;
   const names = new Set();
   return result.cases.every(row => {
-    if (typeof row.case !== 'string' || row.case.length > 100 || names.has(row.case) ||
+    if (!row || typeof row.case !== 'string' || row.case.length > 100 || names.has(row.case) ||
         typeof row.text !== 'string' || row.text.length > 8192 ||
         !['pass', 'regression', 'invalid', 'output_changed', 'missing_glyphs'].includes(row.status)) return false;
     names.add(row.case);
@@ -48,39 +49,65 @@ function phase(value) {
   if (!value) return '—';
   return `${value.baseline_us.toFixed(2)} → ${value.candidate_us.toFixed(2)} (${value.paired_percent >= 0 ? '+' : ''}${value.paired_percent.toFixed(2)}%)`;
 }
-function render(report, platform, pr, run, measured) {
-  const lines = [marker(platform), `<!-- performance-run:${run.id}:${run.run_attempt} -->`,
-    `## Performance Report — ${platform}`, '',
+function platformResults(report, platform, pr, measured) {
+  const valid = measured && report?.schema === 1 && report.platform === platform &&
+    report.baseline === pr.base.sha && report.candidate === pr.head.sha &&
+    report.scope === 'shape' && Array.isArray(report.results) && report.results.length === COVERAGE[platform].length;
+  return COVERAGE[platform].map(([backend, disabled]) => {
+    const matches = valid ? report.results.filter(r => r?.backend === backend && r.cache_disabled === disabled) : [];
+    const title = `${LABELS[backend]} (${backend}) · ShapeCache ${disabled ? 'off' : 'on'}`;
+    const result = matches.length === 1 && validResult(matches[0], backend, disabled) ? matches[0] : null;
+    return {title, result};
+  });
+}
+
+function summaryRow(platform, title, result) {
+  if (!result) return `| ${PLATFORM_NAMES[platform]} | ${title} | UNAVAILABLE / NOT MEASURED | — |`;
+  const issues = result.cases.filter(row => row.status !== 'pass');
+  const examples = issues.slice(0, 3).map(row => `${escape(row.case)} (${row.status})`);
+  if (issues.length > examples.length) examples.push(`+${issues.length - examples.length} more`);
+  if (result.issues.length) examples.push(`${result.issues.length} execution/identity issue(s)`);
+  return `| ${PLATFORM_NAMES[platform]} | ${title} | ${result.status.toUpperCase()} (${result.cases.length} cases) | ${examples.join(', ') || '—'} |`;
+}
+
+function renderDetails(title, result) {
+  const schedule = typeof result.request_schedule === 'string' ? escape(result.request_schedule.slice(0, 100)) : 'case-paired';
+  const lines = [`<details><summary>${title}: ${result.status.toUpperCase()} (${result.cases.length} cases)</summary>`, '',
+    `Device: ${escape(result.identity.device)} · OS: ${escape(result.identity.os)} · arch: ${escape(result.identity.arch)}`,
+    `Decision: ${result.decision_stage}; ${result.rounds} paired rounds; ${result.iterations} iterations/batch; schedule: ${schedule}.`,
+    result.confirmation?.attempted ? `Initial suspects: ${escape(result.confirmation.initial_regressions?.join(', ') || '—')}; independent confirmation retained in artifacts.` : '', '',
+    '| Case / text preview | Shape µs | Cleanup µs | Total µs | Total Δµs | Slower pairs | Result |',
+    '|---|---:|---:|---:|---:|---:|---|'];
+  for (const row of result.cases) lines.push(`| ${escape(row.case)} / ${preview(row.text)} | ${phase(row.shape)} | ${phase(row.cleanup)} | ${phase(row.total)} | ${row.total ? row.total.paired_absolute_us.toFixed(2) : '—'} | ${row.total ? row.total.slower_pairs : '—'}/${result.rounds} | ${row.status} |`);
+  if (result.issues.length) lines.push('', `Execution/identity errors: ${escape(JSON.stringify(result.issues).slice(0, 1000))}`);
+  lines.push('', '</details>', '');
+  return lines;
+}
+
+function render(reports, pr, run, measuredPlatforms) {
+  const summary = [MARKER, `<!-- performance-run:${run.id}:${run.run_attempt} -->`,
+    '## Performance Report', '',
     `Base: \`${pr.base.sha}\` · Head: \`${pr.head.sha}\``, '',
     'ShapeCache disabled. Timings in µs: base → head (paired change). Negative is faster.',
     'Total directly measures ShapeText plus result release. Layout, draw, startup and IPC are excluded.',
     'Simulator measurements are not physical-device results.', '',
-    'Gate: paired total >5%, >1 µs and slower in ≥87.5% of rounds. Phase deltas remain visible even when total passes.', ''];
-  const valid = measured && report?.schema === 1 && report.platform === platform &&
-    report.baseline === pr.base.sha && report.candidate === pr.head.sha &&
-    report.scope === 'shape' && Array.isArray(report.results) && report.results.length === COVERAGE[platform].length;
-  for (const [backend, disabled] of COVERAGE[platform]) {
-    const matches = valid ? report.results.filter(r => r.backend === backend && r.cache_disabled === disabled) : [];
-    const attested = measured === true || (measured instanceof Set && measured.has(`${backend}/${disabled ? 'off' : 'on'}`));
-    const result = attested && matches.length === 1 ? matches[0] : null;
-    const title = `${LABELS[backend]} (${backend}) · ShapeCache ${disabled ? 'off' : 'on'}`;
-    if (!validResult(result, backend, disabled)) { lines.push(`**${title}: UNAVAILABLE / NOT MEASURED**`, ''); continue; }
-    lines.push(`<details><summary>${title}: ${result.status.toUpperCase()} (${result.cases.length} cases)</summary>`, '',
-      `Device: ${escape(result.identity.device)} · OS: ${escape(result.identity.os)} · arch: ${escape(result.identity.arch)}`,
-      `Decision: ${result.decision_stage}; ${result.rounds} paired rounds; ${result.iterations} iterations/batch; schedule: ${escape(result.request_schedule || 'case-paired')}.`,
-      result.confirmation?.attempted ? `Initial suspects: ${escape(result.confirmation.initial_regressions?.join(', ') || '—')}; independent confirmation retained in artifacts.` : '', '',
-      '| Case / text preview | Shape µs | Cleanup µs | Total µs | Total Δµs | Slower pairs | Result |',
-      '|---|---:|---:|---:|---:|---:|---|');
-    for (const row of result.cases) lines.push(`| ${escape(row.case)} / ${preview(row.text)} | ${phase(row.shape)} | ${phase(row.cleanup)} | ${phase(row.total)} | ${row.total ? row.total.paired_absolute_us.toFixed(2) : '—'} | ${row.total ? row.total.slower_pairs : '—'}/${result.rounds} | ${row.status} |`);
-    lines.push('', 'Full texts, raw samples and independent confirmation are retained in the artifact.');
-    if (result.issues.length) lines.push(`Execution/identity errors: ${escape(JSON.stringify(result.issues).slice(0, 1000))}`);
-    lines.push('', '</details>', '');
+    'Gate: paired total >5%, >1 µs and slower in ≥87.5% of rounds. Phase deltas remain visible even when total passes.', '',
+    '| Platform | Backend | Result | Cases to review |',
+    '|---|---|---|---|'];
+  const details = [];
+  for (const platform of Object.keys(COVERAGE)) {
+    const results = platformResults(reports[platform], platform, pr, measuredPlatforms.has(platform));
+    const available = results.filter(({result}) => result);
+    for (const {title, result} of results) summary.push(summaryRow(platform, title, result));
+    if (!available.length) continue;
+    details.push(`### ${PLATFORM_NAMES[platform]}`, '');
+    for (const {title, result} of available) details.push(...renderDetails(title, result));
   }
-  lines.push(`[CI run #${run.run_number} — full reports and texts](https://github.com/${pr.base.repo.full_name}/actions/runs/${run.id})`);
-  const body = lines.join('\n');
-  // Never send a truncated table or silently hide cases to fit GitHub's limit.
-  if (body.length > 60000) return [marker(platform), `<!-- performance-run:${run.id}:${run.run_attempt} -->`,
-    `## Performance Report — ${platform}`, `Report exceeds comment size limit. [Full report](https://github.com/${pr.base.repo.full_name}/actions/runs/${run.id}).`].join('\n');
+  const link = `[CI run #${run.run_number} — full reports, texts and raw samples](https://github.com/${pr.base.repo.full_name}/actions/runs/${run.id})`;
+  const body = [...summary, '', ...details, link].join('\n');
+  if (Buffer.byteLength(body) > 60000) {
+    return [...summary, '', 'Complete case tables are available in the CI artifacts.', link].join('\n');
+  }
   return body;
 }
 function newer(body, run) {
@@ -99,22 +126,28 @@ async function publish({github, context, core, directory}) {
   if (!pr) return;
   const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, {...context.repo, run_id: run.id, filter: 'latest', per_page: 100});
   const comments = await github.paginate(github.rest.issues.listComments, {...context.repo, issue_number: pr.number, per_page: 100});
+  const botReports = comments.filter(c => c.user?.login === 'github-actions[bot]' &&
+    (c.body?.startsWith(MARKER) || Object.keys(COVERAGE).some(p => c.body?.startsWith(`<!-- textra-performance-report:${p} -->`))));
+  if (botReports.some(c => newer(c.body, run))) return;
+  // Reuse an existing platform comment when rolling out the combined report.
+  const previous = botReports.find(c => c.body.startsWith(MARKER)) || botReports.at(-1);
+  const reports = {};
+  const measuredPlatforms = new Set();
   for (const platform of Object.keys(COVERAGE)) {
-    let report;
+    const measured = jobs.some(j => j.name === JOBS[platform] && j.status === 'completed' &&
+      j.steps?.some(s => s.name === STEPS[platform] && ['success', 'failure'].includes(s.conclusion)));
+    if (!measured) continue;
+    measuredPlatforms.add(platform);
     try {
       const file = path.join(directory, `performance-report-${platform}`, 'report.json');
       if (fs.statSync(file).size > 2 * 1024 * 1024) throw new Error('oversized report');
-      report = JSON.parse(fs.readFileSync(file, 'utf8'));
+      reports[platform] = JSON.parse(fs.readFileSync(file, 'utf8'));
     } catch { core.info(`${platform}: report unavailable`); }
-    const measured = jobs.some(j => j.name === JOBS[platform] && j.status === 'completed' &&
-      j.steps?.some(s => s.name === STEPS[platform] && ['success', 'failure'].includes(s.conclusion)));
-    const previous = comments.find(c => c.user?.login === 'github-actions[bot]' && c.body?.startsWith(marker(platform)));
-    if (previous && newer(previous.body, run)) continue;
-    const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});
-    if (current.state !== 'open' || current.head.sha !== pr.head.sha || current.base.sha !== pr.base.sha) return;
-    const body = render(report, platform, pr, run, measured);
-    if (previous) await github.rest.issues.updateComment({...context.repo, comment_id: previous.id, body});
-    else await github.rest.issues.createComment({...context.repo, issue_number: pr.number, body});
   }
+  const {data: current} = await github.rest.pulls.get({...context.repo, pull_number: pr.number});
+  if (current.state !== 'open' || current.head.sha !== pr.head.sha || current.base.sha !== pr.base.sha) return;
+  const body = render(reports, pr, run, measuredPlatforms);
+  if (previous) await github.rest.issues.updateComment({...context.repo, comment_id: previous.id, body});
+  else await github.rest.issues.createComment({...context.repo, issue_number: pr.number, body});
 }
 module.exports = {render, newer, publish, validResult};
