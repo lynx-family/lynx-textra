@@ -411,9 +411,11 @@ HBBlob stream_to_blob(const TypefaceRef typeface) {
 HBFace create_hb_face(const TypefaceRef typeface) {
   int index = 0;
   HBFace face;
-  if (textra_typeface_supports_table_access(typeface.get())) {
+  const auto* hb_lib = HarfbuzzLib::GetHarfbuzzLib();
+  if (hb_lib->f_hb_face_create_for_tables &&
+      textra_typeface_supports_table_access(typeface.get())) {
     // Cached HB fonts can outlive the caller that supplied this typeface.
-    face.reset(tt_hb_face_create_for_tables(
+    face.reset(hb_lib->f_hb_face_create_for_tables(
         skhb_get_table, new TypefaceRef(typeface),
         [](void* owner) { delete static_cast<TypefaceRef*>(owner); }));
   } else if (textra_typeface_get_font_data(typeface.get()) != nullptr) {

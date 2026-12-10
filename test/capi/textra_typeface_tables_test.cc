@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "src/ports/platform_helper.h"
+#include "src/ports/shaper/skshaper/harfbuzz_lib.h"
 #include "src/ports/shaper/skshaper/script_run_iterator.h"
 #include "src/ports/shaper/skshaper/sk_shaper.h"
 #include "src/textlayout/backend_resources.h"
@@ -124,7 +125,7 @@ class Runs final : public tt::SkShaper::RunHandler {
   std::vector<float> advances;
   std::vector<uint32_t> clusters;
 };
-void TestShaping(textra_backend_typeface_api_t api) {
+void TestShaping(textra_backend_typeface_api_t api, bool has_table_callback) {
   tt::SkShaper::PurgeCaches();
   api.units_per_em = Units;
   api.unichar_to_glyph = Glyph;
@@ -146,8 +147,8 @@ void TestShaping(textra_backend_typeface_api_t api) {
       tt::UnicodeScriptRunIterator scripts(U"ABC", 3);
       shaper->shape(U"ABC", 3, &fonts, &scripts, true, 1000, &outputs[i]);
     }
-    assert(i ? (p.reads > 0 && p.whole_reads == 0)
-             : (p.reads == 0 && p.whole_reads > 0));
+    assert(i && has_table_callback ? (p.reads > 0 && p.whole_reads == 0)
+                                   : (p.reads == 0 && p.whole_reads > 0));
     // HarfBuzz caches retain the provider after its caller releases the face.
     tt::SkShaper::PurgeCaches();
     assert(p.destroyed == 1);
@@ -255,5 +256,11 @@ int main() {
   assert(p.destroyed == 5 && p.whole_reads == 1);
   api.version = TEXTRA_ABI_VERSION;
   api.supports_table_access = Supports;
-  TestShaping(api);
+  auto* hb_lib = const_cast<tt::HarfbuzzLib*>(tt::HarfbuzzLib::GetHarfbuzzLib());
+  assert(hb_lib);
+  const auto create_for_tables = hb_lib->f_hb_face_create_for_tables;
+  TestShaping(api, create_for_tables != nullptr);
+  hb_lib->f_hb_face_create_for_tables = nullptr;
+  TestShaping(api, false);
+  hb_lib->f_hb_face_create_for_tables = create_for_tables;
 }
