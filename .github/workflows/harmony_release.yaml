@@ -10,6 +10,13 @@ name: harmony release
         description: release tag
         required: true
         type: string
+      release_channel:
+        description: Confirm the channel of the existing GitHub Release
+        type: choice
+        default: prerelease
+        options:
+        - prerelease
+        - stable
       publish_only:
         description: Use existing verified GitHub packages only; fail instead of compiling missing packages
         type: boolean
@@ -22,7 +29,8 @@ jobs:
       tag: ${{ steps.plan.outputs.tag }}
       version: ${{ steps.plan.outputs.version }}
       checkout_ref: ${{ steps.plan.outputs.checkout_ref }}
-      publish_registries: ${{ steps.policy.outputs.publish_registries }}
+      channel: ${{ steps.policy.outputs.channel }}
+      registry_version: ${{ steps.policy.outputs.registry_version }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
@@ -39,13 +47,20 @@ jobs:
       env:
         RELEASE_TAG: ${{ steps.plan.outputs.tag }}
         GH_TOKEN: ${{ github.token }}
+        EXPECTED_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || (github.event.release.prerelease && 'prerelease' || 'stable') }}
       run: |
         python3 tools/ios_tools/release_utils.py publication-policy \
-          --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG"
-    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'v0.0.1-daily.') && (github.event_name != 'release' || github.event.action != 'published' || github.event.release.prerelease) }}
+          --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --expected-channel "$EXPECTED_CHANNEL"
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'v0.0.1-daily.') &&
+      !startsWith(github.event.release.tag_name || inputs.tag, '0.0.1-daily.') &&
+      (github.event_name != 'release' || github.event.action != 'published' || github.event.release.prerelease) }}
   release-harmony:
     name: Release Harmony
     needs: get-version
+    strategy:
+      fail-fast: false
+      matrix:
+        package: ${{ fromJSON(needs.get-version.outputs.channel == 'prerelease' && '["harmony","harmony-snapshot"]' || '["harmony"]') }}
     runs-on: lynx-custom-container
     permissions:
       contents: write
@@ -67,7 +82,7 @@ jobs:
         echo "RELEASE_TOOLS=$RELEASE_TOOLS" >> "$GITHUB_ENV"
     - name: Restore verified release package
       run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        harmony --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony ${{
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony ${{
         inputs.publish_only && '--require-existing' || '' }}
       id: package
     - name: Check out exact SDK source
@@ -96,7 +111,7 @@ jobs:
       working-directory: .
       run: |
         source tools/envsetup.sh
-        CURRENT_TAG="${{ needs.get-version.outputs.version }}"
+        CURRENT_TAG="$BASE_VERSION"
         LATEST_TAG=$(git describe --tags --exclude="$CURRENT_TAG" --abbrev=0 2>/dev/null || true)
         COMMIT_RANGE=""
         if [ -n "$LATEST_TAG" ]; then
@@ -107,7 +122,7 @@ jobs:
           COMMIT_RANGE="$FIRST_COMMIT..HEAD"
         fi
         git-cliff --config platform/harmony/lynxtextra/cliff.toml \
-        $COMMIT_RANGE | sed 's/<!-- version -->/${{ needs.get-version.outputs.version }}/g' > platform/harmony/lynxtextra/CHANGELOG.md
+        $COMMIT_RANGE | sed 's/<!-- version -->/${PACKAGE_VERSION}/g' > platform/harmony/lynxtextra/CHANGELOG.md
         echo "CHANGELOG.md generated successfully"
         cat platform/harmony/lynxtextra/CHANGELOG.md
         cp ./LICENSE platform/harmony/lynxtextra/LICENSE
@@ -119,14 +134,14 @@ jobs:
         source tools/envsetup.sh
         pushd demos/harmony/lynxtextra_demo && ohpm install
         chmod +x ./publish.py
-        ./publish.py --modules lynxtextra --publish_har --version ${{ needs.get-version.outputs.version }}
+        ./publish.py --modules lynxtextra --publish_har --version "$PACKAGE_VERSION"
         popd
       if: steps.package.outputs.restored != 'true'
     - name: Prepare Harmony Artifact For GitHub Release
       shell: bash
       working-directory: .
       run: |
-        VERSION="${{ needs.get-version.outputs.version }}"
+        VERSION="$PACKAGE_VERSION"
         ASSET_DIR="github-release-assets/harmony"
         HAR_PATH="platform/harmony/lynxtextra/build/default/outputs/default/lynxtextra.har"
         CHANGELOG_PATH="platform/harmony/lynxtextra/CHANGELOG.md"
@@ -136,29 +151,34 @@ jobs:
           exit 1
         fi
         cp "$HAR_PATH" "$ASSET_DIR/lynxtextra-harmony-${VERSION}.har"
-        if [ -f "$CHANGELOG_PATH" ]; then
+        if [ "$PACKAGE_PLATFORM" = harmony ] && [ -f "$CHANGELOG_PATH" ]; then
           cp "$CHANGELOG_PATH" "$ASSET_DIR/lynxtextra-harmony-changelog-${VERSION}.md"
         fi
       if: steps.package.outputs.restored != 'true'
     - name: Upload immutable package and completion manifest
       run: python3 "$RELEASE_TOOLS/release_assets.py" upload --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        harmony --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony
       if: steps.package.outputs.restored != 'true'
     env:
+      PACKAGE_PLATFORM: ${{ matrix.package }}
+      BASE_VERSION: ${{ needs.get-version.outputs.version }}
+      PACKAGE_VERSION: ${{ matrix.package == 'harmony-snapshot' && needs.get-version.outputs.registry_version || needs.get-version.outputs.version }}
       TAG_NAME: ${{ needs.get-version.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
   publish-harmony:
     needs:
     - get-version
     - release-harmony
-    if: needs.get-version.outputs.publish_registries == 'true'
+    if: needs.get-version.outputs.channel != ''
     runs-on: lynx-custom-container
     timeout-minutes: 60
     permissions:
       contents: read
     env:
       TAG_NAME: ${{ needs.get-version.outputs.tag }}
-      VERSION: ${{ needs.get-version.outputs.version }}
+      VERSION: ${{ needs.get-version.outputs.registry_version }}
+      RELEASE_CHANNEL: ${{ needs.get-version.outputs.channel }}
+      PACKAGE_PLATFORM: ${{ needs.get-version.outputs.channel == 'prerelease' && 'harmony-snapshot' || 'harmony' }}
       GH_TOKEN: ${{ github.token }}
     steps:
     - name: Check out release tooling
@@ -168,16 +188,14 @@ jobs:
         persist-credentials: false
     - name: Download and verify complete release package
       run: python3 tools/ios_tools/release_assets.py restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        harmony --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony --require-existing
-    - name: Require a regular Release before publication
-      run: python3 tools/ios_tools/release_assets.py require-stable --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME"
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony --require-existing
     - name: Publish Harmony SDK
       shell: bash
       working-directory: .
       run: |
         set -euo pipefail
-        python3 tools/ios_tools/release_assets.py require-stable \
-          --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME"
+        python3 tools/ios_tools/release_utils.py publication-policy \
+          --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --expected-channel "$RELEASE_CHANNEL"
         export PATH="${COMMANDLINE_TOOL_BASE_DIR}/6.0.0.868/command-line-tools/bin:$PATH"
         umask 077
         PUBLISH_KEY_PATH="$RUNNER_TEMP/textra-ohpm-publish-key"

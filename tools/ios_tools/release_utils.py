@@ -190,12 +190,24 @@ def release(repository, tag):
     return data
 
 
-def publication_policy(repository, tag):
+def publication_policy(repository, tag, expected_channel=None):
+    if tag.lstrip("v").startswith("0.0.1-daily."):
+        raise ValueError("Daily packages are published only to GitHub")
     data = release(repository, tag)
     prerelease = data.get("prerelease")
     if not isinstance(prerelease, bool):
         raise ValueError("GitHub Release has no boolean prerelease status")
-    return {"publish_registries": str(not prerelease and not tag.startswith("v0.0.1-daily.")).lower()}
+    version = VERSION_RE.fullmatch(tag).group(1)
+    if version.upper().endswith("-SNAPSHOT"):
+        raise ValueError("Release tags must omit the registry SNAPSHOT suffix")
+    channel = "prerelease" if prerelease else "stable"
+    if expected_channel and channel != expected_channel:
+        raise ValueError("GitHub Release channel does not match " + expected_channel)
+    return {
+        "publish_registries": str(not prerelease).lower(),
+        "channel": channel,
+        "registry_version": version + "-SNAPSHOT" if prerelease else version,
+    }
 
 
 def download(repository, tag, filename, directory):
@@ -323,6 +335,7 @@ def main():
     policy = commands.add_parser("publication-policy")
     policy.add_argument("--tag", required=True)
     policy.add_argument("--repository", required=True)
+    policy.add_argument("--expected-channel", choices=["prerelease", "stable"])
     policy.add_argument("--github-output", type=Path)
     validation = commands.add_parser("prepare-validation")
     validation.add_argument("--tag", required=True)
@@ -345,7 +358,7 @@ def main():
     if args.command == "resolve":
         result = resolve(args.tag, args.repository_path)
     elif args.command == "publication-policy":
-        result = publication_policy(args.repository, args.tag)
+        result = publication_policy(args.repository, args.tag, args.expected_channel)
     elif args.command == "prepare-validation":
         result = prepare_validation(args.repository, args.tag, args.source_sha)
     elif args.command == "restore-archive":

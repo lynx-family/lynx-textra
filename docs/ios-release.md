@@ -69,11 +69,10 @@ credentials. Manual dispatch defaults to the iOS path; select all platforms only
 when a combined release is intended. Select `android` to build Android alone.
 
 Both release events and manual dispatch query the target GitHub Release's
-`prerelease` flag. Prereleases upload only GitHub assets and skip Maven/Specs
-publication, Specs credentials and the from-Specs consumer. Regular releases
-publish to the selected platforms' registries. The archive integrity and
-independent binary consumer checks run in both modes. Version suffixes do not
-control this policy. See [SDK release policy](release.md).
+`prerelease` flag. For a prerelease, the Specs publisher appends `-SNAPSHOT` to
+the tag version. A regular release publishes the tag version. Both paths verify
+the same GitHub XCFramework archive. Manual dispatch defaults to the
+prerelease channel. See [SDK release policy](release.md).
 
 Each build first restores the complete checksummed package when it exists.
 On promotion, this skips SDK archiving. Separate publication jobs restore the
@@ -88,7 +87,7 @@ build input, not the binary spec published to Specs.
 
 After the assets are available, validation installs the HTTP archive in a new
 consumer and builds it for iOS device arm64 and iOS Simulator arm64. When
-the Release is not a prerelease, a separate Specs publisher uses `pod repo push --local-only` with full CocoaPods lint,
+registry publication is enabled, a separate Specs publisher uses `pod repo push --local-only` with full CocoaPods lint,
 followed by an authenticated Git push. There is no separate preceding lint step.
 It does not modify CocoaPods or disable lint.
 The resulting index entry is `LynxTextra/<version>/LynxTextra.podspec.json`.
@@ -131,12 +130,12 @@ an independent binary consumer. The repository's own `GITHUB_TOKEN` creates the
 tag and prerelease; these token-generated events do not start another release
 workflow.
 
-This mode follows the prerelease policy: it does not create a Specs App token,
+Isolated validation does not create a Specs App token,
 write to Specs, or run the from-Specs consumer. Specs credentials are not
 required. It validates binary distribution, not end-to-end registry publication.
 The test Release and its assets remain real GitHub records.
 
-To validate registry publication, use an intended regular Release with configured
+To validate registry publication, use an intended GitHub Release with configured
 Specs credentials and check its final from-Specs consumer step. Marking a Release
 as regular enables real package registry writes for every selected platform.
 
