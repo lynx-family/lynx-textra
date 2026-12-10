@@ -20,11 +20,13 @@
 
 #include <cstdint>
 
+#include <textra/textra_types.h>
+
 namespace ttoffice {
 namespace tttext {
 using AttrType = uint32_t;
-constexpr float LAYOUT_MAX_UNITS = 10e5;
-constexpr float LAYOUT_MIN_UNITS = -10e5;
+constexpr float LAYOUT_MAX_UNITS = TEXTRA_LAYOUT_MAX_EXTENT;
+constexpr float LAYOUT_MIN_UNITS = -LAYOUT_MAX_UNITS;
 constexpr float FAKE_ITALIC_SKEW = -0.25f;
 enum AttributeType : AttrType {
   kLayoutAttrStart = 0,
