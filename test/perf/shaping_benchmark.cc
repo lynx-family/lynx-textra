@@ -24,8 +24,12 @@
 #include "rapidjson/stringbuffer.h"
 #include "rapidjson/writer.h"
 #include "src/textlayout/tt_shaper.h"
+#include "test/perf/rendering_benchmark.h"
 #ifdef TEXTRA_PERF_SKITY
 #include <textra/platform/skity/skity_typeface_helper.h>
+#endif
+#if defined(TEXTRA_PERF_SKITY) && defined(__APPLE__)
+#include <textra/platform/skity/skity_font_manager_coretext.h>
 #endif
 #ifdef __APPLE__
 #include <TargetConditionals.h>
@@ -108,7 +112,7 @@ int RunShapingBenchmark(const std::string& input,
   }
   if (!request.HasMember("schema") || request["schema"] != 1 ||
       !request.HasMember("cache_disabled") ||
-      !request["cache_disabled"].IsTrue() || !request.HasMember("codepoints") ||
+      !request["cache_disabled"].IsBool() || !request.HasMember("codepoints") ||
       !request["codepoints"].IsArray() || request["codepoints"].Empty() ||
       !request.HasMember("fonts") || !request["fonts"].IsArray() ||
       !request.HasMember("case") || !request["case"].IsObject())
@@ -118,8 +122,14 @@ int RunShapingBenchmark(const std::string& input,
       !item.HasMember("primary") || !item["primary"].IsString() ||
       !item.HasMember("rtl") || !item["rtl"].IsBool())
     return 2;
+  const bool rendering = request.HasMember("mode") &&
+                         request["mode"].IsString() &&
+                         std::string(request["mode"].GetString()) == "render";
+  if (!rendering && !request["cache_disabled"].GetBool()) return 2;
   const std::string backend_name = request["backend"].GetString();
   RenderingBackend backend = RenderingBackend::kInvalid;
+  if (backend_name == "skity_coretext")
+    backend = RenderingBackend::kSkityCoreText;
   if (backend_name == "skity") backend = RenderingBackend::kSkity;
   if (backend_name == "macos") backend = RenderingBackend::kMacOS;
   if (backend_name == "ios") backend = RenderingBackend::kIOS;
@@ -151,7 +161,11 @@ int RunShapingBenchmark(const std::string& input,
         loaded_digest != metadata["fonts"].GetString()) {
       std::vector<TypefaceRef> faces;
       for (const auto& path : paths) {
-        const auto face = skity::Typeface::MakeFromFile(path.c_str());
+        const auto resolved =
+            metadata.HasMember("font_root")
+                ? std::string(metadata["font_root"].GetString()) + "/" + path
+                : path;
+        const auto face = skity::Typeface::MakeFromFile(resolved.c_str());
         if (!face) return 3;
         faces.push_back(
             std::make_shared<skity::textlayout::SkityTypefaceHelper>(face));
@@ -168,6 +182,10 @@ int RunShapingBenchmark(const std::string& input,
     }
     manager = std::make_shared<FixedFonts>(std::move(faces));
   }
+#endif
+#if defined(TEXTRA_PERF_SKITY) && defined(__APPLE__)
+  if (backend == RenderingBackend::kSkityCoreText)
+    manager = std::make_shared<SkityFontManagerCoreText>();
 #endif
   if (!manager) manager = PlatformHelper::CreateFontManager(backend);
   if (!manager) return 4;
@@ -246,8 +264,24 @@ int RunShapingBenchmark(const std::string& input,
   }
   const auto glyphs = first->GlyphCount();
   first.reset();
+  std::unique_ptr<RenderingBenchmark> renderer;
+  if (rendering) {
+    if (!request["case"].HasMember("text") ||
+        !request["case"]["text"].IsString())
+      return 2;
+    renderer = std::make_unique<RenderingBenchmark>(
+        &fonts, backend, request["case"]["text"].GetString(),
+        request["case"]["rtl"].GetBool(), request["cache_disabled"].GetBool());
+    uint64_t geometry = 0, pixels = 0;
+    if (!renderer->Signature(&geometry, &pixels)) return 5;
+    signature = Mix(Mix(signature, geometry), pixels);
+  }
   for (int i = 0; i < request["warmup"].GetInt(); ++i) {
-    if (!shape()) return 5;
+    if (renderer) {
+      RenderingSample sample;
+      if (!renderer->Measure(&sample)) return 5;
+    } else if (!shape())
+      return 5;
   }
   rapidjson::StringBuffer buffer;
   Writer out(buffer);
@@ -258,7 +292,8 @@ int RunShapingBenchmark(const std::string& input,
   String(&out, "request_id", request["request_id"].GetString());
   String(&out, "case", request["case"]["id"].GetString());
   out.Key("cache_disabled");
-  out.Bool(true);
+  out.Bool(request["cache_disabled"].GetBool());
+  if (rendering) String(&out, "mode", "render");
   out.Key("identity");
   out.StartObject();
 #ifdef _WIN32
@@ -311,9 +346,20 @@ int RunShapingBenchmark(const std::string& input,
   out.StartArray();
   for (int batch = 0; batch < request["batches"].GetInt(); ++batch) {
     double shaping = 0, cleanup = 0, total = 0;
+    RenderingSample rendered;
     const auto iterations = request["iterations"].GetInt();
     if (iterations < 1) return 2;
     for (int i = 0; i < iterations; ++i) {
+      if (renderer) {
+        RenderingSample sample;
+        if (!renderer->Measure(&sample)) return 5;
+        rendered.setup += sample.setup;
+        rendered.layout += sample.layout;
+        rendered.draw += sample.draw;
+        rendered.cleanup += sample.cleanup;
+        rendered.total += sample.total;
+        continue;
+      }
       const auto a = Clock::now();
       auto result = shape();
       const auto b = Clock::now();
@@ -325,8 +371,19 @@ int RunShapingBenchmark(const std::string& input,
       total += Micros(a, c);
     }
     out.StartObject();
-    out.Key("shape");
-    out.Double(shaping / iterations);
+    if (renderer) {
+      out.Key("setup");
+      out.Double(rendered.setup / iterations);
+      out.Key("layout");
+      out.Double(rendered.layout / iterations);
+      out.Key("draw");
+      out.Double(rendered.draw / iterations);
+      cleanup = rendered.cleanup;
+      total = rendered.total;
+    } else {
+      out.Key("shape");
+      out.Double(shaping / iterations);
+    }
     out.Key("cleanup");
     out.Double(cleanup / iterations);
     out.Key("total");

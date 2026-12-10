@@ -28,7 +28,8 @@ def digest(path):
 
 def benchmark_digest(directory):
     return hashlib.sha256(''.join(digest(Path(directory) / name) for name in
-                          ['shaping_benchmark.cc', 'shaping_benchmark.h']).encode()).hexdigest()
+                          ['shaping_benchmark.cc', 'shaping_benchmark.h',
+                           'rendering_benchmark.cc', 'rendering_benchmark.h']).encode()).hexdigest()
 
 
 def validate_config(config):
@@ -49,8 +50,14 @@ def validate_config(config):
                 raise ValueError('artifact checksum mismatch: ' + artifact['path'])
     if config['baseline']['revision'] == config['candidate']['revision'] and not config.get('aa_control'):
         raise ValueError('same revision requires explicit aa_control')
-    if config.get('backend') not in {'skity', 'macos', 'ios', 'android', 'harmony'}:
+    if config.get('backend') not in {'skity', 'skity_coretext', 'macos', 'ios', 'android', 'harmony'}:
         raise ValueError('unsupported shaping backend')
+    if config.get('mode', 'shape') not in {'shape', 'render'}:
+        raise ValueError('invalid benchmark mode')
+    if type(config.get('cache_disabled', True)) is not bool:
+        raise ValueError('invalid cache policy')
+    if not config.get('cache_disabled', True) and (config.get('mode') != 'render' or config['backend'] not in {'macos', 'ios', 'android'}):
+        raise ValueError('cache-on coverage is limited to native rendering')
     for key, default, minimum in [('rounds', 8, 8), ('batches', 6, 3),
                                    ('iterations', 1000, 1), ('warmup', 20, 1)]:
         value = config.get(key, default)
@@ -79,7 +86,7 @@ def validate_response(response, request):
         raise ValueError('wrong engine revision')
     if response.get('schema') != 1 or response.get('request_id') != request['request_id']:
         raise ValueError('stale or incompatible benchmark response')
-    if response.get('case') != request['case']['id'] or response.get('cache_disabled') is not True:
+    if response.get('case') != request['case']['id'] or response.get('cache_disabled') is not request.get('cache_disabled', True):
         raise ValueError('case/cache policy mismatch')
     identity = response['identity']
     if request.get('benchmark') and identity.get('benchmark') != request['benchmark']:
@@ -97,12 +104,15 @@ def validate_response(response, request):
     batches = response['batches']
     if len(batches) != request['batches']:
         raise ValueError('incomplete timing batches')
+    phases = ('setup', 'layout', 'draw', 'cleanup', 'total') if request.get('mode') == 'render' else ('shape', 'cleanup', 'total')
+    if request.get('mode') == 'render' and response.get('mode') != 'render':
+        raise ValueError('rendering benchmark was not executed')
     for batch in batches:
-        for phase in ('shape', 'cleanup', 'total'):
+        for phase in phases:
             value = batch[phase]
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError('non-positive/non-finite timing')
-        if not math.isclose(batch['shape'] + batch['cleanup'], batch['total'], rel_tol=0.001, abs_tol=0.001):
+        if not math.isclose(sum(batch[phase] for phase in phases if phase != 'total'), batch['total'], rel_tol=0.001, abs_tol=0.001):
             raise ValueError('timing phases do not span directly measured total')
     return response
 
@@ -223,7 +233,9 @@ def _run_once(config, cases, output):
                     request = dict(schema=1, request_id=uuid.uuid4().hex, case=case,
                                    codepoints=list(map(ord, case['text'])), backend=config['backend'],
                                    warmup=config.get('warmup', 20), batches=config.get('batches', 6),
-                                   iterations=config.get('iterations', 1000), cache_disabled=True,
+                                   iterations=config.get('iterations', 1000),
+                                   cache_disabled=config.get('cache_disabled', True),
+                                   mode=config.get('mode', 'shape'),
                                    fonts=config.get('fonts', []), revision=config[version]['revision'],
                                    benchmark=config.get('benchmark_sha256'))
                     label = f'{trial}-{version}-{case["id"]}'
@@ -259,14 +271,14 @@ def _run_once(config, cases, output):
     summary = []
     for case in cases:
         name = case['id']
-        row = dict(case=name, status='invalid')
+        row = dict(case=name, text=case['text'], rtl=case['rtl'], status='invalid')
         selected = [r for r in records if r['case'] == name]
         if len(selected) == rounds * 2:
             before = reference['baseline', name]
             after = reference['candidate', name]
             row['output_equal'] = before == after
             row['missing'] = after['missing']
-            for phase in ('shape', 'cleanup', 'total'):
+            for phase in (('setup', 'layout', 'draw', 'cleanup', 'total') if config.get('mode') == 'render' else ('shape', 'cleanup', 'total')):
                 values = {v: [statistics.median(b[phase] for b in next(
                     r['response']['batches'] for r in selected if r['round'] == t and r['version'] == v))
                     for t in range(rounds)] for v in ('baseline', 'candidate')}
@@ -278,7 +290,10 @@ def _run_once(config, cases, output):
         validate_config(config)
     except ValueError as error:
         issues.append(dict(reason='inputs changed during run: ' + str(error)))
-    report = dict(schema=1, platform=config['platform'], identity=expected_identity,
+    report = dict(schema=1, platform=config['platform'], backend=config['backend'],
+                  baseline=config['baseline']['revision'], candidate=config['candidate']['revision'],
+                  mode=config.get('mode', 'shape'), cache_disabled=config.get('cache_disabled', True),
+                  rounds=rounds, iterations=config.get('iterations', 1000), identity=expected_identity,
                   passed=not issues and all(x['status'] == 'pass' for x in summary), cases=summary, issues=issues,
                   outputs={v: {c['id']: reference.get((v, c['id'])) for c in cases}
                            for v in ('baseline', 'candidate')})
@@ -286,7 +301,8 @@ def _run_once(config, cases, output):
     lines = [f"Performance gate: {'PASS' if report['passed'] else 'FAIL'} ({config['platform']}, {config['backend']})",
              '', 'Baseline: ' + config['baseline']['revision'],
              'Candidate: ' + config['candidate']['revision'], '',
-             'ShapeCache disabled; total = directly measured ShapeText plus result release.',
+             ('ShapeCache ' + ('disabled' if config.get('cache_disabled', True) else 'enabled') +
+              '; total = directly measured ' + ('paragraph setup + layout + CPU draw + cleanup.' if config.get('mode') == 'render' else 'ShapeText plus result release.')),
              'Shape and cleanup phase results are retained separately in report.json.', '',
              '| Case | Baseline us | Candidate us | Paired change | Slower pairs | Status |',
              '|---|---:|---:|---:|---:|---|']

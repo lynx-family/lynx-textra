@@ -15,9 +15,27 @@ import android_emulator
 import app_adapter
 import fetch_fonts
 import run_platform
+import platform_build
 
 
 class PlatformTest(unittest.TestCase):
+    def test_combined_android_host_deduplicates_only_the_same_icu_wrapper(self):
+        java = 'obj/src/textlayout/utils/javashaper.icu_wrapper.o'
+        skity = 'obj/src/textlayout/utils/skshaper.icu_wrapper.o'
+        self.assertEqual(java + '  other.o', platform_build.deduplicate_android_icu(java + ' ' + skity + ' other.o'))
+        self.assertEqual(skity + ' other.o', platform_build.deduplicate_android_icu(skity + ' other.o'))
+        self.assertEqual('duplicate.o duplicate.o', platform_build.deduplicate_android_icu('duplicate.o duplicate.o'))
+
+    def test_ios_renderer_uses_shared_framework_without_packaging_unused_fixed_fonts(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            framework = root/'third_party/skity_release/apple/skity.xcframework/ios-arm64_x86_64-simulator/skity.framework'
+            framework.mkdir(parents=True)
+            (framework/'skity').write_bytes(b'fixed framework')
+            with mock.patch.dict('os.environ', clear=False), mock.patch('run_platform.fetch') as fetch:
+                self.assertEqual([], run_platform.mobile_skity(root, root/'out', 'ios', None))
+                fetch.assert_not_called()
+
     def test_windows_ci_dependency_profile_preserves_every_used_pin(self):
         source = Path(__file__).resolve().parents[2]
         with mock.patch('os.getcwd',return_value=str(source)), \

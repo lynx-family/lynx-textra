@@ -51,17 +51,24 @@ def main():
     header = output.parent/(output.name+'.harness')/'test/perf/shaping_benchmark.h'
     header.parent.mkdir(parents=True, exist_ok=True)
     header.write_bytes(Path(__file__).with_name('shaping_benchmark.h').read_bytes())
+    header.with_name('rendering_benchmark.h').write_bytes(Path(__file__).with_name('rendering_benchmark.h').read_bytes())
+    command += warning_flags
     command += ['-I'+str(source/'third_party/rapidjson/include'),
                 '-I'+str(header.parents[2])]
     if args.skity_framework:
         command += ['-DTEXTRA_PERF_SKITY', '-F'+str(args.skity_framework.resolve()),
                     '-mmacosx-version-min=15.0']
     subprocess.run(command, cwd=build, check=True)
+    rendering = list(command)
+    rendering[rendering.index('-c')+1] = str(Path(__file__).with_name('rendering_benchmark.cc').resolve())
+    rendering[rendering.index('-o')+1] = str(output)+'.render.o'
+    rendering[rendering.index('-MF')+1] = str(output)+'.render.d'
+    subprocess.run(rendering, cwd=build, check=True)
     target = build/'obj/platform/mac/lynxtextra.ninja'
     line = next(x for x in target.read_text().splitlines() if ': solink ' in x)
     objects = shlex.split(line.split(': solink ', 1)[1].split(' || ')[0].split(' | ')[0])
     sdk = subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
-    link = [compiler, '-isysroot', sdk, '-arch', platform.machine(), '-nostdlib++', '-Wl,-dead_strip', '-o', str(output), str(output)+'.o'] + objects
+    link = [compiler, '-isysroot', sdk, '-arch', platform.machine(), '-nostdlib++', '-Wl,-dead_strip', '-o', str(output), str(output)+'.o', str(output)+'.render.o'] + objects
     if not any('obj/third_party/libcxx/' in obj for obj in objects):
         link += ['-lc++']
     link += ['-framework', 'AppKit', '-framework', 'CoreText', '-framework', 'CoreGraphics']

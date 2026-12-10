@@ -13,6 +13,7 @@ import sys
 from pathlib import Path
 
 from gate import benchmark_digest, digest, run
+from report import COVERAGE
 from paired_build import build_pair, verify_shared_dependencies
 
 HERE = Path(__file__).resolve().parent
@@ -65,6 +66,7 @@ def main():
     parser.add_argument('--candidate', required=True)
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--backend', choices=['macos', 'skity', 'both'], default='macos')
+    parser.add_argument('--rendering', action='store_true', help='also compare CPU layout/draw, including native cache-on')
     parser.add_argument('--jobs', type=int, help='total Ninja job budget shared by both revisions')
     parser.add_argument('--skity-framework', type=Path,
                         help='directory containing the released skity.framework')
@@ -82,7 +84,7 @@ def main():
     if command(['git', '-C', source, 'diff', 'HEAD', '--', 'src', 'public', 'platform',
                 'BUILD.gn', 'config.gni']):
         parser.error('candidate engine has uncommitted changes')
-    if args.backend in ('skity', 'both') and (not skity or not args.fonts):
+    if (args.backend in ('skity', 'both') or args.rendering) and (not skity or not args.fonts):
         parser.error('Skity requires a release framework and a fixed font manifest')
     # The same source tree supplies headers to the external benchmark only via
     # each engine's own compile command. No candidate engine headers leak into
@@ -146,6 +148,12 @@ def main():
             directory = output/'results'/backend if args.backend == 'both' else output/'results'
             report = run(selected, manifest['cases'], directory)
             passed = report['passed'] and passed
+        if args.rendering:
+            for backend, disabled in COVERAGE['macos']:
+                selected = dict(config, backend=backend, mode='render', cache_disabled=disabled,
+                                iterations=100, fonts=config['fonts'] if backend == 'skity' else [])
+                report = run(selected, manifest['cases'], output/'rendering'/backend/('off' if disabled else 'on'))
+                passed = report['passed'] and passed
         return 0 if passed else 1
     finally:
         # Leave binaries/reports as artifacts, remove only this owned checkout.
