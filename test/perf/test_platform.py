@@ -111,6 +111,26 @@ class PlatformTest(unittest.TestCase):
                     app_adapter.ios('device','package',dict(request_id='current'),1)
                 self.assertEqual(command.call_count, 2)
 
+    def test_ios_caches_container_but_foregrounds_every_paired_request(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            documents = root/'Documents'
+            documents.mkdir()
+            def call(argv, **kwargs):
+                if argv[2] == 'get_app_container':
+                    return str(root)
+                self.assertEqual(argv[2], 'launch')
+                self.assertFalse((documents/'response.json').exists())
+                request = json.loads((documents/'request.json').read_text())
+                (documents/'response.json').write_text(json.dumps(request))
+            with mock.patch('app_adapter.call', side_effect=call) as command:
+                state = {}
+                for identifier in ['first', 'second']:
+                    request = dict(request_id=identifier)
+                    self.assertEqual(app_adapter.ios('device','package',request,1,state), request)
+                self.assertEqual([c.args[0][2] for c in command.call_args_list],
+                                 ['get_app_container', 'launch', 'launch'])
+
     def test_font_lock_validates_download_and_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);manifest=root/'lock.json';data=b'font data';pin='a'*40
