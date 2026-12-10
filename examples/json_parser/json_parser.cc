@@ -513,6 +513,14 @@ ParagraphStyleOwner ParseParagraphStyle(const Value& style_data) {
   // Parse horizontal_alignment
   ParseParagraphAlignment(style_data, para_style.get());
 
+  if (HasOptionalField(style_data, "max_justify_ratio")) {
+    auto ratio = GetRequiredField<float>(style_data, "max_justify_ratio");
+    if (textra_paragraph_style_set_max_justify_ratio(para_style.get(), ratio) !=
+        TEXTRA_STATUS_OK) {
+      throw std::runtime_error("max_justify_ratio must be between 0 and 1");
+    }
+  }
+
   // Parse vertical_alignment
   if (HasOptionalField(style_data, "vertical_alignment")) {
     auto alignment =

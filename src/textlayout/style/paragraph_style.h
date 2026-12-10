@@ -39,6 +39,10 @@ class ParagraphStyle {
     textra_paragraph_style_set_horizontal_alignment(
         data_.get(), static_cast<textra_horizontal_alignment_t>(value));
   }
+  float GetMaxJustifyRatio() const { return data_->max_justify_ratio; }
+  void SetMaxJustifyRatio(float value) {
+    textra_paragraph_style_set_max_justify_ratio(data_.get(), value);
+  }
   ParagraphVerticalAlignment GetVerticalAlign() const {
     return static_cast<ParagraphVerticalAlignment>(data_->vertical_alignment);
   }

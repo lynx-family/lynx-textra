@@ -28,6 +28,7 @@ textra_paragraph_style_create(textra_paragraph_style_t** out_style) {
     return status;
   }
   style->horizontal_alignment = TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
+  style->max_justify_ratio = 1.f;
   style->vertical_alignment = TEXTRA_VERTICAL_ALIGNMENT_CENTER;
   style->dominant_baseline = TEXTRA_DOMINANT_BASELINE_ALPHABETIC;
   style->write_direction = TEXTRA_WRITE_DIRECTION_AUTO;
@@ -60,6 +61,21 @@ textra_status_t TEXTRA_CALL textra_paragraph_style_get_horizontal_alignment(
     textra_horizontal_alignment_t* out_value) {
   if (!style || !out_value) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_value = style->horizontal_alignment;
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_set_max_justify_ratio(
+    textra_paragraph_style_t* style, float value) {
+  if (!style || !isfinite(value) || value < 0.f || value > 1.f)
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  style->max_justify_ratio = value;
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_get_max_justify_ratio(
+    const textra_paragraph_style_t* style, float* out_value) {
+  if (!style || !out_value) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  *out_value = style->max_justify_ratio;
   return TEXTRA_STATUS_OK;
 }
 

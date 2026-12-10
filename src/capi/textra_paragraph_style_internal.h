@@ -29,6 +29,7 @@ struct textra_paragraph_style {
   textra_paragraph_indent_t indent;
   textra_paragraph_spacing_t spacing;
   textra_horizontal_alignment_t horizontal_alignment;
+  float max_justify_ratio;
   textra_vertical_alignment_t vertical_alignment;
   textra_dominant_baseline_t dominant_baseline;
   textra_write_direction_t write_direction;
