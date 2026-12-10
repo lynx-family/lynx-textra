@@ -60,8 +60,6 @@ jobs:
       with:
         ref: ${{ github.workflow_sha }}
         persist-credentials: false
-    - name: Install GitHub CLI
-      run: command -v gh || (apt-get update && apt-get install -y gh)
     - name: Preserve release tooling before SDK checkout
       run: |
         RELEASE_TOOLS="$RUNNER_TEMP/textra-release-tools"
@@ -168,8 +166,6 @@ jobs:
       with:
         ref: ${{ github.workflow_sha }}
         persist-credentials: false
-    - name: Install GitHub CLI
-      run: command -v gh || (apt-get update && apt-get install -y gh)
     - name: Download and verify complete release package
       run: python3 tools/ios_tools/release_assets.py restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
         harmony --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony --require-existing

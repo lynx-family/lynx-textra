@@ -45,7 +45,7 @@ class PackagePromotionTest(unittest.TestCase):
 
     def release(self, repository, tag):
         return {"assets": [{"name": name} for name in self.remote],
-                "isPrerelease": self.prerelease}
+                "prerelease": self.prerelease}
 
     def download(self, repository, tag, name, directory):
         (Path(directory) / name).write_bytes(self.remote[name])
