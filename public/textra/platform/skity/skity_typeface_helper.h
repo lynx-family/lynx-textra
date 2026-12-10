@@ -12,6 +12,7 @@
 #include <skity/text/font.hpp>
 #include <skity/text/typeface.hpp>
 #include <utility>
+#include <vector>
 namespace skity {
 namespace textlayout {
 class SkityTypefaceHelper : public tttext::ITypefaceHelper {
@@ -100,6 +101,16 @@ class SkityTypefaceHelper : public tttext::ITypefaceHelper {
   }
 
   std::shared_ptr<Typeface> GetTypeface() const { return typeface_; }
+  std::vector<tttext::FontVariationCoordinate> GetFontVariations()
+      const override {
+    const auto position = typeface_->GetVariationDesignPosition();
+    std::vector<tttext::FontVariationCoordinate> variations;
+    variations.reserve(position.GetCoordinates().size());
+    for (const auto& coord : position.GetCoordinates()) {
+      variations.push_back({coord.axis, coord.value});
+    }
+    return variations;
+  }
   uint32_t GetUnitsPerEm() const override { return typeface_->GetUnitsPerEm(); }
 
  protected:

@@ -7,6 +7,7 @@
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 #include <textra/font_info.h>
+#include <textra/platform/skity/skity_typeface_helper.h>
 
 #include <array>
 #include <atomic>
@@ -14,6 +15,8 @@
 #include <initializer_list>
 #include <mutex>
 #include <numeric>
+#include <skity/text/font_arguments.hpp>
+#include <string_view>
 #include <thread>
 #include <unordered_set>
 #include <utility>
@@ -173,10 +176,11 @@ FontDescriptor SessionCacheDescriptor() {
 class CountingTypefaceHelper final : public ITypefaceHelper {
  public:
   CountingTypefaceHelper(uint32_t unique_id, TypefaceRef backing_typeface,
-                         bool allow_table_access)
+                         bool allow_table_access, uint32_t short_table = 0)
       : ITypefaceHelper(unique_id),
         backing_typeface_(std::move(backing_typeface)),
-        allow_table_access_(allow_table_access) {
+        allow_table_access_(allow_table_access),
+        short_table_(short_table) {
     font_style_ = backing_typeface_->FontStyle();
   }
 
@@ -221,7 +225,10 @@ class CountingTypefaceHelper final : public ITypefaceHelper {
     if (!allow_table_access_) {
       return 0;
     }
-    return backing_typeface_->GetTableData(tag, offset, length, data);
+    const size_t size =
+        backing_typeface_->GetTableData(tag, offset, length, data);
+    // Announce one extra byte so the following read returns a short table.
+    return !data && tag == short_table_ && size ? size + 1 : size;
   }
   uint16_t UnicharToGlyph(Unichar codepoint,
                           uint32_t variationSelector = 0) const override {
@@ -246,6 +253,7 @@ class CountingTypefaceHelper final : public ITypefaceHelper {
  private:
   TypefaceRef backing_typeface_;
   bool allow_table_access_;
+  const uint32_t short_table_;
   mutable std::atomic<int> font_data_calls_{0};
   mutable std::atomic<int> table_data_calls_{0};
 };
@@ -271,6 +279,18 @@ class SingleTypefaceFontManager final : public IFontManager {
  private:
   TypefaceRef typeface_;
 };
+
+ShapeResult ShapeWithTypeface(const TypefaceRef& typeface,
+                              std::u32string_view text, float size) {
+  FontmgrCollection collection(
+      std::make_shared<SingleTypefaceFontManager>(typeface));
+  ShaperSkShaper shaper(collection);
+  const ShapeStyle style(FontDescriptor(), size);
+  const auto length = static_cast<uint32_t>(text.size());
+  ShapeResult result(length, false);
+  shaper.OnShapeText(ShapeKey(text.data(), length, &style, false), &result);
+  return result;
+}
 
 }  // namespace
 
@@ -743,31 +763,53 @@ TEST(TTShaper, HarfBuzzUsesPerTableLoadingWithoutCallingGetFontData) {
   auto blob_typeface =
       std::make_shared<CountingTypefaceHelper>(9102, TFH_DEFAULT, false);
 
-  FontmgrCollection table_collection(
-      std::make_shared<SingleTypefaceFontManager>(table_typeface));
-  FontmgrCollection blob_collection(
-      std::make_shared<SingleTypefaceFontManager>(blob_typeface));
-  ShaperSkShaper table_shaper(table_collection);
-  ShaperSkShaper blob_shaper(blob_collection);
-
-  const std::u32string text = U"Hello world fi";
-  const ShapeStyle style(FontDescriptor(), 16.f);
-  const ShapeKey key(text.c_str(), text.size(), &style, false);
-  ShapeResult table_result(text.size(), false);
-  ShapeResult blob_result(text.size(), false);
-
-  table_shaper.OnShapeText(key, &table_result);
-  blob_shaper.OnShapeText(key, &blob_result);
+  const auto table_result =
+      ShapeWithTypeface(table_typeface, U"Hello world fi", 16.f);
+  const auto blob_result =
+      ShapeWithTypeface(blob_typeface, U"Hello world fi", 16.f);
 
   EXPECT_EQ(table_typeface->font_data_calls(), 0);
   EXPECT_GT(table_typeface->table_data_calls(), 0);
-  EXPECT_GT(blob_typeface->font_data_calls(), 0);
+  EXPECT_EQ(blob_typeface->font_data_calls(), 2);  // One pointer and one size.
 
   ASSERT_EQ(table_result.GlyphCount(), blob_result.GlyphCount());
   ASSERT_GT(table_result.GlyphCount(), 0u);
   for (uint32_t i = 0; i < table_result.GlyphCount(); ++i) {
     EXPECT_EQ(table_result.Glyphs(i), blob_result.Glyphs(i));
     EXPECT_FLOAT_EQ(table_result.Advances(i)[0], blob_result.Advances(i)[0]);
+  }
+}
+
+TEST(TTShaper, HarfBuzzIgnoresShortSubstitutionTableReads) {
+  const auto short_gsub = std::make_shared<CountingTypefaceHelper>(
+      9103, TFH_DEFAULT, true, skity::SetFourByteTag('G', 'S', 'U', 'B'));
+  EXPECT_EQ(ShapeWithTypeface(TFH_DEFAULT, U"fi", 16.f).GlyphCount(), 1u);
+  EXPECT_EQ(ShapeWithTypeface(short_gsub, U"fi", 16.f).GlyphCount(), 2u);
+  EXPECT_EQ(short_gsub->font_data_calls(), 0);
+}
+
+TEST(TTShaper, HarfBuzzUsesNativeWeightForVariableKerning) {
+  constexpr float size = 64.f;
+  for (float weight : {400.f, 900.f}) {
+    skity::VariationPosition position;
+    position.AddCoordinate(skity::SetFourByteTag('w', 'g', 'h', 't'), weight);
+    position.AddCoordinate(skity::SetFourByteTag('o', 'p', 's', 'z'), 14.f);
+    skity::FontArguments args;
+    const auto varied =
+        TF_HELVETICA->MakeVariation(args.SetVariationDesignPosition(position));
+    ASSERT_TRUE(varied);
+    const auto typeface =
+        std::make_shared<skity::textlayout::SkityTypefaceHelper>(varied);
+    const auto result = ShapeWithTypeface(typeface, U"AV", size);
+    ASSERT_EQ(result.GlyphCount(), 2u);
+    // In the bundled Inter, the AV pair has -140 / -180 design units of
+    // kerning at these weights. Subtract the native, unkerned A advance to
+    // isolate the adjustment made by HarfBuzz's GPOS implementation.
+    const float native_advance =
+        typeface->GetHorizontalAdvance(result.Glyphs(0), size);
+    const float kern =
+        (weight == 400.f ? -140.f : -180.f) * size / varied->GetUnitsPerEm();
+    EXPECT_NEAR(result.Advances(0)[0] - native_advance, kern, 0.01f);
   }
 }
 
