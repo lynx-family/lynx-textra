@@ -330,6 +330,7 @@ executable("typeface_tables_test") {
   testonly = true
   sources = [ "capi/textra_typeface_tables_test.cc" ]
   include_dirs = [ "//" ]
+  configs += [ "//third_party/harfbuzz:harfbuzz_config" ]
   deps = [ "//src:capi" ]
   if (is_mac) {
     frameworks = [
