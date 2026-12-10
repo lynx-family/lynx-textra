@@ -18,13 +18,14 @@ jobs download and verify those packages; they contain no SDK compilation steps.
 
 | Platform | GitHub assets | Registry |
 | --- | --- | --- |
-| Android | `lynxtextra-<tag>.aar`, `lynxtextra-maven-<tag>.zip` | Maven Central |
-| iOS | `LynxTextra-<tag>.xcframework.zip`, `LynxTextra.podspec`, `LynxTextra.podspec.json` | `lynx-family/Specs` |
-| Harmony | `lynxtextra-harmony-<version>.har`, versioned changelog | OHPM |
+| Android | `lynxtextra-<tag>.aar`, plus a signed Maven ZIP for regular releases | Sonatype Snapshots or Maven Central |
+| iOS | `LynxTextra-<tag>.xcframework.zip` and both Podspec formats with the channel's version | `lynx-family/Specs` |
+| Harmony | One HAR with the channel's version, plus a changelog asset for regular releases | OHPM |
 
 Each platform also uploads `textra-<platform>-<tag>.manifest.json`, containing its
 repository, tag, exact source commit, file sizes and SHA256 hashes. The manifest
-is uploaded last as the package completion marker. Uploads never replace assets:
+is uploaded last as the package completion marker. Prereleases use
+`android-snapshot`, `ios-snapshot`, and `harmony-snapshot` in the manifest name. Uploads never replace assets:
 existing files must have identical bytes. Restore verifies the manifest, current
 tag commit and all files in an isolated directory before making them available
 to a publisher. An optional leading `v` is retained in the tag and removed from
@@ -37,15 +38,13 @@ For a tag such as `v0.3.0-rc.9`, prereleases publish version
   Enable snapshots for the Central namespace and configure the
   `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD` secrets.
   Consumers must add the Sonatype Snapshot repository.
-- iOS publishes a versioned Podspec to Lynx Specs using the same checked
-  XCFramework URL and SHA-256.
+- iOS generates the Snapshot Podspec during packaging and publishes the
+  verified JSON from the GitHub assets to Lynx Specs.
 - Harmony builds a HAR with the Snapshot version in its package metadata and
   stores it with a separate `harmony-snapshot` manifest before OHPM uploads it.
 
-The GitHub packages for the unsuffixed tag are also prepared for promotion.
-Android's signed Portal ZIP is generated locally, and its AAR must exactly match
-the standalone GitHub AAR. Harmony packages both versions at build time so
-promotion can reuse the correct HAR without rewriting compiled metadata.
+For regular releases, the AAR inside the signed Maven Portal ZIP must exactly
+match the standalone GitHub AAR.
 
 SDK sources are checked out at the resolved tag commit. Tooling is preserved
 from the workflow commit before that checkout, so manual runs do not silently
@@ -54,17 +53,15 @@ switch to older publication helpers from the SDK tag.
 Daily uses the same AAR, XCFramework and HAR build entry point. Its packages
 are stored as GitHub assets for benchmarking.
 
-## Promote a prerelease
+## Start a regular release
 
-1. Wait for all prerelease package builds to succeed.
-2. Edit the same GitHub Release and clear **Set as a pre-release**.
-3. Its `released` event runs the workflows. Existing complete packages are
-   restored and SDK compilation is skipped, then registry publication proceeds.
+Create a new tag and publish it as a regular GitHub Release. The workflow builds
+that tag's packages using its version, without appending the Snapshot suffix.
+Use the original channel to retry publication for an existing tag.
 
 The workflows subscribe to `published` for prereleases and `released` for regular
-releases and promotions. A job filter skips the companion `published` event for
-regular releases to avoid double publication. Per-tag concurrency serializes
-runs. Regular releases created directly also build packages on their first run.
+releases. A job filter skips the companion `published` event for regular releases
+to avoid double publication. Per-tag concurrency serializes runs.
 
 If needed, retry from Actions using an existing Release tag:
 
@@ -92,27 +89,19 @@ this change does not add deduplication inside those registries. iOS retains its
 existing matching-Specs-entry checks.
 
 The Release flag is resolved at the start and checked again before publication.
-Do not change it while publishing jobs are running. Converting back to prerelease
-does not remove versions already published to registries. A failed partial asset
-upload must be repaired using the original package/manifest; a normal retry will
-not overwrite it with a new build.
-
-Clearing the flag switches registry publication to the unsuffixed tag version. Promoting
-`1.2.3-rc.1` still publishes version `1.2.3-rc.1`. To publish version `1.2.3`,
-create/build that tag first; it can itself be marked as a prerelease for testing.
+Keep the Release flag fixed for the life of the tag. A failed partial asset upload
+must be repaired using the original package and manifest. Uploads use immutable
+filenames, so a retry preserves any files that were already published.
 
 ## Compatibility and validation
 
 This package-manifest format applies to releases built with these workflows.
-Older releases without a complete manifest cannot be promoted through the new
-path: use a new tag, or explicitly audit and restore the original files and
-matching manifest. Never rebuild and overwrite an existing release.
+A retry requires a manifest that matches the tag, channel, and assets.
 
 `validation=true` with `platform=ios` creates an isolated non-latest prerelease
 and validates/stores its GitHub binary package without writing to Specs. It
 cannot be combined with `publish_only=true`. See
 [iOS binary distribution](ios-release.md) for details.
 
-Merge the workflow changes before creating tags that should support automatic
-promotion. Existing tags/runs keep their original workflow definitions. Manual
-runs from an updated branch use that workflow version and the requested SDK tag.
+Existing workflow runs keep their original definitions. Manual dispatch uses the
+workflow at the dispatch ref and the SDK source at the requested tag.

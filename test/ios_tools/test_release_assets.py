@@ -20,7 +20,7 @@ import release_assets  # noqa: E402
 import release_utils  # noqa: E402
 
 
-class PackagePromotionTest(unittest.TestCase):
+class ReleasePackageTest(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
@@ -64,8 +64,10 @@ class PackagePromotionTest(unittest.TestCase):
             (self.build / name).write_bytes(b"package content")
         if platform == "android":
             self.make_maven_bundle()
-        elif platform == "ios":
-            self.make_xcframework()
+        elif platform in ("ios", "ios-snapshot"):
+            self.make_xcframework("1.2.3-SNAPSHOT" if platform == "ios-snapshot" else "1.2.3")
+        elif platform == "harmony-snapshot":
+            self.make_harmony_snapshot("1.2.3-SNAPSHOT")
 
     def make_maven_bundle(self, version="1.2.3", aar=b"package content"):
         prefix = "org/lynxsdk/lynx/lynxtextra/1.2.3/lynxtextra-1.2.3"
@@ -79,7 +81,7 @@ class PackagePromotionTest(unittest.TestCase):
                 # Fixtures test packaging/integrity, not cryptographic signing.
                 package.writestr(prefix + "." + extension + ".asc", b"signature")
 
-    def make_xcframework(self):
+    def make_xcframework(self, version="1.2.3"):
         archive = self.build / release_assets.asset_names("ios", self.tag)[0]
         libraries = []
         with zipfile.ZipFile(archive, "w") as package:
@@ -95,7 +97,7 @@ class PackagePromotionTest(unittest.TestCase):
                     plistlib.dumps({"MinimumOSVersion": "12.0"}))
             package.writestr("LynxTextra.xcframework/Info.plist",
                              plistlib.dumps({"AvailableLibraries": libraries}))
-        spec = {"platforms": {"ios": "12.0"},
+        spec = {"version": version, "platforms": {"ios": "12.0"},
                 "source": {"sha256": release_utils.sha256(archive)}}
         (self.build / "LynxTextra.podspec.json").write_text(json.dumps(spec))
 
@@ -107,49 +109,56 @@ class PackagePromotionTest(unittest.TestCase):
         return release_assets.restore(self.repository, platform, self.tag,
                                       self.sha, self.root / "publish", required)
 
-    def test_registry_podspec_reuses_the_archive_with_a_distinct_version(self):
-        source = {"version": "1.2.3", "source": {"http": "https://example.test/sdk.zip", "sha256": "c" * 64}}
-        path = self.build / "LynxTextra.podspec.json"
-        path.write_text(json.dumps(source))
-        release_assets.prepare_podspec(self.repository, self.tag, self.build,
-                                       "prerelease", "1.2.3-SNAPSHOT")
-        registry = json.loads((self.build / "LynxTextra.registry.podspec.json").read_text())
-        self.assertEqual(registry, dict(source, version="1.2.3-SNAPSHOT"))
-        self.assertEqual(json.loads(path.read_text()), source)
+    def make_harmony_snapshot(self, version):
+        name, = release_assets.asset_names("harmony-snapshot", self.tag)
+        descriptor = json.dumps({"name": "@lynx/lynxtextra", "version": version}).encode()
+        with tarfile.open(self.build / name, "w:gz") as archive:
+            entry = tarfile.TarInfo("package/oh-package.json5")
+            entry.size = len(descriptor)
+            archive.addfile(entry, io.BytesIO(descriptor))
+
+    def test_ios_podspec_must_match_its_channel(self):
+        self.make_package("ios")
+        with self.assertRaisesRegex(ValueError, "Podspec version"):
+            self.upload("ios-snapshot")
+        self.make_xcframework("1.2.3-SNAPSHOT")
+        with self.assertRaisesRegex(ValueError, "Podspec version"):
+            self.upload("ios")
 
     def test_harmony_snapshot_must_have_the_version_inside_the_built_har(self):
-        name, = release_assets.asset_names("harmony-snapshot", self.tag)
-        for version in ("1.2.3", "1.2.3-SNAPSHOT"):
-            descriptor = json.dumps({"name": "@lynx/lynxtextra", "version": version}).encode()
-            with tarfile.open(self.build / name, "w:gz") as archive:
-                entry = tarfile.TarInfo("package/oh-package.json5")
-                entry.size = len(descriptor)
-                archive.addfile(entry, io.BytesIO(descriptor))
-            if version.endswith("-SNAPSHOT"):
-                release_assets.verify_package("harmony-snapshot", self.tag, self.build)
-            else:
-                with self.assertRaisesRegex(ValueError, "identity mismatch"):
-                    release_assets.verify_package("harmony-snapshot", self.tag, self.build)
+        self.make_harmony_snapshot("1.2.3")
+        with self.assertRaisesRegex(ValueError, "identity mismatch"):
+            self.upload("harmony-snapshot")
 
-    def test_prerelease_to_regular_release_reuses_exact_bytes_for_every_platform(self):
-        for platform in ["android", "ios", "harmony"]:
+    def test_retries_restore_identical_assets_for_each_channel(self):
+        for platform in ("android", "ios", "harmony",
+                         "android-snapshot", "ios-snapshot", "harmony-snapshot"):
             with self.subTest(platform=platform):
                 self.remote.clear()
                 self.uploads.clear()
+                self.prerelease = platform.endswith("-snapshot")
                 self.make_package(platform)
                 self.upload(platform)
                 manifest = release_assets.manifest_name(platform, self.tag)
-                self.assertEqual(self.uploads[-1], manifest)
-                self.prerelease = True
-                with self.assertRaisesRegex(ValueError, "regular GitHub Release"):
-                    release_assets.require_stable(self.repository, self.tag)
-                self.prerelease = False
-                release_assets.require_stable(self.repository, self.tag)
+                names = release_assets.asset_names(platform, self.tag)
+                self.assertEqual(self.uploads, [*names, manifest])
                 self.assertTrue(self.restore(platform))
-                for name in release_assets.asset_names(platform, self.tag):
+                for name in names:
                     self.assertEqual((self.root / "publish" / name).read_bytes(),
                                      (self.build / name).read_bytes())
-                self.assertEqual(len(self.uploads), len(self.remote))
+
+    def test_switch_to_regular_release_is_rejected_for_snapshot_assets(self):
+        self.prerelease = False
+        for platform in ("android-snapshot", "ios-snapshot", "harmony-snapshot"):
+            with self.subTest(platform=platform):
+                marker = release_assets.manifest_name(platform, self.tag)
+                self.remote = {marker: b"manifest"}
+                with self.assertRaisesRegex(ValueError, "Use a new tag"):
+                    release_assets.require_stable(self.repository, self.tag)
+        name, = release_assets.asset_names("harmony-snapshot", self.tag)
+        self.remote = {name: b"HAR uploaded before completion marker"}
+        with self.assertRaisesRegex(ValueError, "Use a new tag"):
+            release_assets.require_stable(self.repository, self.tag)
 
     def test_absent_packages_may_build_only_when_not_publish_only(self):
         self.assertFalse(self.restore("android", required=False))

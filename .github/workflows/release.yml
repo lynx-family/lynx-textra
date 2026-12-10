@@ -102,6 +102,7 @@ jobs:
     if: github.event_name == 'release' || inputs.platform == 'all' || inputs.platform == 'android'
     runs-on: lynx-ubuntu-22.04-large
     env:
+      PACKAGE_PLATFORM: ${{ needs.resolve-release.outputs.channel == 'prerelease' && 'android-snapshot' || 'android' }}
       TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
       VERSION: ${{ needs.resolve-release.outputs.version }}
       GH_TOKEN: ${{ github.token }}
@@ -121,7 +122,7 @@ jobs:
         echo "RELEASE_TOOLS=$RELEASE_TOOLS" >> "$GITHUB_ENV"
     - name: Restore verified release package
       run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release ${{ inputs.publish_only
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release ${{ inputs.publish_only
         && '--require-existing' || '' }}
       id: package
     - name: Check out exact SDK source
@@ -147,7 +148,7 @@ jobs:
           --output "out/android-release/lynxtextra-${TAG_NAME}.aar"
       if: steps.package.outputs.restored != 'true'
     - name: Prepare signed Maven publication bundle
-      if: steps.package.outputs.restored != 'true'
+      if: needs.resolve-release.outputs.channel == 'stable' && steps.package.outputs.restored != 'true'
       run: |
         cd platform/android
         ./gradlew publish -Pversion="$VERSION" \
@@ -165,7 +166,7 @@ jobs:
         SIGNING_SECRET_KEY: ${{ secrets.SIGNING_SECRET_KEY }}
     - name: Upload immutable package and completion manifest
       run: python3 "$RELEASE_TOOLS/release_assets.py" upload --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release
       if: steps.package.outputs.restored != 'true'
   github-ios-release:
     needs: resolve-release
@@ -175,8 +176,9 @@ jobs:
       LANG: en_US.UTF-8
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
       IOS_DEPLOYMENT_TARGET: '12.0'
+      PACKAGE_PLATFORM: ${{ needs.resolve-release.outputs.channel == 'prerelease' && 'ios-snapshot' || 'ios' }}
       TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
-      VERSION: ${{ needs.resolve-release.outputs.version }}
+      VERSION: ${{ needs.resolve-release.outputs.registry_version || needs.resolve-release.outputs.version }}
       BUNDLE_GEMFILE: ${{ github.workspace }}/demos/darwin/ios/TextlayoutDemo/Gemfile
       GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     permissions:
@@ -195,7 +197,7 @@ jobs:
         echo "RELEASE_TOOLS=$RELEASE_TOOLS" >> "$GITHUB_ENV"
     - name: Restore verified release package
       run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        ios --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release ${{ inputs.publish_only
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release ${{ inputs.publish_only
         && '--require-existing' || '' }}
       id: package
     - name: Check out exact SDK source
@@ -265,7 +267,7 @@ jobs:
       if: steps.package.outputs.restored != 'true'
     - name: Upload immutable package and completion manifest
       run: python3 "$RELEASE_TOOLS/release_assets.py" upload --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        ios --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release
       if: steps.package.outputs.restored != 'true'
     - name: Save release validation logs
       if: always()
@@ -287,6 +289,7 @@ jobs:
     permissions:
       contents: read
     env:
+      PACKAGE_PLATFORM: ${{ needs.resolve-release.outputs.channel == 'prerelease' && 'android-snapshot' || 'android' }}
       TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
       VERSION: ${{ needs.resolve-release.outputs.registry_version }}
       GH_TOKEN: ${{ github.token }}
@@ -298,7 +301,7 @@ jobs:
         persist-credentials: false
     - name: Download and verify complete release package
       run: python3 tools/ios_tools/release_assets.py restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release --require-existing
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release --require-existing
     - name: Require a regular Release before publication
       if: needs.resolve-release.outputs.channel == 'stable'
       run: python3 tools/ios_tools/release_assets.py require-stable --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME"
@@ -336,6 +339,7 @@ jobs:
     permissions:
       contents: read
     env:
+      PACKAGE_PLATFORM: ${{ needs.resolve-release.outputs.channel == 'prerelease' && 'ios-snapshot' || 'ios' }}
       TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
       VERSION: ${{ needs.resolve-release.outputs.registry_version }}
       RELEASE_CHANNEL: ${{ needs.resolve-release.outputs.channel }}
@@ -352,11 +356,7 @@ jobs:
         persist-credentials: false
     - name: Download and verify complete release package
       run: python3 tools/ios_tools/release_assets.py restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        ios --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release --require-existing
-    - name: Prepare registry Podspec from the verified GitHub package
-      run: |
-        python3 tools/ios_tools/release_assets.py prepare-podspec --repository "$GITHUB_REPOSITORY" \
-          --tag "$TAG_NAME" --expected-channel "$RELEASE_CHANNEL" --registry-version "$VERSION" --directory out/ios-release
+        "$PACKAGE_PLATFORM" --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release --require-existing
     - name: Python Setup
       uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
@@ -371,7 +371,7 @@ jobs:
     - name: Install and link the binary pod independently
       run: |
         python3 tools/ios_tools/verify_binary_pod.py \
-          --spec out/ios-release/LynxTextra.registry.podspec.json \
+          --spec out/ios-release/LynxTextra.podspec.json \
           --gemfile "$BUNDLE_GEMFILE" \
           --deployment-target "$IOS_DEPLOYMENT_TARGET" \
           --output-dir "$RUNNER_TEMP/textra-ios-consumer"
@@ -392,13 +392,13 @@ jobs:
         python3 "$GITHUB_WORKSPACE/tools/ios_tools/release_utils.py" publication-policy \
           --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --expected-channel "$RELEASE_CHANNEL"
         python3 "$GITHUB_WORKSPACE/tools/ios_tools/publish_specs.py" \
-          --spec "$GITHUB_WORKSPACE/out/ios-release/LynxTextra.registry.podspec.json"
+          --spec "$GITHUB_WORKSPACE/out/ios-release/LynxTextra.podspec.json"
     - name: Install and link the published version from Specs
       run: |
         python3 tools/ios_tools/verify_binary_pod.py \
           --specs-version "$VERSION" \
           --specs-url https://github.com/lynx-family/Specs.git \
-          --expected-spec out/ios-release/LynxTextra.registry.podspec.json \
+          --expected-spec out/ios-release/LynxTextra.podspec.json \
           --gemfile "$BUNDLE_GEMFILE" \
           --deployment-target "$IOS_DEPLOYMENT_TARGET" \
           --output-dir "$RUNNER_TEMP/textra-ios-specs-consumer"
