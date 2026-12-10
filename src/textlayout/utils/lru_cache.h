@@ -48,6 +48,13 @@ class LruCache {
   };
 
   void setOnEntryRemovedListener(OnEntryRemoved<TKey, TValue>* listener);
+  size_t getMaxCapacity() const { return mMaxCapacity; }
+  void setMaxCapacity(size_t maxCapacity) {
+    mMaxCapacity = maxCapacity;
+    if (maxCapacity != kUnlimitedCapacity) {
+      while (size() > maxCapacity) removeOldest();
+    }
+  }
   size_t size() const;
   TValue* get(const TKey& key);
   TValue* put(const TKey& key, TValue value);
@@ -127,7 +134,7 @@ class LruCache {
   OnEntryRemoved<TKey, TValue>* mListener;
   Entry* mOldest;
   Entry* mYoungest;
-  uint32_t mMaxCapacity;
+  size_t mMaxCapacity;
   //    TValue mNullValue;
 
  public:

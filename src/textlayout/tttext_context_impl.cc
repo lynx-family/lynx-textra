@@ -12,6 +12,7 @@
 #include <utility>
 
 #include "src/textlayout/layout_position.h"
+#include "src/textlayout/shape_cache.h"
 namespace ttoffice {
 namespace tttext {
 namespace {
@@ -79,6 +80,26 @@ TTTextContextImpl::TTTextContextImpl()
 TTTextContext::TTTextContext() : impl_(std::make_unique<TTTextContextImpl>()) {}
 
 TTTextContext::~TTTextContext() = default;
+
+ShapeCache& ShapeCache::ForContext(TTTextContext* context) {
+  auto* cache = context ? context->GetImpl().GetShaperCache() : nullptr;
+  if (cache) return *cache;
+  // Shapers can run during static initialization and teardown.
+  static auto* const global_cache = new ShapeCache(true);
+  return *global_cache;
+}
+
+std::shared_ptr<ShapeCache> TTTextContext::CreateShaperCache(bool thread_safe) {
+  return std::make_shared<ShapeCache>(thread_safe);
+}
+
+void TTTextContext::SetShaperCache(std::shared_ptr<ShapeCache> cache) {
+  impl_->shaper_cache_ = std::move(cache);
+}
+
+std::shared_ptr<ShapeCache> TTTextContext::GetShaperCache() const {
+  return impl_->shaper_cache_;
+}
 
 bool TTTextContext::IsLastLineCanOverflow() const {
   return impl_->last_line_can_overflow_;

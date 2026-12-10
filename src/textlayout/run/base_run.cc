@@ -12,7 +12,6 @@
 #include <utility>
 
 #include "src/textlayout/paragraph_impl.h"
-#include "src/textlayout/shape_cache.h"
 #include "src/textlayout/style/style_manager.h"
 #include "src/textlayout/tt_shaper.h"
 #include "src/textlayout/utils/float_comparison.h"
