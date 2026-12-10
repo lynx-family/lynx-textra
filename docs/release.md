@@ -2,7 +2,9 @@
 
 GitHub Release's **Set as a pre-release** flag determines registry publication.
 Manual dispatch defaults to `release_channel=prerelease` and checks that the target Release matches. Select `stable` for a regular release.
-Version suffixes such as `alpha` and `rc` do not determine this policy.
+Regular releases require an `a.b.c` version with three numeric components and
+no suffix. Tags such as `1.2.3` and `v1.2.3` both publish version `1.2.3`.
+Use the prerelease channel for versions with suffixes such as `alpha` or `rc`.
 
 | Release state | Build/store GitHub packages | Publish to package registries |
 | --- | --- | --- |
