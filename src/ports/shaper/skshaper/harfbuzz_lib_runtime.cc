@@ -43,6 +43,9 @@ std::unique_ptr<HarfbuzzLib> HarfbuzzLib::LoadHarfbuzzLib() {
     return nullptr;
   }
 
+  *reinterpret_cast<void**>(&hb_lib.f_hb_face_create_for_tables) =
+      dlsym(dlhnd, "hb_face_create_for_tables");
+
   return std::make_unique<HarfbuzzLib>(hb_lib);
 }
 
