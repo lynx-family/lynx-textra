@@ -1,0 +1,328 @@
+name: Daily SDK and packaged performance
+'on':
+  schedule:
+  - cron: 0 17 * * *
+  workflow_dispatch: {}
+permissions:
+  contents: read
+concurrency:
+  group: textra-daily-sdk
+  cancel-in-progress: false
+jobs:
+  prepare:
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    outputs:
+      changed: ${{ steps.plan.outputs.changed }}
+      source_sha: ${{ steps.plan.outputs.source_sha }}
+      tag: ${{ steps.plan.outputs.tag }}
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: automation
+        persist-credentials: false
+    - run: mkdir plan
+    - run: 'python3 automation/tools/daily_release.py prepare --repository "$GITHUB_REPOSITORY" --plan plan/plan.json '
+      id: plan
+      env:
+        GH_TOKEN: ${{ github.token }}
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: daily-plan
+        path: plan/plan.json
+        if-no-files-found: error
+  build-sdk:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: macos
+          runner: macos-15
+        - platform: ios
+          runner: macos-15
+        - platform: android
+          runner: lynx-ubuntu-22.04-physical-medium
+    runs-on: ${{ matrix.runner }}
+    permissions:
+      contents: write
+    timeout-minutes: 150
+    defaults:
+      run:
+        working-directory: sdk-source
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TEXTRA_SOURCE_ROOT: ${{ github.workspace }}/sdk-source
+      DAILY_PLATFORM: ${{ matrix.platform }}
+      DAILY_SHA: ${{ needs.prepare.outputs.source_sha }}
+      DAILY_TAG: ${{ needs.prepare.outputs.tag }}
+      DEVELOPER_DIR: ${{ matrix.platform != 'android' && '/Applications/Xcode_16.4.app/Contents/Developer' || '' }}
+      LANG: en_US.UTF-8
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: automation
+        persist-credentials: false
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ needs.prepare.outputs.source_sha }}
+        path: sdk-source
+        fetch-depth: 0
+        persist-credentials: false
+        lfs: true
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: daily-plan
+        path: plan
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.13'
+    - run: python3 automation/tools/daily_release.py restore-platform --repository "$GITHUB_REPOSITORY" --plan plan/plan.json
+        --platform "$DAILY_PLATFORM" --directory out/daily
+      id: restore
+      working-directory: ${{ github.workspace }}
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '11'
+      if: matrix.platform == 'android' && steps.restore.outputs.restored != 'true'
+    - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '17'
+      if: matrix.platform == 'android' && steps.restore.outputs.restored != 'true'
+    - run: sdkmanager --install "cmake;3.18.1" "platforms;android-29" "build-tools;30.0.2" "platforms;android-35" "build-tools;35.0.0"
+        "ndk;21.1.6352462"
+      name: Install Android SDK tools
+      if: matrix.platform == 'android' && steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+    - uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b
+      with:
+        ruby-version: 4.0.5
+      if: matrix.platform == 'ios' && steps.restore.outputs.restored != 'true'
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      if: steps.restore.outputs.restored != 'true'
+      with:
+        path: ~/.habitat_cache
+        key: daily-hab-${{ runner.os }}-${{ hashFiles('sdk-source/DEPS', 'sdk-source/hab.ci/*') }}
+    - name: Fetch SDK dependencies
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}/sdk-source
+      run: 'python3 -m pip install PyYAML requests
+
+        tools/hab sync .'
+    - run: cd sdk-source && tools/hab sync . --target-only --target "skity-${{ matrix.platform == 'android' && 'android' ||
+        'macos' }}"
+      name: Fetch pinned Skity renderer
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+    - run: "set -euo pipefail\nif [ \"$DAILY_PLATFORM\" = android ]; then\n  python3 - <<'PYCODE'\nimport json, zipfile\n\
+        from pathlib import Path\nlock=json.loads(Path('sdk-source/hab.ci/skity.json').read_text())['artifacts']['android']\n\
+        with zipfile.ZipFile(Path('sdk-source/third_party/skity_release/android')/lock['filename']) as z:\n    z.extractall('out/skity')\n\
+        PYCODE\n  echo 'SKITY_PATH=out/skity' >> \"$GITHUB_ENV\"\n  echo 'HOST_ABI=x86' >> \"$GITHUB_ENV\"\nelse\n  python3\
+        \ automation/test/daily/select_skity.py --platform \"$DAILY_PLATFORM\" --root sdk-source\nfi"
+      name: Select pinned renderer and host architecture
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+    - run: cd sdk-source/demos/darwin/ios/TextlayoutDemo && SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
+      if: matrix.platform == 'ios' && steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+    - run: 'set -eo pipefail
+
+        source sdk-source/tools/envsetup.sh
+
+        python3 automation/test/daily/build_sdk.py --platform "$DAILY_PLATFORM" --source-sha "$DAILY_SHA" --tag "$DAILY_TAG"
+        --output out/build
+
+        python3 automation/test/daily/package.py --platform "$DAILY_PLATFORM" --sdk out/build/sdk --source-sha "$DAILY_SHA"
+        --abi "$HOST_ABI" --skity "$SKITY_PATH" --output out/host
+
+        mkdir -p out/daily
+
+        cp out/build/sdk-*.tar.gz out/host/performance-*.tar.gz out/daily/'
+      name: Build SDK, then link public-API performance host
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+    - run: python3 automation/tools/daily_release.py upload-platform --repository "$GITHUB_REPOSITORY" --plan plan/plan.json
+        --platform "$DAILY_PLATFORM" --directory out/daily
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+  build-harmony:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: lynx-custom-container
+    container:
+      image: ghcr.io/lynx-family/ubuntu24.04-harmony@sha256:bf493c3710de3c44bfa84caf402c0727b9310c42497f6e52580ad441ea640ef1
+      credentials:
+        username: lynx-family
+        password: ${{ github.token }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: sdk-source
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TEXTRA_SOURCE_ROOT: ${{ github.workspace }}/sdk-source
+      DAILY_PLATFORM: harmony
+      DAILY_SHA: ${{ needs.prepare.outputs.source_sha }}
+      DAILY_TAG: ${{ needs.prepare.outputs.tag }}
+      LANG: en_US.UTF-8
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: automation
+        persist-credentials: false
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ needs.prepare.outputs.source_sha }}
+        path: sdk-source
+        fetch-depth: 0
+        persist-credentials: false
+        lfs: true
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: daily-plan
+        path: plan
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.13'
+    - run: command -v gh || (apt-get update && apt-get install -y gh)
+      working-directory: ${{ github.workspace }}
+    - run: python3 automation/tools/daily_release.py restore-platform --repository "$GITHUB_REPOSITORY" --plan plan/plan.json
+        --platform "$DAILY_PLATFORM" --directory out/daily
+      id: restore
+      working-directory: ${{ github.workspace }}
+    - uses: actions/cache@caa296126883cff596d87d8935842f9db880ef25
+      if: steps.restore.outputs.restored != 'true'
+      with:
+        path: ~/.habitat_cache
+        key: daily-hab-${{ runner.os }}-${{ hashFiles('sdk-source/DEPS', 'sdk-source/hab.ci/*') }}
+    - name: Fetch SDK dependencies
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}/sdk-source
+      run: 'python3 -m pip install PyYAML requests
+
+        tools/hab sync .'
+    - run: 'set -eo pipefail
+
+        source sdk-source/tools/envsetup.sh
+
+        python3 automation/test/daily/build_sdk.py --platform harmony --source-sha "$DAILY_SHA" --tag "$DAILY_TAG" --output
+        out/build
+
+        mkdir -p out/daily
+
+        cp out/build/sdk-harmony.tar.gz out/daily/'
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+    - run: python3 automation/tools/daily_release.py upload-platform --repository "$GITHUB_REPOSITORY" --plan plan/plan.json
+        --platform harmony --directory out/daily
+      if: steps.restore.outputs.restored != 'true'
+      working-directory: ${{ github.workspace }}
+  complete-packages:
+    needs:
+    - prepare
+    - build-sdk
+    - build-harmony
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: automation
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: daily-plan
+        path: plan
+    - run: python3 automation/tools/daily_release.py seal --repository "$GITHUB_REPOSITORY" --plan plan/plan.json --output
+        daily-manifest.json
+  performance:
+    needs:
+    - prepare
+    - complete-packages
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - platform: macos
+          runner: lynx-darwin-15.6.1-medium
+        - platform: ios
+          runner: lynx-darwin-15.6.1-medium
+        - platform: android
+          runner: lynx-ubuntu-22.04-physical-medium
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 240
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: automation
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: daily-plan
+        path: plan
+    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      with:
+        python-version: '3.13'
+    - run: command -v gh || brew install gh
+      if: runner.os == 'macOS'
+    - run: python3 automation/tools/daily_release.py download --repository "$GITHUB_REPOSITORY" --plan plan/plan.json --platform
+        "${{ matrix.platform }}" --directory inputs
+    - run: python3 automation/test/perf/android_emulator.py start --abi x86 --state out/emulator.json
+      if: matrix.platform == 'android'
+    - run: python3 automation/test/daily/compare.py --platform "${{ matrix.platform }}" --input inputs --output out/results
+      name: Compare 33 texts with native cache off/on and Skity cache off
+    - run: python3 automation/test/perf/android_emulator.py stop --state out/emulator.json
+      if: always() && matrix.platform == 'android'
+    - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+      with:
+        name: daily-performance-${{ matrix.platform }}
+        path: out/results
+        if-no-files-found: error
+      if: always()
+  report:
+    needs:
+    - prepare
+    - complete-packages
+    - performance
+    if: always() && needs.complete-packages.result == 'success'
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+    - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      with:
+        ref: ${{ github.workflow_sha }}
+        path: automation
+        persist-credentials: false
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      with:
+        name: daily-plan
+        path: plan
+    - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      continue-on-error: true
+      with:
+        pattern: daily-performance-*
+        path: reports
+    - run: "mkdir -p report-inputs\nfor platform in ios android macos; do\n  if [ -d \"reports/daily-performance-$platform\"\
+        \ ]; then\n    cp -R \"reports/daily-performance-$platform\" \"report-inputs/$platform\"\n  fi\ndone"
+    - run: python3 automation/tools/daily_release.py report --repository "$GITHUB_REPOSITORY" --plan plan/plan.json --directory
+        report-inputs

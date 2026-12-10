@@ -29,6 +29,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('action',choices=['start','stop'])
     parser.add_argument('--state',type=Path,required=True)
+    parser.add_argument('--abi',help='Require an existing AVD matching the packaged SDK ABI')
     args = parser.parse_args()
     sdk = Path(os.environ['ANDROID_HOME'])
     adb,emulator = sdk/'platform-tools/adb',sdk/'emulator/emulator'
@@ -39,6 +40,18 @@ def main():
                            check=False,capture_output=True,timeout=15)
         return 0
     avds = subprocess.check_output([str(emulator),'-list-avds'],text=True).splitlines()
+    if args.abi:
+        home = Path(os.environ.get('ANDROID_AVD_HOME', str(Path.home()/'.android/avd')))
+        matching = []
+        for avd in avds:
+            pointer = home/(avd+'.ini')
+            config = home/(avd+'.avd/config.ini')
+            if pointer.exists():
+                for line in pointer.read_text().splitlines():
+                    if line.startswith('path='):config=Path(line[5:])/'config.ini'
+            if config.exists() and ('abi.type='+args.abi) in config.read_text().splitlines():
+                matching.append(avd)
+        avds = matching
     if not avds: raise RuntimeError('runner has no AVD; use Lynx Android E2E runner')
     args.state.parent.mkdir(parents=True,exist_ok=True)
     port = choose_port();serial = 'emulator-'+str(port)

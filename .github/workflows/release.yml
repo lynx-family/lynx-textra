@@ -84,7 +84,7 @@ jobs:
       run: |
         python3 tools/ios_tools/release_utils.py publication-policy \
           --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG"
-    if: github.event_name != 'release' || github.event.action != 'published' || github.event.release.prerelease
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'v0.0.1-daily.') && (github.event_name != 'release' || github.event.action != 'published' || github.event.release.prerelease) }}
   github-android-release:
     needs: resolve-release
     if: github.event_name == 'release' || inputs.platform == 'all' || inputs.platform == 'android'

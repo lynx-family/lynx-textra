@@ -180,7 +180,7 @@ def publication_policy(repository, tag):
     prerelease = data.get("isPrerelease")
     if not isinstance(prerelease, bool):
         raise ValueError("GitHub Release has no boolean prerelease status")
-    return {"publish_registries": str(not prerelease).lower()}
+    return {"publish_registries": str(not prerelease and not tag.startswith("v0.0.1-daily.")).lower()}
 
 
 def download(repository, tag, filename, directory):
