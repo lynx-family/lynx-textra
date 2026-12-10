@@ -37,8 +37,11 @@ jobs:
         fetch-depth: 0
         lfs: false
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      if: runner.os != 'macOS'
       with:
         python-version: '3.13'
+    - name: Verify runner Python
+      run: python3 -c 'import sys; assert sys.version_info >= (3, 9), sys.version'
     - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
       if: inputs.platform == 'android'
       with:
@@ -89,8 +92,11 @@ jobs:
       with:
         ref: ${{ inputs.candidate }}
     - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
+      if: runner.os != 'macOS'
       with:
         python-version: '3.13'
+    - name: Verify runner Python
+      run: python3 -c 'import sys; assert sys.version_info >= (3, 9), sys.version'
     - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
       with:
         name: performance-build-${{ inputs.platform }}

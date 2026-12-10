@@ -172,8 +172,11 @@ def mobile_skity(source, output, target, abi):
         'fonts/Noto_Sans_SC/NotoSansSC-VariableFont_wght.ttf',
         'fonts/Noto_Kufi_Arabic/NotoKufiArabic-VariableFont_wght.ttf',
         'fonts/Noto_Sans_Thai/NotoSansThai-VariableFont_wdth,wght.ttf',
-        'fonts/Noto_Color_Emoji/NotoColorEmoji-Regular.ttf',
         'fonts/Noto_Sans_Hebrew/NotoSansHebrew-VariableFont_wdth,wght.ttf']]
+    # The released Skity software renderer has unstable COLRv1 emoji pixels.
+    # Keep color-emoji coverage with pinned CBDT data instead of relaxing output checks.
+    emoji = fetch(output/'fonts', HERE/'fonts.android-emoji.lock.json')
+    fonts.insert(4, emoji[0])
     fonts += fetch(output/'fonts')
     lock = json.loads((source/'hab.ci/skity.json').read_text())['artifacts']['android']
     aar = source/'third_party/skity_release/android'/lock['filename']
