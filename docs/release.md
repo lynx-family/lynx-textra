@@ -1,13 +1,14 @@
 # SDK release policy
 
 GitHub Release's **Set as a pre-release** flag determines registry publication.
-The flag is queried from the target Release, including for manual dispatches.
+Manual dispatch defaults to `release_channel=prerelease` and checks that the target Release matches. Select `stable` for a regular release.
 Version suffixes such as `alpha` and `rc` do not determine this policy.
 
 | Release state | Build/store GitHub packages | Publish to package registries |
 | --- | --- | --- |
-| Published prerelease | Yes, or reuse verified packages | No |
-| Published regular release | Yes, or reuse verified packages | Yes |
+| Published prerelease | Yes, or reuse verified packages | Sonatype Snapshots, Lynx Specs and OHPM with `-SNAPSHOT` |
+| Published regular release | Yes, or reuse verified packages | Maven Central, Lynx Specs and OHPM with the tag version |
+| Daily prerelease or isolated iOS validation | GitHub assets only | No |
 | Draft, missing release, unavailable or malformed status | Stop | No |
 
 ## Build once, publish the same packages
@@ -29,12 +30,22 @@ tag commit and all files in an isolated directory before making them available
 to a publisher. An optional leading `v` is retained in the tag and removed from
 the package version.
 
-Android prerelease builds need the existing PGP signing secrets because they
-prepare the complete signed Maven bundle, including its POM. The bundle's AAR
-must exactly match the standalone GitHub AAR. **Signing does not publish to
-Maven**; the Central token is used only in the regular-release publication job.
-Pre-releases do not create a Specs App token or use OHPM publishing credentials.
-The iOS index is Lynx Specs, not CocoaPods trunk.
+For a tag such as `v0.3.0-rc.9`, prereleases publish version
+`0.3.0-rc.9-SNAPSHOT` to all three registries:
+
+- Android publishes the verified GitHub AAR with Gradle to Sonatype Snapshots.
+  Enable snapshots for the Central namespace and configure the
+  `MAVEN_CENTRAL_TOKEN_USERNAME` and `MAVEN_CENTRAL_TOKEN_PASSWORD` secrets.
+  Consumers must add the Sonatype Snapshot repository.
+- iOS publishes a versioned Podspec to Lynx Specs using the same checked
+  XCFramework URL and SHA-256.
+- Harmony builds a HAR with the Snapshot version in its package metadata and
+  stores it with a separate `harmony-snapshot` manifest before OHPM uploads it.
+
+The GitHub packages for the unsuffixed tag are also prepared for promotion.
+Android's signed Portal ZIP is generated locally, and its AAR must exactly match
+the standalone GitHub AAR. Harmony packages both versions at build time so
+promotion can reuse the correct HAR without rewriting compiled metadata.
 
 SDK sources are checked out at the resolved tag commit. Tooling is preserved
 from the workflow commit before that checkout, so manual runs do not silently
@@ -57,11 +68,11 @@ If needed, retry from Actions using an existing Release tag:
 ```sh
 # Android and iOS: strictly reuse existing packages.
 gh workflow run release.yml --ref main \
-  -f tag=1.2.3 -f platform=all -f publish_only=true
+  -f tag=1.2.3 -f platform=all -f release_channel=stable -f publish_only=true
 
 # Harmony: strictly reuse its existing package.
 gh workflow run harmony_release.yaml --ref main \
-  -f tag=1.2.3 -f publish_only=true
+  -f tag=1.2.3 -f release_channel=stable -f publish_only=true
 ```
 
 `release.yml` accepts `ios` (default), `android`, and `all` (Android and iOS).
@@ -83,7 +94,7 @@ does not remove versions already published to registries. A failed partial asset
 upload must be repaired using the original package/manifest; a normal retry will
 not overwrite it with a new build.
 
-Clearing the flag does not rename the tag or package version. Promoting
+Clearing the flag switches registry publication to the unsuffixed tag version. Promoting
 `1.2.3-rc.1` still publishes version `1.2.3-rc.1`. To publish version `1.2.3`,
 create/build that tag first; it can itself be marked as a prerelease for testing.
 

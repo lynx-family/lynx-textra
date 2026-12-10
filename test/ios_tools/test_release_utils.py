@@ -291,8 +291,20 @@ class PublicationPolicyTest(unittest.TestCase):
                     with mock.patch.object(release_utils, "github_api", return_value=data) as api:
                         self.assertEqual(
                             release_utils.publication_policy("owner/repo", tag),
-                            {"publish_registries": str(not prerelease).lower()})
+                            {
+                                "publish_registries": str(not prerelease).lower(),
+                                "channel": "prerelease" if prerelease else "stable",
+                                "registry_version": tag.lstrip("v") + ("-SNAPSHOT" if prerelease else ""),
+                            })
                         api.assert_called_once_with("owner/repo", "releases/tags/" + tag)
+
+    def test_channel_mismatch_and_daily_tag_are_rejected(self):
+        with mock.patch.object(release_utils, "release", return_value={"prerelease": False}) as release:
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                release_utils.publication_policy("owner/repo", "1.2.3", "prerelease")
+            with self.assertRaisesRegex(ValueError, "only to GitHub"):
+                release_utils.publication_policy("owner/repo", "v0.0.1-daily.20261210.gabcdef123456")
+            release.assert_called_once()
 
     def test_missing_or_invalid_status_fails_closed(self):
         for status in [None, "false", "true", 0, 1]:
@@ -324,8 +336,11 @@ class PublicationPolicyTest(unittest.TestCase):
                                           return_value={"prerelease": prerelease}), \
                         redirect_stdout(io.StringIO()):
                     release_utils.main()
-                self.assertEqual(output.read_text(),
-                                 "publish_registries=" + str(not prerelease).lower() + "\n")
+                self.assertEqual(dict(line.split("=", 1) for line in output.read_text().splitlines()), {
+                    "publish_registries": str(not prerelease).lower(),
+                    "channel": "prerelease" if prerelease else "stable",
+                    "registry_version": "1.2.3-SNAPSHOT" if prerelease else "1.2.3",
+                })
 
 
 class ReleaseAssetTest(unittest.TestCase):

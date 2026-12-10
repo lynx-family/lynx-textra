@@ -2,7 +2,9 @@
 # Licensed under the Apache License, Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
+import io
 import json
+import tarfile
 from pathlib import Path
 import plistlib
 import sys
@@ -104,6 +106,30 @@ class PackagePromotionTest(unittest.TestCase):
     def restore(self, platform, required=True):
         return release_assets.restore(self.repository, platform, self.tag,
                                       self.sha, self.root / "publish", required)
+
+    def test_registry_podspec_reuses_the_archive_with_a_distinct_version(self):
+        source = {"version": "1.2.3", "source": {"http": "https://example.test/sdk.zip", "sha256": "c" * 64}}
+        path = self.build / "LynxTextra.podspec.json"
+        path.write_text(json.dumps(source))
+        release_assets.prepare_podspec(self.repository, self.tag, self.build,
+                                       "prerelease", "1.2.3-SNAPSHOT")
+        registry = json.loads((self.build / "LynxTextra.registry.podspec.json").read_text())
+        self.assertEqual(registry, dict(source, version="1.2.3-SNAPSHOT"))
+        self.assertEqual(json.loads(path.read_text()), source)
+
+    def test_harmony_snapshot_must_have_the_version_inside_the_built_har(self):
+        name, = release_assets.asset_names("harmony-snapshot", self.tag)
+        for version in ("1.2.3", "1.2.3-SNAPSHOT"):
+            descriptor = json.dumps({"name": "@lynx/lynxtextra", "version": version}).encode()
+            with tarfile.open(self.build / name, "w:gz") as archive:
+                entry = tarfile.TarInfo("package/oh-package.json5")
+                entry.size = len(descriptor)
+                archive.addfile(entry, io.BytesIO(descriptor))
+            if version.endswith("-SNAPSHOT"):
+                release_assets.verify_package("harmony-snapshot", self.tag, self.build)
+            else:
+                with self.assertRaisesRegex(ValueError, "identity mismatch"):
+                    release_assets.verify_package("harmony-snapshot", self.tag, self.build)
 
     def test_prerelease_to_regular_release_reuses_exact_bytes_for_every_platform(self):
         for platform in ["android", "ios", "harmony"]:
