@@ -3,7 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const COVERAGE = {
-  macos: [['macos', true], ['macos', false], ['skity', true], ['skity_coretext', true]],
+  macos: [['macos', true], ['macos', false], ['skity', true]],
   ios: [['ios', true], ['ios', false], ['skity_coretext', true]],
   android: [['android', true], ['android', false], ['skity', true]],
 };
