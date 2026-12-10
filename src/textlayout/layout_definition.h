@@ -16,11 +16,11 @@
 #ifndef SRC_TEXTLAYOUT_LAYOUT_DEFINITION_H_
 #define SRC_TEXTLAYOUT_LAYOUT_DEFINITION_H_
 
-#include "src/textlayout/macro.h"
+#include <textra/textra_types.h>
 
 #include <cstdint>
 
-#include <textra/textra_types.h>
+#include "src/textlayout/macro.h"
 
 namespace ttoffice {
 namespace tttext {
