@@ -19,12 +19,14 @@
 #include "src/ports/native/ios/coregraphics_gradient.h"
 #include "src/ports/native/ios/typeface_coretext.h"
 
-class FontManager;
+namespace ttoffice {
+namespace tttext {
+
 /**
  * @brief A canvas helper implementation backed by Apple's CoreGraphics
  * framework.
  */
-class IOSCanvasBase : public tttext::ICanvasHelper {
+class IOSCanvasBase : public ICanvasHelper {
  public:
   IOSCanvasBase() { context_ = UIGraphicsGetCurrentContext(); }
   explicit IOSCanvasBase(CGContextRef context) : context_(context) {}
@@ -461,5 +463,8 @@ class IOSCanvasBase : public tttext::ICanvasHelper {
  private:
   std::vector<CGPoint> glyph_positions_;
 };
+
+}  // namespace tttext
+}  // namespace ttoffice
 
 #endif  // SRC_PORTS_NATIVE_IOS_IOS_CANVAS_BASE_H_
