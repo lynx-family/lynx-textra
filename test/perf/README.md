@@ -24,13 +24,27 @@ Arabic, Hebrew, Thai, Indic scripts, Japanese, Korean, Emoji and script mixing.
   glyphs; stale responses; wrong revisions; changing identity; adapter failures;
   and timeouts fail the gate separately from a timing regression. Correctness
   improvements require review too; there are no automatic output exemptions.
-- A failed case/version is not retried every round. Timeouts terminate its local
-  adapter process group. Device adapters must also stop outstanding device work
-  before returning on error; otherwise subsequent measurements are invalid.
+- A failed case/version is not retried every round. A persistent host exit or
+  transport timeout stops remaining samples for that version in the comparison;
+  skipped cases remain invalid and fail the gate. The host is not relaunched for
+  every remaining text. Timeouts terminate its local adapter process group.
+  Device adapters must also stop outstanding device work before returning on
+  error; otherwise subsequent measurements are invalid.
 
 `results/report.json`, `summary.md`, raw responses, stderr and input/configuration
 checksums are retained. Build errors fail the job before performance reporting.
 A missing device/toolchain is **not** a passing performance result.
+
+Responses are appended to `samples.jsonl` as they arrive, while `raw.json` is
+checkpointed once per paired round. This preserves interrupted-run evidence
+without rewriting the growing history after every request. Each raw record also
+includes `adapter_wall_seconds`, outside the native timers, to help distinguish
+transport/control overhead from engine work. Stage names and round wall times
+are printed in CI logs. Sampling order, counts and regression policy are unchanged.
+
+iOS adapters cache the installed app's container directory per host session.
+They still foreground the selected app for every request: baseline and candidate
+alternate, and a backgrounded UIKit host may otherwise be suspended.
 
 ## Timing-only confirmation
 

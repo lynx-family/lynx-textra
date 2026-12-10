@@ -15,6 +15,7 @@ import shutil
 import statistics
 import subprocess
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -219,16 +220,22 @@ def _run_once(config, cases, output):
     (output / 'config.json').write_text(json.dumps(config, indent=2))
     records, issues, reference = [], [], {}
     unavailable = set()
+    failed_hosts = set()
     rounds = config.get('rounds', 8)
     expected_identity = None
+    print(f"benchmark {config.get('mode', 'shape')} {config['backend']} "
+          f"cache={'off' if config.get('cache_disabled', True) else 'on'}: "
+          f'{len(cases)} cases, {rounds} paired rounds', flush=True)
     for trial in range(rounds):
+        round_started = time.monotonic()
         adapters = {v: JsonLinesAdapter(config[v]['command'], output / f'{trial}-{v}.host.stderr')
-                    for v in ('baseline', 'candidate') if config[v].get('protocol') == 'jsonl'}
+                    for v in ('baseline', 'candidate')
+                    if config[v].get('protocol') == 'jsonl' and v not in failed_hosts}
         try:
             rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
             for case in rotated:
                 for version in (['baseline', 'candidate'] if trial % 2 == 0 else ['candidate', 'baseline']):
-                    if (version, case['id']) in unavailable:
+                    if version in failed_hosts or (version, case['id']) in unavailable:
                         continue
                     request = dict(schema=1, request_id=uuid.uuid4().hex, case=case,
                                    codepoints=list(map(ord, case['text'])), backend=config['backend'],
@@ -240,12 +247,24 @@ def _run_once(config, cases, output):
                                    benchmark=config.get('benchmark_sha256'))
                     label = f'{trial}-{version}-{case["id"]}'
                     try:
-                        result = (adapters[version].invoke(request, config.get('timeout', 30))
-                                  if version in adapters else
-                                  invoke(config[version]['command'], request, config.get('timeout', 30)))
+                        started = time.monotonic()
+                        try:
+                            result = (adapters[version].invoke(request, config.get('timeout', 30))
+                                      if version in adapters else
+                                      invoke(config[version]['command'], request, config.get('timeout', 30)))
+                        except (subprocess.TimeoutExpired, OSError, ValueError):
+                            # A dead/unresponsive persistent host must not be
+                            # relaunched for every remaining text and timeout.
+                            # All skipped samples remain invalid and fail the gate.
+                            if version in adapters:
+                                failed_hosts.add(version)
+                            raise
+                        elapsed = time.monotonic() - started
                         (output / (label + '.stdout')).write_text(result.stdout)
                         (output / (label + '.stderr')).write_text(result.stderr)
                         if result.returncode:
+                            if version in adapters:
+                                failed_hosts.add(version)
                             raise ValueError('adapter exited ' + str(result.returncode))
                         response = validate_response(json.loads(result.stdout), request)
                         identity = {k: response['identity'][k] for k in IDENTITY}
@@ -257,17 +276,26 @@ def _run_once(config, cases, output):
                         if key in reference and response['output'] != reference[key]:
                             raise ValueError('unstable glyph/cluster/advance output')
                         reference[key] = response['output']
-                        records.append(dict(round=trial, version=version, case=case['id'], response=response))
+                        record = dict(round=trial, version=version, case=case['id'],
+                                      adapter_wall_seconds=elapsed, response=response)
+                        records.append(record)
+                        # Preserve each response on interruption without
+                        # serializing the growing history after every request.
+                        with (output / 'samples.jsonl').open('a') as journal:
+                            journal.write(json.dumps(record) + '\n')
                     except (subprocess.TimeoutExpired, ValueError, KeyError, OSError, TypeError, AttributeError) as error:
                         unavailable.add((version, case['id']))
-                        issues.append(dict(round=trial, version=version, case=case['id'], reason=str(error)))
-                    (output / 'raw.json').write_text(json.dumps(records, indent=2))
-                    (output / 'issues.json').write_text(json.dumps(issues, indent=2))
+                        issues.append(dict(round=trial, version=version, case=case['id'], reason=str(error),
+                                           scope='host' if version in failed_hosts else 'case'))
+                        (output / 'issues.json').write_text(json.dumps(issues, indent=2))
         finally:
             for adapter in adapters.values():
                 adapter.close()
                 adapter.stderr.close()
-        print(f'paired round {trial + 1}/{rounds}', flush=True)
+            (output / 'raw.json').write_text(json.dumps(records, indent=2))
+            (output / 'issues.json').write_text(json.dumps(issues, indent=2))
+        print(f'paired round {trial + 1}/{rounds}: '
+              f'{time.monotonic() - round_started:.2f}s', flush=True)
     summary = []
     for case in cases:
         name = case['id']

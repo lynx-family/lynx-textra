@@ -285,6 +285,35 @@ counter.write_text(str(n))""".format(counter=str(counter)))
             adapter.close()
             adapter.stderr.close()
 
+    def test_gate_does_not_restart_failed_persistent_hosts_for_remaining_texts(self):
+        for error in [ValueError('persistent adapter exited 1'),
+                      subprocess.TimeoutExpired(['host'], 60)]:
+            with self.subTest(error=error):
+                config = self.config()
+                for version in ['baseline', 'candidate']:
+                    config[version]['protocol'] = 'jsonl'
+                directory = self.root/('timeout' if isinstance(error, subprocess.TimeoutExpired) else 'exit')
+                with mock.patch.object(gate.JsonLinesAdapter, 'invoke', side_effect=error) as invoke, \
+                        contextlib.redirect_stdout(io.StringIO()):
+                    report = gate.run(config, [CASE, dict(CASE, id='second')], directory)
+                self.assertEqual(invoke.call_count, 2)
+                self.assertFalse(report['passed'])
+                self.assertFalse(report['confirmation']['attempted'])
+                self.assertEqual(len(report['issues']), 2)
+                self.assertTrue(all(row['status'] == 'invalid' for row in report['cases']))
+
+    def test_append_only_journal_matches_raw_round_snapshots(self):
+        config = self.config()
+        directory = self.root/'journal'
+        with contextlib.redirect_stdout(io.StringIO()):
+            gate.run(config, [CASE], directory)
+        raw = json.loads((directory/'initial/raw.json').read_text())
+        journal = [json.loads(line) for line in
+                   (directory/'initial/samples.jsonl').read_text().splitlines()]
+        self.assertEqual(raw, journal)
+        self.assertEqual(len(journal), 16)
+        self.assertTrue(all(row['adapter_wall_seconds'] > 0 for row in raw))
+
     def test_persistent_close_allows_app_launcher_cleanup(self):
         marker = self.root/'cleaned'
         self.adapter.write_text("import json,sys\ntry:\n for line in sys.stdin:\n"

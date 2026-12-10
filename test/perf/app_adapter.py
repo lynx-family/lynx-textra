@@ -47,9 +47,12 @@ def android(adb, device, package, request, timeout):
     raise TimeoutError('Android benchmark did not respond')
 
 
-def ios(device, package, request, timeout):
-    container = Path(call(['xcrun','simctl','get_app_container',device,package,'data'], text=True).strip())
-    directory = container/'Documents'
+def ios(device, package, request, timeout, state=None):
+    state = {} if state is None else state
+    if 'directory' not in state:
+        container = Path(call(['xcrun','simctl','get_app_container',device,package,'data'], text=True).strip())
+        state['directory'] = container/'Documents'
+    directory = state['directory']
     directory.mkdir(exist_ok=True)
     output = directory/'response.json'
     output.unlink(missing_ok=True)
@@ -59,6 +62,8 @@ def ios(device, package, request, timeout):
     # SpringBoard's first launch after simulator boot can exceed the generic
     # command limit. Startup is outside measured shaping and response polling;
     # keep it bounded without retrying a request that may already be running.
+    # Both versions alternate in the foreground. Keep this launch even when
+    # the process is running so the peer's background suspension cannot stall it.
     call(['xcrun','simctl','launch',device,package], text=True, timeout=30)
     deadline = time.monotonic()+timeout
     while time.monotonic() < deadline:
@@ -86,12 +91,13 @@ def main():
         devices = json.loads(call(['xcrun','simctl','list','devices','--json'], text=True))['devices']
         fingerprint = next(runtime for runtime, entries in devices.items()
                            if any(d['udid']==args.device for d in entries))
+    state = {}
     try:
         for line in sys.stdin:
             request = json.loads(line)
             response = (android(args.adb,args.device,args.package,request,args.timeout)
                         if args.platform=='android' else
-                        ios(args.device,args.package,request,args.timeout))
+                        ios(args.device,args.package,request,args.timeout,state))
             response['identity']['device'] = args.platform+'-simulator:'+args.device
             response['identity']['os'] = fingerprint
             print(json.dumps(response), flush=True)
