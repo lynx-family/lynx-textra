@@ -45,6 +45,7 @@ ParagraphStyleImpl& ParagraphStyleImpl::operator=(
     const ParagraphStyleImpl& paragraph_style) {
   if (this == &paragraph_style) return *this;
   horizontal_alignment_ = paragraph_style.horizontal_alignment_;
+  max_justify_ratio_ = paragraph_style.max_justify_ratio_;
   vertical_alignment_ = paragraph_style.vertical_alignment_;
   dominant_baseline_ = paragraph_style.dominant_baseline_;
   default_style_ = paragraph_style.default_style_;
@@ -108,6 +109,12 @@ ParagraphHorizontalAlignment ParagraphStyle::GetHorizontalAlign() const {
 }
 void ParagraphStyle::SetHorizontalAlign(ParagraphHorizontalAlignment align) {
   impl_->SetHorizontalAlign(align);
+}
+float ParagraphStyle::GetMaxJustifyRatio() const {
+  return impl_->GetMaxJustifyRatio();
+}
+void ParagraphStyle::SetMaxJustifyRatio(float ratio) {
+  impl_->SetMaxJustifyRatio(ratio);
 }
 ParagraphVerticalAlignment ParagraphStyle::GetVerticalAlign() const {
   return impl_->GetVerticalAlign();

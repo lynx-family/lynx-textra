@@ -35,6 +35,21 @@ textra_status_t TEXTRA_CALL textra_paragraph_style_get_horizontal_alignment(
   return TEXTRA_STATUS_OK;
 }
 
+textra_status_t TEXTRA_CALL textra_paragraph_style_set_max_justify_ratio(
+    textra_paragraph_style_t* style, float value) {
+  if (!style || !Nonnegative(value) || value > 1.f)
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  style->impl.SetMaxJustifyRatio(value);
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_get_max_justify_ratio(
+    const textra_paragraph_style_t* style, float* out_value) {
+  if (!style || !out_value) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  *out_value = style->impl.GetMaxJustifyRatio();
+  return TEXTRA_STATUS_OK;
+}
+
 textra_status_t TEXTRA_CALL textra_paragraph_style_set_vertical_alignment(
     textra_paragraph_style_t* style, textra_vertical_alignment_t value) {
   if (!style) return TEXTRA_STATUS_INVALID_ARGUMENT;

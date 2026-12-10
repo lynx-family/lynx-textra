@@ -72,6 +72,17 @@ class L_EXPORT ParagraphStyle {
   void SetHorizontalAlign(ParagraphHorizontalAlignment align);
 
   /**
+   * @brief Maximum fraction of a line range's width that justify may fill.
+   *
+   * Each range on a soft-wrapped line is evaluated independently. If its
+   * remaining width exceeds this fraction of its width, text keeps its
+   * natural spacing and aligns to the start of the range.
+   * Values range from 0 to 1. The default is 1.
+   */
+  float GetMaxJustifyRatio() const;
+  void SetMaxJustifyRatio(float ratio);
+
+  /**
    * @brief Vertical alignment of the paragraph within its container.
    *
    * Controls how the entire paragraph is positioned vertically within the

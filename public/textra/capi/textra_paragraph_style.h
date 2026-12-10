@@ -47,6 +47,16 @@ textra_paragraph_style_get_horizontal_alignment(
     const textra_paragraph_style_t* paragraph_style,
     textra_horizontal_alignment_t* out_value);
 
+/* Maximum fraction of each line range's width that JUSTIFY may fill, in [0, 1].
+ * Ranges above this threshold use start alignment and natural spacing.
+ * Default 1. Available since ABI 1.2. */
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_paragraph_style_set_max_justify_ratio(
+    textra_paragraph_style_t* paragraph_style, float value);
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_paragraph_style_get_max_justify_ratio(
+    const textra_paragraph_style_t* paragraph_style, float* out_value);
+
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_style_set_vertical_alignment(
     textra_paragraph_style_t* paragraph_style,

@@ -424,7 +424,9 @@ void TextLineImpl::ApplyAlignment(ParagraphHorizontalAlignment h_align) {
     }
     auto start_offset = line_range->GetXMin();
     auto word_spacing = 0.f;
-    float rest_space = std::max(0.f, line_range->GetRangeWidth() - total_width);
+    const float range_width = line_range->GetRangeWidth();
+    const float available_space = range_width - total_width;
+    const float rest_space = std::max(0.f, available_space);
     if (align == ParagraphHorizontalAlignment::kCenter) {
       start_offset += rest_space / 2;
     } else if (align == ParagraphHorizontalAlignment::kRight) {
@@ -434,8 +436,15 @@ void TextLineImpl::ApplyAlignment(ParagraphHorizontalAlignment h_align) {
           (paragraph_->boundary_analyst_->GetBoundaryTypeBefore(
                paragraph_->LayoutPositionToCharPos(line_end_pos_)) <
            BoundaryType::kMustLineBreak)) {
-        auto available_space = line_range->GetRangeWidth() - total_width;
-        word_spacing = available_space / static_cast<float>(drawer_count - 1);
+        const float max_ratio =
+            paragraph_->GetParagraphStyleImpl().GetMaxJustifyRatio();
+        if (available_space > range_width * max_ratio) {
+          if (paragraph_->GetResolvedWriteDirection() == WriteDirection::kRTL) {
+            start_offset += rest_space;
+          }
+        } else if (drawer_count > 1) {
+          word_spacing = available_space / static_cast<float>(drawer_count - 1);
+        }
       }
     }
     auto line_container_ascent = GetLineBaseLine() - GetLineTop();
