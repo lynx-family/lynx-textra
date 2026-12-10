@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-COVERAGE = {'macos': [('macos', True), ('macos', False), ('skity', True), ('skity_coretext', True)],
+COVERAGE = {'macos': [('macos', True), ('macos', False), ('skity', True)],
             'ios': [('ios', True), ('ios', False), ('skity_coretext', True)],
             'android': [('android', True), ('android', False), ('skity', True)]}
 

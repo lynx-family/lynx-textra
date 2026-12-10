@@ -16,6 +16,14 @@ function result(backend, disabled) {
     identity: {device: 'device', os: 'os', arch: 'arm64', backend, fonts: 'fonts', dependencies: 'deps', benchmark: 'bench'}, cases: [row]};
 }
 function report() {return {schema: 1, platform: 'ios', baseline: pr.base.sha, candidate: pr.head.sha, scope: 'cpu-layout-draw', results: [result('ios', true), result('ios', false), result('skity_coretext', true)]};}
+test('macOS reports native cache states and Skity without Skity-CoreText', () => {
+  const r = {...report(), platform: 'macos', results: [result('macos', true), result('macos', false), result('skity', true)]};
+  const body = render(r, 'macos', pr, run, true);
+  assert.match(body, /CoreText \(macos\) · ShapeCache off: PASS/);
+  assert.match(body, /CoreText \(macos\) · ShapeCache on: PASS/);
+  assert.match(body, /Skity \(skity\) · ShapeCache off: PASS/);
+  assert.doesNotMatch(body, /Skity-CoreText|NOT MEASURED/);
+});
 test('all native cache states and backend details retain small slowdowns', () => {
   const body = render(report(), 'ios', pr, run, true);
   assert.match(body, /CoreText \(ios\) · ShapeCache off: PASS/);

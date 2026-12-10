@@ -306,7 +306,7 @@ confirmation uses 16 rounds. The existing shorter shaping-only benchmark keeps
 
 | Platform | ShapeCache off | ShapeCache on |
 |---|---|---|
-| macOS | CoreText, Skity, Skity-CoreText | CoreText |
+| macOS | CoreText, Skity | CoreText |
 | iOS Simulator | CoreText, Skity-CoreText | CoreText |
 | Android Emulator | Java, Skity | Java |
 

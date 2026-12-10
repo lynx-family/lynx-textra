@@ -10,7 +10,7 @@ from report import collect, COVERAGE
 
 class ReportTest(unittest.TestCase):
     def test_cache_on_is_only_expected_for_native_backends(self):
-        self.assertEqual(10, sum(map(len, COVERAGE.values())))
+        self.assertEqual(9, sum(map(len, COVERAGE.values())))
         for platform, rows in COVERAGE.items():
             self.assertEqual([(platform, False)], [r for r in rows if not r[1]])
 
