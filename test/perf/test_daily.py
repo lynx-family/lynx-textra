@@ -139,15 +139,10 @@ class ReleaseTest(unittest.TestCase):
                     )
 
     def test_daily_promoted_to_stable_still_cannot_publish_registries(self):
-        with patch.object(daily.gh, "release", return_value={"isPrerelease": False}):
-            self.assertEqual(
-                daily.gh.publication_policy("lynx-family/lynx-textra", TAG),
-                {"publish_registries": "false"},
-            )
-            self.assertEqual(
-                daily.gh.publication_policy("lynx-family/lynx-textra", "v1.0.0"),
-                {"publish_registries": "true"},
-            )
+        with patch.object(daily.gh, "release", return_value={"prerelease": False}) as release:
+            with self.assertRaisesRegex(ValueError, "only to GitHub"):
+                daily.gh.publication_policy("lynx-family/lynx-textra", TAG)
+            release.assert_not_called()
 
     def test_unsafe_tar_rejected(self):
         with tempfile.TemporaryDirectory() as temp:

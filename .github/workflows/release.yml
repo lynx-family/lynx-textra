@@ -143,10 +143,8 @@ jobs:
     - name: Build AAR with Gradle
       run: |
         source tools/envsetup.sh
-        pushd platform/android
-        echo $ANDROID_HOME
-        ./gradlew assembleRelease
-        popd
+        python3 "$RELEASE_TOOLS/build_release_sdk.py" android \
+          --output "out/android-release/lynxtextra-${TAG_NAME}.aar"
       if: steps.package.outputs.restored != 'true'
     - name: Prepare signed Maven publication bundle
       if: steps.package.outputs.restored != 'true'
@@ -158,8 +156,6 @@ jobs:
           "-Psigning.secretKey=$SIGNING_SECRET_KEY"
         ./gradlew zipArtifacts -Pversion="$VERSION" getArtifactList
         mkdir -p "$GITHUB_WORKSPACE/out/android-release"
-        cp lynxtextra/build/outputs/aar/lynxtextra-release.aar \
-          "$GITHUB_WORKSPACE/out/android-release/lynxtextra-${TAG_NAME}.aar"
         cp "lynxtextra/build/lynxtextra-${VERSION}.zip" \
           "$GITHUB_WORKSPACE/out/android-release/lynxtextra-maven-${TAG_NAME}.zip"
       id: build_artifact
@@ -239,37 +235,10 @@ jobs:
         # Environment setup reads optional Android/Harmony variables.
         source tools/envsetup.sh
         set -u
-        pushd demos/darwin/ios/TextlayoutDemo
-        source bundle_install.sh
-        rm -rf build/ios.xcarchive build/sim.xcarchive LynxTextra.xcframework
-
-        xcodebuild archive \
-          -workspace TextlayoutDemo.xcworkspace \
-          -scheme LynxTextra \
-          -configuration Release \
-          -archivePath "./build/ios.xcarchive" \
-          -destination 'generic/platform=iOS' \
-          SKIP_INSTALL=NO \
-          BUILD_LIBRARIES_FOR_DISTRIBUTION=YES \
-          IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
-          ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
-
-        xcodebuild archive \
-          -workspace TextlayoutDemo.xcworkspace \
-          -scheme LynxTextra \
-          -configuration Release \
-          -archivePath "./build/sim.xcarchive" \
-          -destination 'generic/platform=iOS Simulator' \
-          SKIP_INSTALL=NO \
-          BUILD_LIBRARIES_FOR_DISTRIBUTION=YES \
-          IPHONEOS_DEPLOYMENT_TARGET="$IOS_DEPLOYMENT_TARGET" \
-          ONLY_ACTIVE_ARCH=NO CODE_SIGNING_ALLOWED=NO
-
-        xcodebuild -create-xcframework \
-          -framework "./build/ios.xcarchive/Products/Library/Frameworks/LynxTextra.framework" \
-          -framework "./build/sim.xcarchive/Products/Library/Frameworks/LynxTextra.framework" \
-          -output "./LynxTextra.xcframework"
-
+        sdk_dir=$(mktemp -d)
+        trap 'rm -rf "$sdk_dir"' EXIT
+        python3 "$RELEASE_TOOLS/build_release_sdk.py" ios --output "$sdk_dir/LynxTextra.xcframework"
+        pushd "$sdk_dir"
         cp "$GITHUB_WORKSPACE/LICENSE" ./LICENSE
         mkdir -p "$GITHUB_WORKSPACE/out/ios-release"
         zip -r "$GITHUB_WORKSPACE/out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" LynxTextra.xcframework LICENSE

@@ -51,6 +51,9 @@ SDK sources are checked out at the resolved tag commit. Tooling is preserved
 from the workflow commit before that checkout, so manual runs do not silently
 switch to older publication helpers from the SDK tag.
 
+Daily uses the same AAR, XCFramework and HAR build entry point. Its packages
+are stored as GitHub assets for benchmarking.
+
 ## Promote a prerelease
 
 1. Wait for all prerelease package builds to succeed.

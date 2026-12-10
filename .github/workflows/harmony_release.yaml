@@ -127,32 +127,17 @@ jobs:
         cat platform/harmony/lynxtextra/CHANGELOG.md
         cp ./LICENSE platform/harmony/lynxtextra/LICENSE
       if: steps.package.outputs.restored != 'true'
-    - name: Install dependencies and Build
+    - name: Build HAR for GitHub Release
       shell: bash
-      working-directory: .
       run: |
+        set -eo pipefail
         source tools/envsetup.sh
-        pushd demos/harmony/lynxtextra_demo && ohpm install
-        chmod +x ./publish.py
-        ./publish.py --modules lynxtextra --publish_har --version "$PACKAGE_VERSION"
-        popd
-      if: steps.package.outputs.restored != 'true'
-    - name: Prepare Harmony Artifact For GitHub Release
-      shell: bash
-      working-directory: .
-      run: |
-        VERSION="$PACKAGE_VERSION"
         ASSET_DIR="github-release-assets/harmony"
-        HAR_PATH="platform/harmony/lynxtextra/build/default/outputs/default/lynxtextra.har"
-        CHANGELOG_PATH="platform/harmony/lynxtextra/CHANGELOG.md"
-        mkdir -p "$ASSET_DIR"
-        if [ ! -f "$HAR_PATH" ]; then
-          echo "Harmony release artifact not found: $HAR_PATH"
-          exit 1
-        fi
-        cp "$HAR_PATH" "$ASSET_DIR/lynxtextra-harmony-${VERSION}.har"
-        if [ "$PACKAGE_PLATFORM" = harmony ] && [ -f "$CHANGELOG_PATH" ]; then
-          cp "$CHANGELOG_PATH" "$ASSET_DIR/lynxtextra-harmony-changelog-${VERSION}.md"
+        python3 "$RELEASE_TOOLS/build_release_sdk.py" harmony --version "$PACKAGE_VERSION" \
+          --output "$ASSET_DIR/lynxtextra-harmony-${PACKAGE_VERSION}.har"
+        if [ "$PACKAGE_PLATFORM" = harmony ]; then
+          cp platform/harmony/lynxtextra/CHANGELOG.md \
+            "$ASSET_DIR/lynxtextra-harmony-changelog-${PACKAGE_VERSION}.md"
         fi
       if: steps.package.outputs.restored != 'true'
     - name: Upload immutable package and completion manifest

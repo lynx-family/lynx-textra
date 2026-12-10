@@ -20,6 +20,11 @@ Upload a GitHub prerelease tagged `v0.0.1-daily.YYYYMMDD.g<12-character SHA>`:
 | `sdk-harmony.tar.gz` | Release HAR; packaging only |
 | `sdk-macos.tar.gz` | Universal arm64/x86_64 Release dylib |
 
+Android, iOS and Harmony use the same SDK build entry point as prereleases.
+Daily keeps the date/SHA GitHub tag and records the `-SNAPSHOT` package version
+in `sdk.json` and the Harmony HAR descriptor. macOS builds its universal dylib
+in the Daily job.
+
 All SDK archives contain public headers, license and `sdk.json` identifying the
 source. Runtime platforms also upload `performance-<platform>.tar.gz`, containing
 an SDK-linked test host, text manifest, font licenses and checksummed metadata.
