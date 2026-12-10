@@ -15,6 +15,10 @@ inputs:
     description: habitat target
     default: ""
     required: false
+  sync-attempts:
+    description: Maximum attempts for Habitat dependency synchronization
+    default: "1"
+    required: false
 
 runs:
   using: composite
@@ -84,10 +88,12 @@ runs:
     - name: run habitat sync
       shell: bash
       run: |
-        if [[ "${{ inputs.target }}" == "" ]]; then
-          tools/hab sync .
+        if [[ -z "$HABITAT_TARGET" ]]; then
+          bash tools/ci/retry.sh "$HABITAT_SYNC_ATTEMPTS" tools/hab sync .
         else
-          tools/hab sync hab.ci --target ${{ inputs.target }}
+          bash tools/ci/retry.sh "$HABITAT_SYNC_ATTEMPTS" tools/hab sync hab.ci --target "$HABITAT_TARGET"
         fi
       env:
         HABITAT_CONCURRENCY: ${{ inputs.concurrency }}
+        HABITAT_TARGET: ${{ inputs.target }}
+        HABITAT_SYNC_ATTEMPTS: ${{ inputs.sync-attempts }}
