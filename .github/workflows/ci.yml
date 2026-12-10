@@ -21,6 +21,7 @@ permissions:
       - cmake/**
       - CMakeLists.txt
       - tools/ci/habitat_cache_helper.py
+      - tools/ci/performance_comment.cjs
       - tools/ios_tools/**
       - .gn
       - config.gni
@@ -58,7 +59,7 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: '22'
-      - run: node --test test/size/test_comment.cjs
+      - run: node --test test/size/test_comment.cjs test/perf/test_comment.cjs
       - run: python3 -m unittest discover -s test/size -p 'test_*.py'
       - run: python3 -m unittest discover -s test/ios_tools -p 'test_*.py'
       - name: Select performance coverage
@@ -72,7 +73,7 @@ jobs:
           else:
               files = subprocess.check_output(['git', 'diff', '--name-only', os.environ['BASELINE'], os.environ['CANDIDATE']], text=True).splitlines()
               roots = ('public/', 'src/', 'platform/', 'test/perf/', 'patches/', '.github/actions/')
-              fixed = {'DEPS', 'BUILD.gn', 'config.gni', '.gn', '.github/workflows/ci.yml', '.github/workflows/performance.yml'}
+              fixed = {'DEPS', 'BUILD.gn', 'config.gni', '.gn', '.github/workflows/ci.yml', '.github/workflows/performance.yml', '.github/workflows/performance-report.yml', 'tools/ci/performance_comment.cjs'}
               enabled = any(path.startswith(roots) or path in fixed for path in files)
           with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
               output.write('performance=' + str(enabled).lower() + '\n')
@@ -138,9 +139,10 @@ jobs:
           python3 test/compare_images.py --actual-dir=golden_check --golden-dir=test/golden_images
         if: github.event_name == 'pull_request'
       - name: Compare CoreText and SkShaper using one engine pair
+        id: performance
         run:
           python3 test/perf/run_macos.py --baseline "$BASELINE" --candidate "$CANDIDATE" --backend both --skity-framework third_party/skity_release/apple/skity.xcframework/macos-arm64_x86_64
-          --fonts test/perf/fonts.macos.json --output "$RUNNER_TEMP/textra-perf-macos"
+          --fonts test/perf/fonts.macos.json --rendering --output "$RUNNER_TEMP/textra-perf-macos"
         if: needs.protocol-tests.outputs.performance == 'true'
       - name: Compare Release package size (advisory)
         id: package-size
@@ -193,12 +195,26 @@ jobs:
             report="$RUNNER_TEMP/textra-perf-macos/results/$backend/summary.md"
             if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
           done
+      - name: Prepare PR performance report
+        if: always()
+        shell: bash
+        env:
+          MEASUREMENT_OUTCOME: ${{ steps.performance.outcome }}
+        run: |
+          python3 test/perf/report.py --platform macos --root "$RUNNER_TEMP/textra-perf-macos" --baseline "$BASELINE" --candidate "$CANDIDATE" --outcome "$MEASUREMENT_OUTCOME" --output "$RUNNER_TEMP/textra-performance-report-macos/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: performance-report-macos
+          path: ${{ runner.temp }}/textra-performance-report-macos/report.json
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: performance-macos
           path: |-
             ${{ runner.temp }}/textra-perf-macos/results
+            ${{ runner.temp }}/textra-perf-macos/rendering
             ${{ runner.temp }}/textra-perf-macos/config*.json
             ${{ runner.temp }}/textra-perf-macos/*.metadata.json
             ${{ runner.temp }}/textra-perf-macos/*.build.json
@@ -259,9 +275,10 @@ jobs:
           popd
         if: github.event_name == 'pull_request'
       - name: Compare native Android on the same emulator
+        id: performance
         run: |
           export PATH="$JAVA_HOME/bin:$PATH"
-          python3 test/perf/run_platform.py --platform android --device "$ANDROID_SERIAL" --baseline "$BASELINE" --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-perf-android"
+          python3 test/perf/run_platform.py --platform android --device "$ANDROID_SERIAL" --baseline "$BASELINE" --candidate "$CANDIDATE" --rendering --output "$RUNNER_TEMP/textra-perf-android"
         if: needs.protocol-tests.outputs.performance == 'true'
         env:
           JAVA_HOME: ${{ env.JAVA_HOME_17_X64 }}
@@ -321,12 +338,26 @@ jobs:
         run: |
           report="$RUNNER_TEMP/textra-perf-android/results/summary.md"
           if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Prepare PR performance report
+        if: always()
+        shell: bash
+        env:
+          MEASUREMENT_OUTCOME: ${{ steps.performance.outcome }}
+        run: |
+          python3 test/perf/report.py --platform android --root "$RUNNER_TEMP/textra-perf-android" --baseline "$BASELINE" --candidate "$CANDIDATE" --outcome "$MEASUREMENT_OUTCOME" --output "$RUNNER_TEMP/textra-performance-report-android/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: performance-report-android
+          path: ${{ runner.temp }}/textra-performance-report-android/report.json
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: performance-android
           path: |
             ${{ runner.temp }}/textra-perf-android/results
+            ${{ runner.temp }}/textra-perf-android/rendering
             ${{ runner.temp }}/textra-perf-android/config.json
             ${{ runner.temp }}/textra-perf-android/*.metadata.json
             ${{ runner.temp }}/textra-perf-android/*.apk
@@ -354,6 +385,9 @@ jobs:
         working-directory: demos/darwin/ios/TextlayoutDemo
         run: bundle install
         if: github.event_name == 'pull_request'
+      - name: Prepare Skity simulator SDK
+        run: tools/hab sync . --target-only --target skity-macos
+        if: needs.protocol-tests.outputs.performance == 'true'
       - name: Build both demos for iOS Simulator
         run: |-
           source tools/envsetup.sh
@@ -366,8 +400,9 @@ jobs:
           popd
         if: github.event_name == 'pull_request'
       - name: Compare native iOS on one owned simulator
+        id: performance
         run: |
-          python3 test/perf/run_platform.py --platform ios --baseline "$BASELINE" --candidate "$CANDIDATE" --output "$RUNNER_TEMP/textra-perf-ios"
+          python3 test/perf/run_platform.py --platform ios --baseline "$BASELINE" --candidate "$CANDIDATE" --rendering --output "$RUNNER_TEMP/textra-perf-ios"
         if: needs.protocol-tests.outputs.performance == 'true'
       - name: Publish paired performance summary
         if: always()
@@ -375,12 +410,26 @@ jobs:
         run: |
           report="$RUNNER_TEMP/textra-perf-ios/results/summary.md"
           if [ -f "$report" ]; then cat "$report" >> "$GITHUB_STEP_SUMMARY"; fi
+      - name: Prepare PR performance report
+        if: always()
+        shell: bash
+        env:
+          MEASUREMENT_OUTCOME: ${{ steps.performance.outcome }}
+        run: |
+          python3 test/perf/report.py --platform ios --root "$RUNNER_TEMP/textra-perf-ios" --baseline "$BASELINE" --candidate "$CANDIDATE" --outcome "$MEASUREMENT_OUTCOME" --output "$RUNNER_TEMP/textra-performance-report-ios/report.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: performance-report-ios
+          path: ${{ runner.temp }}/textra-performance-report-ios/report.json
+          retention-days: 14
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
           name: performance-ios
           path: |
             ${{ runner.temp }}/textra-perf-ios/results
+            ${{ runner.temp }}/textra-perf-ios/rendering
             ${{ runner.temp }}/textra-perf-ios/config.json
             ${{ runner.temp }}/textra-perf-ios/*.metadata.json
             ${{ runner.temp }}/textra-perf-ios/*.apk

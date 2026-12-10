@@ -40,6 +40,18 @@
                       encoding:NSUTF8StringEncoding
                          error:nil];
   if (!metadata) return NO;
+  NSMutableDictionary* description = [[NSJSONSerialization
+      JSONObjectWithData:[metadata dataUsingEncoding:NSUTF8StringEncoding]
+                 options:NSJSONReadingMutableContainers
+                   error:nil] mutableCopy];
+  if (!description) return NO;
+  description[@"font_root"] = [NSBundle.mainBundle.resourcePath
+      stringByAppendingPathComponent:@"fonts"];
+  metadata = [[NSString alloc]
+      initWithData:[NSJSONSerialization dataWithJSONObject:description
+                                                   options:0
+                                                     error:nil]
+          encoding:NSUTF8StringEncoding];
   self.timer = [NSTimer
       scheduledTimerWithTimeInterval:0.01
                              repeats:YES

@@ -60,6 +60,23 @@ class GateTest(unittest.TestCase):
         self.assertTrue((self.root / mode / 'raw.json').exists())
         return report
 
+    def test_rendering_cache_states_and_direct_total(self):
+        code = ADAPTER.replace("cache_disabled=True, identity=identity", "cache_disabled=r['cache_disabled'], mode='render', identity=identity")
+        code = code.replace("dict(shape=value-1, cleanup=1, total=value)",
+                            "dict(setup=1, layout=value-4, draw=2, cleanup=1, total=value)")
+        self.adapter.write_text(code)
+        for disabled in (True, False):
+            config = dict(self.config(), mode='render', cache_disabled=disabled)
+            with contextlib.redirect_stdout(io.StringIO()):
+                report = gate.run(config, [CASE], self.root/str(disabled))
+            self.assertTrue(report['passed'])
+            self.assertIs(report['cache_disabled'], disabled)
+            self.assertEqual(CASE['text'], report['cases'][0]['text'])
+            for phase in ('setup', 'layout', 'draw', 'cleanup', 'total'):
+                self.assertIn(phase, report['cases'][0])
+        with self.assertRaises(ValueError):
+            gate.validate_config(dict(self.config(), mode='render', backend='skity', cache_disabled=False))
+
     def staged_adapter(self, mode):
         counter = self.root / 'invocations.txt'
         code = ADAPTER.replace("version, mode = sys.argv[1:]", """version, mode = sys.argv[1:]

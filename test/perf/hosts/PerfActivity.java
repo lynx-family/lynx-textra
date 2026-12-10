@@ -13,6 +13,7 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import org.json.JSONObject;
 
 public final class PerfActivity extends Activity {
   private volatile boolean running;
@@ -37,7 +38,20 @@ public final class PerfActivity extends Activity {
       File request = new File(getFilesDir(), "request.json");
       File response = new File(getFilesDir(), "response.json");
       try {
-        byte[] metadata = read(getAssets().open("metadata.json"));
+        JSONObject description = new JSONObject(
+            new String(read(getAssets().open("metadata.json")), StandardCharsets.UTF_8));
+        File fonts = new File(getFilesDir(), "fonts");
+        fonts.mkdirs();
+        String[] names = getAssets().list("fonts");
+        if (names == null)
+          throw new IllegalStateException("Cannot list benchmark fonts");
+        for (String name : names) {
+          try (FileOutputStream output = new FileOutputStream(new File(fonts, name))) {
+            output.write(read(getAssets().open("fonts/" + name)));
+          }
+        }
+        description.put("font_root", fonts.getAbsolutePath());
+        byte[] metadata = description.toString().getBytes(StandardCharsets.UTF_8);
         while (running) {
           if (!request.isFile()) {
             Thread.sleep(10);

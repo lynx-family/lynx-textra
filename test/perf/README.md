@@ -293,3 +293,63 @@ Synthetic regression, persistent-host restart, noisy-round, small absolute-chang
 missing-glyph, identity-drift, stale-revision, checksum and timeout scenarios
 exercise the gate's decisions. Real platform results must be reported separately
 from these synthetic detector tests.
+
+## CPU layout/draw coverage and PR bot
+
+The existing cache-disabled shaping gate remains enabled. `--rendering` adds a
+separate CPU bitmap benchmark on the **same pair of executables**. Native and
+Skity measurements run serially on the same device after both builds finish.
+No renderer, compilation or font-loading work overlaps sampling. Rendering uses
+8 paired rounds, 20 warmups and 6 batches of 100 iterations; independent
+confirmation uses 16 rounds. The existing shorter shaping-only benchmark keeps
+1,000 iterations per batch. Rendering reports record their own iteration count.
+
+| Platform | ShapeCache off | ShapeCache on |
+|---|---|---|
+| macOS | CoreText, Skity, Skity-CoreText | CoreText |
+| iOS Simulator | CoreText, Skity-CoreText | CoreText |
+| Android Emulator | Java, Skity | Java |
+
+Each rendering request creates one engine, canvas and drawer outside timing.
+Each iteration clears its 384×512 CPU bitmap outside timing, then measures
+paragraph/region setup, layout, synchronous draw, and paragraph/region cleanup
+plus context reset. Total spans those phases directly; phase medians are never
+added to synthesize a total. This is warm-font steady-state rendering, including
+paragraph allocation, rather than application frame time, GPU submission or
+cold startup. Native cache-on requests warm the ShapeCache before sampling;
+Skity and Skity-CoreText are measured only with ShapeCache disabled.
+
+Outside timing, each response validates the shaping signature, laid-out line
+geometry and rendered bitmap, including nonblank pixels. Changed output,
+execution errors and timeouts fail independently of timing. The rendering gate
+uses the same total-time thresholds and independent confirmation policy as the
+shaping gate. Separate setup/layout/draw/cleanup/total paired metrics remain in
+`rendering/<backend>/<off|on>/report.json`, including original text and both
+initial/confirmation evidence. The current manifest is used unchanged by both
+revisions and by all backends.
+
+Apple uses the same released Skity XCFramework as the demos. Android uses the
+checksummed AAR in `hab.ci/skity.json`, packages its ABI library and fixed font
+bytes into both test APKs, and resolves canonical font filenames inside each
+app sandbox. The simulator CoreText backends use system fonts. Android builds
+record removal of an unsupported old-NDK warning flag and, for historical GN
+snapshots, removal of the second identical dynamic ICU wrapper object from the
+combined Java/SkShaper link. These adjustments are symmetric and never edit
+engine sources or suppress other duplicate symbols.
+
+`report.py` exports small `performance-report-{macos,ios,android}` data artifacts.
+`.github/workflows/performance-report.yml` runs trusted default-branch code with
+PR comment permission after CI completes. It updates one sticky bot comment per
+platform, with folded backend/cache tables showing every text preview, baseline
+and candidate phase time, paired percent/absolute total change, slower-pair
+count and correctness/regression status. Small slowdowns remain visible even
+when they do not meet the gate threshold. Full texts and raw data stay in the
+linked CI artifacts. A missing, skipped, stale, malformed or oversized report
+is never shown as passing; the publisher also checks whether the measurement
+step actually executed. It verifies current PR base/head and run attempt before
+updating, supports fork PRs, and never executes artifact code. Timing gates do
+not depend on successful bot publication.
+
+The `workflow_run` publisher must exist on the default branch before GitHub can
+run it. Before merge, renderer and publisher tests can run locally, but they do
+not prove a live bot comment was published with repository permissions.
