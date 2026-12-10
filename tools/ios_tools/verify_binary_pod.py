@@ -12,6 +12,8 @@ temporary directory). This checks packaging and linking, not device rendering.
 """
 
 import argparse
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
@@ -20,7 +22,8 @@ import re
 import subprocess
 import sys
 import tempfile
-from urllib.parse import urlsplit
+from threading import Thread
+from urllib.parse import quote, urlsplit
 
 from release_utils import check_deployment_targets
 
@@ -208,6 +211,8 @@ def main(argv=None):
     parser.add_argument("--specs-url", default=DEFAULT_SPECS_URL)
     parser.add_argument("--expected-spec", type=Path,
                         help="Expected release Podspec JSON (required with --specs-version)")
+    parser.add_argument("--archive", type=Path,
+                        help="Serve the staged XCFramework archive locally for --spec validation")
     parser.add_argument("--output-dir", type=Path)
     parser.add_argument("--gemfile", type=Path, default=DEFAULT_GEMFILE)
     parser.add_argument("--deployment-target", default="15.0")
@@ -215,6 +220,8 @@ def main(argv=None):
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){1,2}", args.deployment_target):
         parser.error("--deployment-target must be an iOS version")
     if args.specs_version:
+        if args.archive is not None:
+            parser.error("--archive requires --spec")
         if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?",
                             args.specs_version):
             parser.error("--specs-version must be an exact release version")
@@ -230,6 +237,8 @@ def main(argv=None):
         if args.expected_spec is not None:
             parser.error("--expected-spec is only used with --specs-version")
     args.gemfile = args.gemfile.resolve(strict=True)
+    if args.archive is not None:
+        args.archive = args.archive.resolve(strict=True)
     output = args.output_dir or Path(tempfile.mkdtemp(prefix="textra-ios-binary-"))
     output = output.resolve()
     output.mkdir(parents=True, exist_ok=True)
@@ -268,6 +277,7 @@ def main(argv=None):
             raise RuntimeError(label + " failed; see " + str(log))
         return result.stdout if capture else None
 
+    archive_server = None
     try:
         if args.specs_version:
             spec = json.loads(args.expected_spec.read_text(encoding="utf-8"))
@@ -282,6 +292,16 @@ def main(argv=None):
         report["name"] = spec["name"]
         report["version"] = spec["version"]
         report["source"] = spec["source"]
+        if args.archive is not None:
+            handler = partial(SimpleHTTPRequestHandler,
+                              directory=str(args.archive.parent))
+            archive_server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+            Thread(target=archive_server.serve_forever, daemon=True).start()
+            spec["source"] = dict(
+                spec["source"],
+                http=f"http://127.0.0.1:{archive_server.server_port}/{quote(args.archive.name)}",
+            )
+            report["validation_source"] = spec["source"]
         normalized_spec = None
         if not args.specs_version:
             normalized_spec = output / "LynxTextra.podspec.json"
@@ -333,6 +353,9 @@ def main(argv=None):
         report["error"] = str(error)
         print("Binary consumer verification failed: " + str(error), file=sys.stderr)
     finally:
+        if archive_server is not None:
+            archive_server.shutdown()
+            archive_server.server_close()
         (output / "report.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     if report["success"]:
         print("Binary consumer install and both architecture builds passed", flush=True)
