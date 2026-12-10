@@ -263,7 +263,8 @@ jobs:
           checksum=$(sed -n 's/^distributionSha256Sum=//p' "$properties")
           directory=$(mktemp -d "$RUNNER_TEMP/textra-demo-gradle.XXXXXX")
           archive="$directory/distribution.zip"
-          curl --silent --show-error --fail --location --retry 2 --retry-all-errors --connect-timeout 20 --max-time 300 \
+          bash ../../tools/ci/retry.sh 3 curl --silent --show-error --fail --location \
+            --continue-at - --connect-timeout 20 --speed-limit 1024 --speed-time 30 --max-time 300 \
             --output "$archive" "$url"
           printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
           unzip -q "$archive" -d "$directory"
