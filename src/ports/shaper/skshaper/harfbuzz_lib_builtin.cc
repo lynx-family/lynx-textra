@@ -10,8 +10,8 @@ namespace tttext {
 #define HB_FUNC(func_name) func_name,
 
 std::unique_ptr<HarfbuzzLib> HarfbuzzLib::LoadHarfbuzzLib() {
-  return std::make_unique<HarfbuzzLib>(
-      HarfbuzzLib{HB_EMIT_FUNCS_TYPE1 HB_EMIT_FUNCS_TYPE2});
+  return std::make_unique<HarfbuzzLib>(HarfbuzzLib{
+      HB_EMIT_FUNCS_TYPE1 HB_EMIT_FUNCS_TYPE2 hb_face_create_for_tables});
 }
 
 #undef HB_FUNC

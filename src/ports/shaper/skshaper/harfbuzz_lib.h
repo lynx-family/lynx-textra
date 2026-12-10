@@ -29,7 +29,6 @@ namespace tttext {
   HB_FUNC(hb_ot_font_set_funcs)                    \
                                                    \
   HB_FUNC(hb_face_create)                          \
-  HB_FUNC(hb_face_create_for_tables)               \
   HB_FUNC(hb_face_set_index)                       \
   HB_FUNC(hb_face_set_upem)                        \
                                                    \
@@ -71,6 +70,8 @@ struct HarfbuzzLib {
 
   HB_EMIT_FUNCS_TYPE1
   HB_EMIT_FUNCS_TYPE2
+  // Optional for runtime-loaded libraries; use whole-font data when absent.
+  decltype(hb_face_create_for_tables)* f_hb_face_create_for_tables;
 };
 
 #undef HB_FUNC
