@@ -3,7 +3,7 @@
 # Licensed under the Apache License, Version 2.0 that can be found in the
 # LICENSE file in the root directory of this source tree.
 
-"""Store and promote complete, immutable SDK packages without rebuilding."""
+"""Store and restore complete, immutable SDK packages."""
 
 import argparse
 import json
@@ -24,10 +24,12 @@ def asset_names(platform, tag):
     if not match:
         raise ValueError("Invalid release tag")
     version = match.group(1)
+    if platform in ("ios", "ios-snapshot"):
+        return [f"LynxTextra-{tag}.xcframework.zip", "LynxTextra.podspec",
+                "LynxTextra.podspec.json"]
     return {
+        "android-snapshot": [f"lynxtextra-{tag}.aar"],
         "android": [f"lynxtextra-{tag}.aar", f"lynxtextra-maven-{tag}.zip"],
-        "ios": [f"LynxTextra-{tag}.xcframework.zip", "LynxTextra.podspec",
-                "LynxTextra.podspec.json"],
         "harmony-snapshot": [f"lynxtextra-harmony-{version}-SNAPSHOT.har"],
         "harmony": [f"lynxtextra-harmony-{version}.har",
                     f"lynxtextra-harmony-changelog-{version}.md"],
@@ -92,9 +94,14 @@ def verify_package(platform, tag, directory):
                 info = json.load(descriptor)
         if info.get("name") != "@lynx/lynxtextra" or info.get("version") != expected:
             raise ValueError("Harmony snapshot package identity mismatch")
-    elif platform == "ios":
-        release_utils.verify_archive(directory / asset_names(platform, tag)[0],
-                                     directory / "LynxTextra.podspec.json")
+    elif platform in ("ios", "ios-snapshot"):
+        version = release_utils.VERSION_RE.fullmatch(tag).group(1)
+        if platform == "ios-snapshot":
+            version += "-SNAPSHOT"
+        spec = directory / "LynxTextra.podspec.json"
+        if json.loads(spec.read_text()).get("version") != version:
+            raise ValueError("Podspec version does not match the package channel")
+        release_utils.verify_archive(directory / asset_names(platform, tag)[0], spec)
 
 
 def package_manifest(repository, platform, tag, source_sha, directory):
@@ -116,7 +123,7 @@ def restore(repository, platform, tag, source_sha, directory, require_existing):
     expected = set(asset_names(platform, tag))
     if manifest not in names:
         if require_existing or names & expected:
-            raise ValueError("No complete package manifest; refusing to rebuild or promote")
+            raise ValueError("No complete package manifest; refusing to rebuild or publish")
         return False
     if not expected <= names:
         raise ValueError("Manifest exists but release package assets are missing")
@@ -151,37 +158,17 @@ def require_stable(repository, tag):
         raise ValueError("Registry publication requires a regular GitHub Release")
 
 
-def prepare_podspec(repository, tag, directory, channel, version):
-    policy = release_utils.publication_policy(repository, tag, channel)
-    if policy["registry_version"] != version:
-        raise ValueError("Registry version differs from the release plan")
-    source = directory / "LynxTextra.podspec.json"
-    spec = json.loads(source.read_text())
-    if spec.get("version") != release_utils.VERSION_RE.fullmatch(tag).group(1):
-        raise ValueError("Restored Podspec does not match the GitHub release tag")
-    spec["version"] = version
-    (directory / "LynxTextra.registry.podspec.json").write_text(
-        json.dumps(spec, indent=2) + "\n")
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["restore", "upload", "require-stable", "prepare-podspec"])
+    parser.add_argument("command", choices=["restore", "upload", "require-stable"])
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--platform", choices=["android", "ios", "harmony", "harmony-snapshot"])
+    parser.add_argument("--platform", choices=["android", "android-snapshot", "ios", "ios-snapshot",
+                                               "harmony", "harmony-snapshot"])
     parser.add_argument("--source-sha")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--require-existing", action="store_true")
-    parser.add_argument("--expected-channel", choices=["prerelease", "stable"])
-    parser.add_argument("--registry-version")
     args = parser.parse_args()
-    if args.command == "prepare-podspec":
-        if not all([args.directory, args.expected_channel, args.registry_version]):
-            parser.error("Podspec publication requires directory, expected-channel and registry-version")
-        prepare_podspec(args.repository, args.tag, args.directory, args.expected_channel,
-                        args.registry_version)
-        return
     if args.command == "require-stable":
         require_stable(args.repository, args.tag)
         return

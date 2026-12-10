@@ -69,14 +69,13 @@ credentials. Manual dispatch defaults to the iOS path; select all platforms only
 when a combined release is intended. Select `android` to build Android alone.
 
 Both release events and manual dispatch query the target GitHub Release's
-`prerelease` flag. For a prerelease, the Specs publisher appends `-SNAPSHOT` to
-the tag version. A regular release publishes the tag version. Both paths verify
-the same GitHub XCFramework archive. Manual dispatch defaults to the
-prerelease channel. See [SDK release policy](release.md).
+`prerelease` flag. The build generates the Podspec with the tag version plus
+`-SNAPSHOT` for a prerelease and the tag version for a regular release. Manual
+dispatch defaults to the prerelease channel. Create a new tag for a regular
+release. See [SDK release policy](release.md).
 
-Each build first restores the complete checksummed package when it exists.
-On promotion, this skips SDK archiving. Separate publication jobs restore the
-same package and never compile the SDK. See [release promotion](release.md).
+A retry restores the complete checksummed package and skips SDK archiving.
+The publication job restores the package and uses its verified Podspec directly.
 
 For a new package, the workflow resolves and validates the tag, removes an optional leading `v` for
 the Pod version, and checks out the tag's exact commit. It archives the device and

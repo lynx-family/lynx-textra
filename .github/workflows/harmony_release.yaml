@@ -57,10 +57,6 @@ jobs:
   release-harmony:
     name: Release Harmony
     needs: get-version
-    strategy:
-      fail-fast: false
-      matrix:
-        package: ${{ fromJSON(needs.get-version.outputs.channel == 'prerelease' && '["harmony","harmony-snapshot"]' || '["harmony"]') }}
     runs-on: lynx-custom-container
     permissions:
       contents: write
@@ -145,9 +141,9 @@ jobs:
         "$PACKAGE_PLATFORM" --source-sha "${{ needs.get-version.outputs.checkout_ref }}" --directory github-release-assets/harmony
       if: steps.package.outputs.restored != 'true'
     env:
-      PACKAGE_PLATFORM: ${{ matrix.package }}
+      PACKAGE_PLATFORM: ${{ needs.get-version.outputs.channel == 'prerelease' && 'harmony-snapshot' || 'harmony' }}
       BASE_VERSION: ${{ needs.get-version.outputs.version }}
-      PACKAGE_VERSION: ${{ matrix.package == 'harmony-snapshot' && needs.get-version.outputs.registry_version || needs.get-version.outputs.version }}
+      PACKAGE_VERSION: ${{ needs.get-version.outputs.registry_version }}
       TAG_NAME: ${{ needs.get-version.outputs.tag }}
       GH_TOKEN: ${{ github.token }}
   publish-harmony:

@@ -203,6 +203,15 @@ def publication_policy(repository, tag, expected_channel=None):
     channel = "prerelease" if prerelease else "stable"
     if expected_channel and channel != expected_channel:
         raise ValueError("GitHub Release channel does not match " + expected_channel)
+    if not prerelease:
+        names = {asset["name"] for asset in data.get("assets", [])}
+        snapshot_assets = {
+            f"textra-{platform}-snapshot-{tag}.manifest.json"
+            for platform in ("android", "ios", "harmony")
+        }
+        snapshot_assets.add(f"lynxtextra-harmony-{version}-SNAPSHOT.har")
+        if names & snapshot_assets:
+            raise ValueError("This tag contains Snapshot packages. Use a new tag for a regular Release.")
     return {
         "publish_registries": str(not prerelease).lower(),
         "channel": channel,
