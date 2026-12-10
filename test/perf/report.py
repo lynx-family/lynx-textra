@@ -25,6 +25,7 @@ def collect(root, platform, baseline, candidate, outcome):
                 entry.update({key: report[key] for key in
                               ('cases', 'identity', 'rounds', 'iterations', 'issues', 'decision_stage', 'confirmation')})
                 entry['status'] = 'pass' if report['passed'] else 'fail'
+                entry['request_schedule'] = report.get('request_schedule', 'case-paired')
         results.append(entry)
     return dict(schema=1, platform=platform, baseline=baseline, candidate=candidate,
                 scope='cpu-layout-draw', measurement_outcome=outcome, results=results)

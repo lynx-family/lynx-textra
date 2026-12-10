@@ -55,6 +55,11 @@ def validate_config(config):
         raise ValueError('unsupported shaping backend')
     if config.get('mode', 'shape') not in {'shape', 'render'}:
         raise ValueError('invalid benchmark mode')
+    if type(config.get('batch_requests', False)) is not bool:
+        raise ValueError('invalid batch request policy')
+    if config.get('batch_requests') and any(
+            config[v].get('protocol') != 'jsonl' for v in ('baseline', 'candidate')):
+        raise ValueError('batch requests require persistent hosts')
     if type(config.get('cache_disabled', True)) is not bool:
         raise ValueError('invalid cache policy')
     if not config.get('cache_disabled', True) and (config.get('mode') != 'render' or config['backend'] not in {'macos', 'ios', 'android'}):
@@ -83,6 +88,8 @@ def validate_config(config):
 def validate_response(response, request):
     if not isinstance(response, dict):
         raise ValueError('benchmark response must be an object')
+    if response.get('error'):
+        raise ValueError('native benchmark error: ' + str(response['error']) + ' (code=' + str(response.get('code')) + ')')
     if response.get('revision') != request['revision']:
         raise ValueError('wrong engine revision')
     if response.get('schema') != 1 or response.get('request_id') != request['request_id']:
@@ -200,6 +207,58 @@ class JsonLinesAdapter:
             self.close(force=True)
             raise
 
+    def invoke_many(self, requests, timeout):
+        if not requests:
+            return
+        yield self.invoke(dict(requests=requests), timeout)
+        for _ in requests[1:]:
+            try:
+                line = self.responses.get(timeout=timeout)
+                if line is None:
+                    raise ValueError('persistent batch adapter exited ' + str(self.process.wait()))
+            except queue.Empty:
+                self.close(force=True)
+                raise subprocess.TimeoutExpired(self.command, timeout)
+            except BaseException:
+                self.close(force=True)
+                raise
+            yield subprocess.CompletedProcess(self.command, 0, line, '')
+
+
+def round_samples(config, cases, trial, adapters, unavailable, failed_hosts):
+    rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
+    versions = ['baseline', 'candidate'] if trial % 2 == 0 else ['candidate', 'baseline']
+    def request(case, version):
+        return dict(schema=1, request_id=uuid.uuid4().hex, case=case,
+                    codepoints=list(map(ord, case['text'])), backend=config['backend'],
+                    warmup=config.get('warmup', 20), batches=config.get('batches', 6),
+                    iterations=config.get('iterations', 1000),
+                    cache_disabled=config.get('cache_disabled', True),
+                    mode=config.get('mode', 'shape'), fonts=config.get('fonts', []),
+                    revision=config[version]['revision'], benchmark=config.get('benchmark_sha256'))
+    if config.get('batch_requests'):
+        for version in versions:
+            selected = [case for case in rotated if version not in failed_hosts
+                        and (version, case['id']) not in unavailable]
+            requests = [request(case, version) for case in selected]
+            if not requests:
+                continue
+            stream = adapters[version].invoke_many(requests, config.get('timeout', 30))
+            for case, item in zip(selected, requests):
+                if version in failed_hosts:
+                    break
+                yield version, case, item, lambda: next(stream)
+    else:
+        for case in rotated:
+            for version in versions:
+                if version in failed_hosts or (version, case['id']) in unavailable:
+                    continue
+                item = request(case, version)
+                callback = (lambda: adapters[version].invoke(item, config.get('timeout', 30))) \
+                    if version in adapters else \
+                    (lambda: invoke(config[version]['command'], item, config.get('timeout', 30)))
+                yield version, case, item, callback
+
 
 def classify(before, after, policy):
     ratios = [(b / a - 1) for a, b in zip(before, after)]
@@ -232,62 +291,49 @@ def _run_once(config, cases, output):
                     for v in ('baseline', 'candidate')
                     if config[v].get('protocol') == 'jsonl' and v not in failed_hosts}
         try:
-            rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
-            for case in rotated:
-                for version in (['baseline', 'candidate'] if trial % 2 == 0 else ['candidate', 'baseline']):
-                    if version in failed_hosts or (version, case['id']) in unavailable:
-                        continue
-                    request = dict(schema=1, request_id=uuid.uuid4().hex, case=case,
-                                   codepoints=list(map(ord, case['text'])), backend=config['backend'],
-                                   warmup=config.get('warmup', 20), batches=config.get('batches', 6),
-                                   iterations=config.get('iterations', 1000),
-                                   cache_disabled=config.get('cache_disabled', True),
-                                   mode=config.get('mode', 'shape'),
-                                   fonts=config.get('fonts', []), revision=config[version]['revision'],
-                                   benchmark=config.get('benchmark_sha256'))
-                    label = f'{trial}-{version}-{case["id"]}'
+            for version, case, request, sample in round_samples(
+                    config, cases, trial, adapters, unavailable, failed_hosts):
+                label = f'{trial}-{version}-{case["id"]}'
+                try:
+                    started = time.monotonic()
                     try:
-                        started = time.monotonic()
-                        try:
-                            result = (adapters[version].invoke(request, config.get('timeout', 30))
-                                      if version in adapters else
-                                      invoke(config[version]['command'], request, config.get('timeout', 30)))
-                        except (subprocess.TimeoutExpired, OSError, ValueError):
-                            # A dead/unresponsive persistent host must not be
-                            # relaunched for every remaining text and timeout.
-                            # All skipped samples remain invalid and fail the gate.
-                            if version in adapters:
-                                failed_hosts.add(version)
-                            raise
-                        elapsed = time.monotonic() - started
-                        (output / (label + '.stdout')).write_text(result.stdout)
-                        (output / (label + '.stderr')).write_text(result.stderr)
-                        if result.returncode:
-                            if version in adapters:
-                                failed_hosts.add(version)
-                            raise ValueError('adapter exited ' + str(result.returncode))
-                        response = validate_response(json.loads(result.stdout), request)
-                        identity = {k: response['identity'][k] for k in IDENTITY}
-                        if expected_identity is None:
-                            expected_identity = identity
-                        if identity != expected_identity:
-                            raise ValueError('device/OS/backend/fonts/dependencies changed during paired run')
-                        key = (version, case['id'])
-                        if key in reference and response['output'] != reference[key]:
-                            raise ValueError('unstable glyph/cluster/advance output')
-                        reference[key] = response['output']
-                        record = dict(round=trial, version=version, case=case['id'],
-                                      adapter_wall_seconds=elapsed, response=response)
-                        records.append(record)
-                        # Preserve each response on interruption without
-                        # serializing the growing history after every request.
-                        with (output / 'samples.jsonl').open('a') as journal:
-                            journal.write(json.dumps(record) + '\n')
-                    except (subprocess.TimeoutExpired, ValueError, KeyError, OSError, TypeError, AttributeError) as error:
-                        unavailable.add((version, case['id']))
-                        issues.append(dict(round=trial, version=version, case=case['id'], reason=str(error),
-                                           scope='host' if version in failed_hosts else 'case'))
-                        (output / 'issues.json').write_text(json.dumps(issues, indent=2))
+                        result = sample()
+                    except (subprocess.TimeoutExpired, OSError, ValueError):
+                        # A dead/unresponsive persistent host must not be
+                        # relaunched for every remaining text and timeout.
+                        # All skipped samples remain invalid and fail the gate.
+                        if version in adapters:
+                            failed_hosts.add(version)
+                        raise
+                    elapsed = time.monotonic() - started
+                    (output / (label + '.stdout')).write_text(result.stdout)
+                    (output / (label + '.stderr')).write_text(result.stderr)
+                    if result.returncode:
+                        if version in adapters:
+                            failed_hosts.add(version)
+                        raise ValueError('adapter exited ' + str(result.returncode))
+                    response = validate_response(json.loads(result.stdout), request)
+                    identity = {k: response['identity'][k] for k in IDENTITY}
+                    if expected_identity is None:
+                        expected_identity = identity
+                    if identity != expected_identity:
+                        raise ValueError('device/OS/backend/fonts/dependencies changed during paired run')
+                    key = (version, case['id'])
+                    if key in reference and response['output'] != reference[key]:
+                        raise ValueError('unstable glyph/cluster/advance output')
+                    reference[key] = response['output']
+                    record = dict(round=trial, version=version, case=case['id'],
+                                  adapter_wall_seconds=elapsed, response=response)
+                    records.append(record)
+                    # Preserve each response on interruption without
+                    # serializing the growing history after every request.
+                    with (output / 'samples.jsonl').open('a') as journal:
+                        journal.write(json.dumps(record) + '\n')
+                except (subprocess.TimeoutExpired, ValueError, KeyError, OSError, TypeError, AttributeError) as error:
+                    unavailable.add((version, case['id']))
+                    issues.append(dict(round=trial, version=version, case=case['id'], reason=str(error),
+                                       scope='host' if version in failed_hosts else 'case'))
+                    (output / 'issues.json').write_text(json.dumps(issues, indent=2))
         finally:
             for adapter in adapters.values():
                 adapter.close()
@@ -322,6 +368,7 @@ def _run_once(config, cases, output):
                   baseline=config['baseline']['revision'], candidate=config['candidate']['revision'],
                   mode=config.get('mode', 'shape'), cache_disabled=config.get('cache_disabled', True),
                   rounds=rounds, iterations=config.get('iterations', 1000), identity=expected_identity,
+                  request_schedule='round-batch' if config.get('batch_requests') else 'case-paired',
                   passed=not issues and all(x['status'] == 'pass' for x in summary), cases=summary, issues=issues,
                   outputs={v: {c['id']: reference.get((v, c['id'])) for c in cases}
                            for v in ('baseline', 'candidate')})
