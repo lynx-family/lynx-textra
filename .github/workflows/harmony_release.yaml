@@ -118,7 +118,8 @@ jobs:
           COMMIT_RANGE="$FIRST_COMMIT..HEAD"
         fi
         git-cliff --config platform/harmony/lynxtextra/cliff.toml \
-        $COMMIT_RANGE | sed 's/<!-- version -->/${PACKAGE_VERSION}/g' > platform/harmony/lynxtextra/CHANGELOG.md
+        "$COMMIT_RANGE" | sed "s/<!-- version -->/${PACKAGE_VERSION}/g" > platform/harmony/lynxtextra/CHANGELOG.md
+        grep -Fx -- "## $PACKAGE_VERSION" platform/harmony/lynxtextra/CHANGELOG.md
         echo "CHANGELOG.md generated successfully"
         cat platform/harmony/lynxtextra/CHANGELOG.md
         cp ./LICENSE platform/harmony/lynxtextra/LICENSE
