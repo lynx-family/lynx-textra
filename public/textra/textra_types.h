@@ -35,6 +35,11 @@ typedef uint8_t textra_layout_mode_t;
 #define TEXTRA_LAYOUT_MODE_DEFINITE ((textra_layout_mode_t)1)
 #define TEXTRA_LAYOUT_MODE_AT_MOST ((textra_layout_mode_t)2)
 
+/* Largest supported layout region width or height, in layout units. Use this
+ * extent for an unconstrained axis when the layout mode needs a finite bound.
+ */
+#define TEXTRA_LAYOUT_MAX_EXTENT (1e6f)
+
 typedef uint8_t textra_layout_flow_t;
 #define TEXTRA_LAYOUT_FLOW_NORMAL ((textra_layout_flow_t)0)
 #define TEXTRA_LAYOUT_FLOW_RELAYOUT_REGION ((textra_layout_flow_t)1)
