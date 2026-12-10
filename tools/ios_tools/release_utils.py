@@ -139,7 +139,7 @@ def prepare_validation(repository, tag, source_sha):
         existing = create_then_confirm(repository, "releases", {
             "tag_name": tag,
             "target_commitish": source_sha,
-            "name": "iOS Specs publish validation " + tag,
+            "name": "iOS binary package validation " + tag,
             "body": "Isolated iOS publication verification for source commit " + source_sha + ".",
             "draft": False,
             "prerelease": True,
@@ -168,11 +168,19 @@ def release(repository, tag):
         raise ValueError("Invalid GitHub repository or release tag")
     data = json.loads(subprocess.check_output(
         ["gh", "release", "view", tag, "--repo", repository,
-         "--json", "tagName,isDraft,assets"], text=True
+         "--json", "tagName,isDraft,isPrerelease,assets"], text=True
     ))
     if data["tagName"] != tag or data["isDraft"]:
         raise ValueError("The release must already be published before installing its binary pod")
     return data
+
+
+def publication_policy(repository, tag):
+    data = release(repository, tag)
+    prerelease = data.get("isPrerelease")
+    if not isinstance(prerelease, bool):
+        raise ValueError("GitHub Release has no boolean prerelease status")
+    return {"publish_registries": str(not prerelease).lower()}
 
 
 def download(repository, tag, filename, directory):
@@ -273,6 +281,10 @@ def main():
     plan.add_argument("--tag", required=True)
     plan.add_argument("--repository-path", type=Path, default=Path.cwd())
     plan.add_argument("--github-output", type=Path)
+    policy = commands.add_parser("publication-policy")
+    policy.add_argument("--tag", required=True)
+    policy.add_argument("--repository", required=True)
+    policy.add_argument("--github-output", type=Path)
     validation = commands.add_parser("prepare-validation")
     validation.add_argument("--tag", required=True)
     validation.add_argument("--repository", required=True)
@@ -293,6 +305,8 @@ def main():
     args = parser.parse_args()
     if args.command == "resolve":
         result = resolve(args.tag, args.repository_path)
+    elif args.command == "publication-policy":
+        result = publication_policy(args.repository, args.tag)
     elif args.command == "prepare-validation":
         result = prepare_validation(args.repository, args.tag, args.source_sha)
     elif args.command == "restore-archive":
