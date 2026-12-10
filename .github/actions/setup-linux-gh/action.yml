@@ -1,0 +1,36 @@
+name: Set up GitHub CLI on Linux
+description: Use the runner's GitHub CLI or install a verified copy without root.
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        set -euo pipefail
+        if command -v gh >/dev/null; then
+          exit 0
+        fi
+
+        case "$(uname -m)" in
+          x86_64)
+            arch=amd64
+            checksum=ca6e7641214fbd0e21429cec4b64a7ba626fd946d8f9d6d191467545b092015e
+            ;;
+          aarch64)
+            arch=arm64
+            checksum=b1a0c0a0fcf18524e36996caddc92a062355ed014defc836203fe20fba75a38e
+            ;;
+          *)
+            echo "Unsupported GitHub CLI runner architecture" >&2
+            exit 1
+            ;;
+        esac
+
+        version=2.83.2
+        archive="gh_${version}_linux_${arch}.tar.gz"
+        install_dir=$(mktemp -d "$RUNNER_TEMP/textra-gh.XXXXXX")
+        cd "$install_dir"
+        curl --fail --silent --show-error --location --retry 3 \
+          "https://github.com/cli/cli/releases/download/v$version/$archive" -o "$archive"
+        printf '%s  %s\n' "$checksum" "$archive" | sha256sum --check
+        tar -xzf "$archive"
+        echo "$install_dir/${archive%.tar.gz}/bin" >> "$GITHUB_PATH"

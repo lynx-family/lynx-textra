@@ -107,8 +107,8 @@ jobs:
         RELEASE_TOOLS="$RUNNER_TEMP/textra-release-tools"
         cp -R tools/ios_tools "$RELEASE_TOOLS"
         echo "RELEASE_TOOLS=$RELEASE_TOOLS" >> "$GITHUB_ENV"
-    - name: Install GitHub CLI
-      run: command -v gh || (sudo apt-get update && sudo apt-get install -y gh)
+    - name: Set up GitHub CLI
+      uses: ./.github/actions/setup-linux-gh
     - name: Restore verified release package
       run: python3 "$RELEASE_TOOLS/release_assets.py" restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
         android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release ${{ inputs.publish_only
@@ -209,7 +209,6 @@ jobs:
       uses: ruby/setup-ruby@95ef2b042f9d7a56d8268cba8559e2842e2ad01b
       with:
         ruby-version: 4.0.5
-      if: steps.package.outputs.restored != 'true'
     - name: Inspect release toolchain
       run: xcodebuild -version
       if: steps.package.outputs.restored != 'true'
@@ -221,7 +220,6 @@ jobs:
     - name: Install Ruby dependencies
       working-directory: demos/darwin/ios/TextlayoutDemo
       run: SDKROOT="$(xcrun --sdk macosx --show-sdk-path)" bundle install
-      if: steps.package.outputs.restored != 'true'
     - name: Build XCFramework
       if: steps.package.outputs.restored != 'true'
       run: |
@@ -276,18 +274,19 @@ jobs:
           --archive "out/ios-release/LynxTextra-${TAG_NAME}.xcframework.zip" \
           --spec out/ios-release/LynxTextra.podspec.json
       if: steps.package.outputs.restored != 'true'
+    - name: Upload immutable package and completion manifest
+      run: python3 "$RELEASE_TOOLS/release_assets.py" upload --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
+        ios --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release
+      if: steps.package.outputs.restored != 'true'
     - name: Install and link the binary pod independently
       run: |
+        curl --fail --silent --show-error --location --head --retry 6 --retry-all-errors --retry-delay 5 \
+          "https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG_NAME/LynxTextra-$TAG_NAME.xcframework.zip" >/dev/null
         python3 "$RELEASE_TOOLS/verify_binary_pod.py" \
           --spec out/ios-release/LynxTextra.podspec.json \
           --gemfile "$BUNDLE_GEMFILE" \
           --deployment-target "$IOS_DEPLOYMENT_TARGET" \
           --output-dir "$RUNNER_TEMP/textra-ios-consumer"
-      if: steps.package.outputs.restored != 'true'
-    - name: Upload immutable package and completion manifest
-      run: python3 "$RELEASE_TOOLS/release_assets.py" upload --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
-        ios --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release
-      if: steps.package.outputs.restored != 'true'
     - name: Save release validation logs
       if: always()
       uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
