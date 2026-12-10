@@ -9,13 +9,6 @@ import urllib.request
 from pathlib import Path
 
 
-def require_font(path):
-    with Path(path).open('rb') as source:
-        signature = source.read(4)
-    if signature not in (b'\x00\x01\x00\x00', b'OTTO', b'ttcf', b'true'):
-        raise ValueError('Not a font (possibly an unresolved Git LFS pointer): ' + str(path))
-
-
 def fetch(destination, manifest=None):
     manifest = manifest or Path(__file__).with_name('fonts.lock.json')
     lock = json.loads(manifest.read_text())

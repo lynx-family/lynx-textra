@@ -13,8 +13,6 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import org.json.JSONArray;
-import org.json.JSONObject;
 
 public final class PerfActivity extends Activity {
   private volatile boolean running;
@@ -39,20 +37,7 @@ public final class PerfActivity extends Activity {
       File request = new File(getFilesDir(), "request.json");
       File response = new File(getFilesDir(), "response.json");
       try {
-        JSONObject description = new JSONObject(
-            new String(read(getAssets().open("metadata.json")), StandardCharsets.UTF_8));
-        File fonts = new File(getFilesDir(), "fonts");
-        fonts.mkdirs();
-        String[] names = getAssets().list("fonts");
-        if (names == null)
-          throw new IllegalStateException("Cannot list benchmark fonts");
-        for (String name : names) {
-          try (FileOutputStream output = new FileOutputStream(new File(fonts, name))) {
-            output.write(read(getAssets().open("fonts/" + name)));
-          }
-        }
-        description.put("font_root", fonts.getAbsolutePath());
-        byte[] metadata = description.toString().getBytes(StandardCharsets.UTF_8);
+        byte[] metadata = read(getAssets().open("metadata.json"));
         while (running) {
           if (!request.isFile()) {
             Thread.sleep(10);
@@ -61,24 +46,6 @@ public final class PerfActivity extends Activity {
           byte[] input = read(new FileInputStream(request));
           if (!request.delete())
             throw new IllegalStateException("Cannot consume request");
-          JSONObject envelope = new JSONObject(new String(input, StandardCharsets.UTF_8));
-          if (envelope.has("requests")) {
-            JSONArray requests = envelope.getJSONArray("requests");
-            try (FileOutputStream output =
-                     new FileOutputStream(new File(getFilesDir(), "response.jsonl"))) {
-              for (int index = 0; index < requests.length(); index++) {
-                JSONObject item = requests.getJSONObject(index);
-                String result =
-                    nativeRun(item.toString().getBytes(StandardCharsets.UTF_8), metadata);
-                if (result == null)
-                  throw new IllegalStateException("Native batch benchmark failed");
-                JSONObject reply = new JSONObject(result);
-                reply.put("request_id", item.getString("request_id"));
-                output.write((reply.toString() + "\n").getBytes(StandardCharsets.UTF_8));
-              }
-            }
-            continue;
-          }
           String result = nativeRun(input, metadata);
           if (result == null)
             throw new IllegalStateException("Native benchmark failed");

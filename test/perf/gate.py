@@ -15,7 +15,6 @@ import shutil
 import statistics
 import subprocess
 import threading
-import time
 import uuid
 from pathlib import Path
 
@@ -29,8 +28,7 @@ def digest(path):
 
 def benchmark_digest(directory):
     return hashlib.sha256(''.join(digest(Path(directory) / name) for name in
-                          ['shaping_benchmark.cc', 'shaping_benchmark.h',
-                           'rendering_benchmark.cc', 'rendering_benchmark.h']).encode()).hexdigest()
+                          ['shaping_benchmark.cc', 'shaping_benchmark.h']).encode()).hexdigest()
 
 
 def validate_config(config):
@@ -51,19 +49,8 @@ def validate_config(config):
                 raise ValueError('artifact checksum mismatch: ' + artifact['path'])
     if config['baseline']['revision'] == config['candidate']['revision'] and not config.get('aa_control'):
         raise ValueError('same revision requires explicit aa_control')
-    if config.get('backend') not in {'skity', 'skity_coretext', 'macos', 'ios', 'android', 'harmony'}:
+    if config.get('backend') not in {'skity', 'macos', 'ios', 'android', 'harmony'}:
         raise ValueError('unsupported shaping backend')
-    if config.get('mode', 'shape') not in {'shape', 'render'}:
-        raise ValueError('invalid benchmark mode')
-    if type(config.get('batch_requests', False)) is not bool:
-        raise ValueError('invalid batch request policy')
-    if config.get('batch_requests') and any(
-            config[v].get('protocol') != 'jsonl' for v in ('baseline', 'candidate')):
-        raise ValueError('batch requests require persistent hosts')
-    if type(config.get('cache_disabled', True)) is not bool:
-        raise ValueError('invalid cache policy')
-    if not config.get('cache_disabled', True) and (config.get('mode') != 'render' or config['backend'] not in {'macos', 'ios', 'android'}):
-        raise ValueError('cache-on coverage is limited to native rendering')
     for key, default, minimum in [('rounds', 8, 8), ('batches', 6, 3),
                                    ('iterations', 1000, 1), ('warmup', 20, 1)]:
         value = config.get(key, default)
@@ -88,13 +75,11 @@ def validate_config(config):
 def validate_response(response, request):
     if not isinstance(response, dict):
         raise ValueError('benchmark response must be an object')
-    if response.get('error'):
-        raise ValueError('native benchmark error: ' + str(response['error']) + ' (code=' + str(response.get('code')) + ')')
     if response.get('revision') != request['revision']:
         raise ValueError('wrong engine revision')
     if response.get('schema') != 1 or response.get('request_id') != request['request_id']:
         raise ValueError('stale or incompatible benchmark response')
-    if response.get('case') != request['case']['id'] or response.get('cache_disabled') is not request.get('cache_disabled', True):
+    if response.get('case') != request['case']['id'] or response.get('cache_disabled') is not True:
         raise ValueError('case/cache policy mismatch')
     identity = response['identity']
     if request.get('benchmark') and identity.get('benchmark') != request['benchmark']:
@@ -112,15 +97,12 @@ def validate_response(response, request):
     batches = response['batches']
     if len(batches) != request['batches']:
         raise ValueError('incomplete timing batches')
-    phases = ('setup', 'layout', 'draw', 'cleanup', 'total') if request.get('mode') == 'render' else ('shape', 'cleanup', 'total')
-    if request.get('mode') == 'render' and response.get('mode') != 'render':
-        raise ValueError('rendering benchmark was not executed')
     for batch in batches:
-        for phase in phases:
+        for phase in ('shape', 'cleanup', 'total'):
             value = batch[phase]
             if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) or value <= 0:
                 raise ValueError('non-positive/non-finite timing')
-        if not math.isclose(sum(batch[phase] for phase in phases if phase != 'total'), batch['total'], rel_tol=0.001, abs_tol=0.001):
+        if not math.isclose(batch['shape'] + batch['cleanup'], batch['total'], rel_tol=0.001, abs_tol=0.001):
             raise ValueError('timing phases do not span directly measured total')
     return response
 
@@ -207,58 +189,6 @@ class JsonLinesAdapter:
             self.close(force=True)
             raise
 
-    def invoke_many(self, requests, timeout):
-        if not requests:
-            return
-        yield self.invoke(dict(requests=requests), timeout)
-        for _ in requests[1:]:
-            try:
-                line = self.responses.get(timeout=timeout)
-                if line is None:
-                    raise ValueError('persistent batch adapter exited ' + str(self.process.wait()))
-            except queue.Empty:
-                self.close(force=True)
-                raise subprocess.TimeoutExpired(self.command, timeout)
-            except BaseException:
-                self.close(force=True)
-                raise
-            yield subprocess.CompletedProcess(self.command, 0, line, '')
-
-
-def round_samples(config, cases, trial, adapters, unavailable, failed_hosts):
-    rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
-    versions = ['baseline', 'candidate'] if trial % 2 == 0 else ['candidate', 'baseline']
-    def request(case, version):
-        return dict(schema=1, request_id=uuid.uuid4().hex, case=case,
-                    codepoints=list(map(ord, case['text'])), backend=config['backend'],
-                    warmup=config.get('warmup', 20), batches=config.get('batches', 6),
-                    iterations=config.get('iterations', 1000),
-                    cache_disabled=config.get('cache_disabled', True),
-                    mode=config.get('mode', 'shape'), fonts=config.get('fonts', []),
-                    revision=config[version]['revision'], benchmark=config.get('benchmark_sha256'))
-    if config.get('batch_requests'):
-        for version in versions:
-            selected = [case for case in rotated if version not in failed_hosts
-                        and (version, case['id']) not in unavailable]
-            requests = [request(case, version) for case in selected]
-            if not requests:
-                continue
-            stream = adapters[version].invoke_many(requests, config.get('timeout', 30))
-            for case, item in zip(selected, requests):
-                if version in failed_hosts:
-                    break
-                yield version, case, item, lambda: next(stream)
-    else:
-        for case in rotated:
-            for version in versions:
-                if version in failed_hosts or (version, case['id']) in unavailable:
-                    continue
-                item = request(case, version)
-                callback = (lambda: adapters[version].invoke(item, config.get('timeout', 30))) \
-                    if version in adapters else \
-                    (lambda: invoke(config[version]['command'], item, config.get('timeout', 30)))
-                yield version, case, item, callback
-
 
 def classify(before, after, policy):
     ratios = [(b / a - 1) for a, b in zip(before, after)]
@@ -279,80 +209,64 @@ def _run_once(config, cases, output):
     (output / 'config.json').write_text(json.dumps(config, indent=2))
     records, issues, reference = [], [], {}
     unavailable = set()
-    failed_hosts = set()
     rounds = config.get('rounds', 8)
     expected_identity = None
-    print(f"benchmark {config.get('mode', 'shape')} {config['backend']} "
-          f"cache={'off' if config.get('cache_disabled', True) else 'on'}: "
-          f'{len(cases)} cases, {rounds} paired rounds', flush=True)
     for trial in range(rounds):
-        round_started = time.monotonic()
         adapters = {v: JsonLinesAdapter(config[v]['command'], output / f'{trial}-{v}.host.stderr')
-                    for v in ('baseline', 'candidate')
-                    if config[v].get('protocol') == 'jsonl' and v not in failed_hosts}
+                    for v in ('baseline', 'candidate') if config[v].get('protocol') == 'jsonl'}
         try:
-            for version, case, request, sample in round_samples(
-                    config, cases, trial, adapters, unavailable, failed_hosts):
-                label = f'{trial}-{version}-{case["id"]}'
-                try:
-                    started = time.monotonic()
+            rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
+            for case in rotated:
+                for version in (['baseline', 'candidate'] if trial % 2 == 0 else ['candidate', 'baseline']):
+                    if (version, case['id']) in unavailable:
+                        continue
+                    request = dict(schema=1, request_id=uuid.uuid4().hex, case=case,
+                                   codepoints=list(map(ord, case['text'])), backend=config['backend'],
+                                   warmup=config.get('warmup', 20), batches=config.get('batches', 6),
+                                   iterations=config.get('iterations', 1000), cache_disabled=True,
+                                   fonts=config.get('fonts', []), revision=config[version]['revision'],
+                                   benchmark=config.get('benchmark_sha256'))
+                    label = f'{trial}-{version}-{case["id"]}'
                     try:
-                        result = sample()
-                    except (subprocess.TimeoutExpired, OSError, ValueError):
-                        # A dead/unresponsive persistent host must not be
-                        # relaunched for every remaining text and timeout.
-                        # All skipped samples remain invalid and fail the gate.
-                        if version in adapters:
-                            failed_hosts.add(version)
-                        raise
-                    elapsed = time.monotonic() - started
-                    (output / (label + '.stdout')).write_text(result.stdout)
-                    (output / (label + '.stderr')).write_text(result.stderr)
-                    if result.returncode:
-                        if version in adapters:
-                            failed_hosts.add(version)
-                        raise ValueError('adapter exited ' + str(result.returncode))
-                    response = validate_response(json.loads(result.stdout), request)
-                    identity = {k: response['identity'][k] for k in IDENTITY}
-                    if expected_identity is None:
-                        expected_identity = identity
-                    if identity != expected_identity:
-                        raise ValueError('device/OS/backend/fonts/dependencies changed during paired run')
-                    key = (version, case['id'])
-                    if key in reference and response['output'] != reference[key]:
-                        raise ValueError('unstable glyph/cluster/advance output')
-                    reference[key] = response['output']
-                    record = dict(round=trial, version=version, case=case['id'],
-                                  adapter_wall_seconds=elapsed, response=response)
-                    records.append(record)
-                    # Preserve each response on interruption without
-                    # serializing the growing history after every request.
-                    with (output / 'samples.jsonl').open('a') as journal:
-                        journal.write(json.dumps(record) + '\n')
-                except (subprocess.TimeoutExpired, ValueError, KeyError, OSError, TypeError, AttributeError) as error:
-                    unavailable.add((version, case['id']))
-                    issues.append(dict(round=trial, version=version, case=case['id'], reason=str(error),
-                                       scope='host' if version in failed_hosts else 'case'))
+                        result = (adapters[version].invoke(request, config.get('timeout', 30))
+                                  if version in adapters else
+                                  invoke(config[version]['command'], request, config.get('timeout', 30)))
+                        (output / (label + '.stdout')).write_text(result.stdout)
+                        (output / (label + '.stderr')).write_text(result.stderr)
+                        if result.returncode:
+                            raise ValueError('adapter exited ' + str(result.returncode))
+                        response = validate_response(json.loads(result.stdout), request)
+                        identity = {k: response['identity'][k] for k in IDENTITY}
+                        if expected_identity is None:
+                            expected_identity = identity
+                        if identity != expected_identity:
+                            raise ValueError('device/OS/backend/fonts/dependencies changed during paired run')
+                        key = (version, case['id'])
+                        if key in reference and response['output'] != reference[key]:
+                            raise ValueError('unstable glyph/cluster/advance output')
+                        reference[key] = response['output']
+                        records.append(dict(round=trial, version=version, case=case['id'], response=response))
+                    except (subprocess.TimeoutExpired, ValueError, KeyError, OSError, TypeError, AttributeError) as error:
+                        unavailable.add((version, case['id']))
+                        issues.append(dict(round=trial, version=version, case=case['id'], reason=str(error)))
+                    (output / 'raw.json').write_text(json.dumps(records, indent=2))
                     (output / 'issues.json').write_text(json.dumps(issues, indent=2))
         finally:
             for adapter in adapters.values():
                 adapter.close()
                 adapter.stderr.close()
-            (output / 'raw.json').write_text(json.dumps(records, indent=2))
-            (output / 'issues.json').write_text(json.dumps(issues, indent=2))
-        print(f'paired round {trial + 1}/{rounds}: '
-              f'{time.monotonic() - round_started:.2f}s', flush=True)
+        print(f'paired round {trial + 1}/{rounds}', flush=True)
     summary = []
     for case in cases:
         name = case['id']
-        row = dict(case=name, text=case['text'], rtl=case['rtl'], status='invalid')
+        row = dict(case=name, status='invalid')
         selected = [r for r in records if r['case'] == name]
         if len(selected) == rounds * 2:
             before = reference['baseline', name]
             after = reference['candidate', name]
             row['output_equal'] = before == after
             row['missing'] = after['missing']
-            for phase in (('setup', 'layout', 'draw', 'cleanup', 'total') if config.get('mode') == 'render' else ('shape', 'cleanup', 'total')):
+            for phase in ('shape', 'cleanup', 'total'):
                 values = {v: [statistics.median(b[phase] for b in next(
                     r['response']['batches'] for r in selected if r['round'] == t and r['version'] == v))
                     for t in range(rounds)] for v in ('baseline', 'candidate')}
@@ -364,11 +278,7 @@ def _run_once(config, cases, output):
         validate_config(config)
     except ValueError as error:
         issues.append(dict(reason='inputs changed during run: ' + str(error)))
-    report = dict(schema=1, platform=config['platform'], backend=config['backend'],
-                  baseline=config['baseline']['revision'], candidate=config['candidate']['revision'],
-                  mode=config.get('mode', 'shape'), cache_disabled=config.get('cache_disabled', True),
-                  rounds=rounds, iterations=config.get('iterations', 1000), identity=expected_identity,
-                  request_schedule='round-batch' if config.get('batch_requests') else 'case-paired',
+    report = dict(schema=1, platform=config['platform'], identity=expected_identity,
                   passed=not issues and all(x['status'] == 'pass' for x in summary), cases=summary, issues=issues,
                   outputs={v: {c['id']: reference.get((v, c['id'])) for c in cases}
                            for v in ('baseline', 'candidate')})
@@ -376,8 +286,7 @@ def _run_once(config, cases, output):
     lines = [f"Performance gate: {'PASS' if report['passed'] else 'FAIL'} ({config['platform']}, {config['backend']})",
              '', 'Baseline: ' + config['baseline']['revision'],
              'Candidate: ' + config['candidate']['revision'], '',
-             ('ShapeCache ' + ('disabled' if config.get('cache_disabled', True) else 'enabled') +
-              '; total = directly measured ' + ('paragraph setup + layout + CPU draw + cleanup.' if config.get('mode') == 'render' else 'ShapeText plus result release.')),
+             'ShapeCache disabled; total = directly measured ShapeText plus result release.',
              'Shape and cleanup phase results are retained separately in report.json.', '',
              '| Case | Baseline us | Candidate us | Paired change | Slower pairs | Status |',
              '|---|---:|---:|---:|---:|---|']

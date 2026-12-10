@@ -15,57 +15,9 @@ import android_emulator
 import app_adapter
 import fetch_fonts
 import run_platform
-import platform_build
 
 
 class PlatformTest(unittest.TestCase):
-    def test_combined_android_host_deduplicates_only_the_same_icu_wrapper(self):
-        java = 'obj/src/textlayout/utils/javashaper.icu_wrapper.o'
-        skity = 'obj/src/textlayout/utils/skshaper.icu_wrapper.o'
-        self.assertEqual(java + '  other.o', platform_build.deduplicate_android_icu(java + ' ' + skity + ' other.o'))
-        self.assertEqual(skity + ' other.o', platform_build.deduplicate_android_icu(skity + ' other.o'))
-        self.assertEqual('duplicate.o duplicate.o', platform_build.deduplicate_android_icu('duplicate.o duplicate.o'))
-
-    def test_ios_renderer_uses_shared_framework_without_packaging_unused_fixed_fonts(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            framework = root/'third_party/skity_release/apple/skity.xcframework/ios-arm64_x86_64-simulator/skity.framework'
-            framework.mkdir(parents=True)
-            (framework/'skity').write_bytes(b'fixed framework')
-            with mock.patch.dict('os.environ', clear=False), mock.patch('run_platform.fetch') as fetch:
-                self.assertEqual([], run_platform.mobile_skity(root, root/'out', 'ios', None))
-                fetch.assert_not_called()
-
-    def test_android_uses_pinned_cbdt_emoji_instead_of_colrv1(self):
-        import zipfile
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            names = ['Inter/Inter-VariableFont_opsz,wght.ttf',
-                     'Noto_Sans_SC/NotoSansSC-VariableFont_wght.ttf',
-                     'Noto_Kufi_Arabic/NotoKufiArabic-VariableFont_wght.ttf',
-                     'Noto_Sans_Thai/NotoSansThai-VariableFont_wdth,wght.ttf',
-                     'Noto_Sans_Hebrew/NotoSansHebrew-VariableFont_wdth,wght.ttf']
-            for name in names:
-                font = root/'fonts'/name
-                font.parent.mkdir(parents=True, exist_ok=True)
-                font.write_bytes(b'OTTO')
-            emoji = root/'NotoColorEmoji-CBDT.ttf';emoji.write_bytes(b'OTTO')
-            sdk = root/'third_party/skity_release/android/fixed.aar'
-            sdk.parent.mkdir(parents=True)
-            with zipfile.ZipFile(sdk, 'w') as archive:
-                archive.writestr('jni/arm64-v8a/libskity.so', b'library')
-            lock = root/'hab.ci/skity.json';lock.parent.mkdir()
-            lock.write_text(json.dumps(dict(artifacts=dict(android=dict(
-                filename=sdk.name, sha256=hashlib.sha256(sdk.read_bytes()).hexdigest())))))
-            output = root/'out';output.mkdir()
-            def fetch(directory, manifest=None):
-                return [emoji] if manifest else []
-            with mock.patch('run_platform.fetch', side_effect=fetch), mock.patch.dict('os.environ'):
-                fonts = run_platform.mobile_skity(root, output, 'android', 'arm64-v8a')
-            self.assertEqual(6, len(fonts))
-            self.assertEqual(emoji, fonts[4])
-            self.assertFalse(any(f.name == 'NotoColorEmoji-Regular.ttf' for f in fonts))
-
     def test_windows_ci_dependency_profile_preserves_every_used_pin(self):
         source = Path(__file__).resolve().parents[2]
         with mock.patch('os.getcwd',return_value=str(source)), \
@@ -140,26 +92,6 @@ class PlatformTest(unittest.TestCase):
                 with self.assertRaises(app_adapter.subprocess.TimeoutExpired):
                     app_adapter.ios('device','package',dict(request_id='current'),1)
                 self.assertEqual(command.call_count, 2)
-
-    def test_ios_caches_container_but_foregrounds_every_paired_request(self):
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            documents = root/'Documents'
-            documents.mkdir()
-            def call(argv, **kwargs):
-                if argv[2] == 'get_app_container':
-                    return str(root)
-                self.assertEqual(argv[2], 'launch')
-                self.assertFalse((documents/'response.json').exists())
-                request = json.loads((documents/'request.json').read_text())
-                (documents/'response.json').write_text(json.dumps(request))
-            with mock.patch('app_adapter.call', side_effect=call) as command:
-                state = {}
-                for identifier in ['first', 'second']:
-                    request = dict(request_id=identifier)
-                    self.assertEqual(app_adapter.ios('device','package',request,1,state), request)
-                self.assertEqual([c.args[0][2] for c in command.call_args_list],
-                                 ['get_app_container', 'launch', 'launch'])
 
     def test_font_lock_validates_download_and_cache(self):
         with tempfile.TemporaryDirectory() as temp:

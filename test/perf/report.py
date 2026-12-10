@@ -1,34 +1,50 @@
 #!/usr/bin/env python3
 # Copyright 2026 The Lynx Authors. All rights reserved.
 # Licensed under the Apache License, Version 2.0.
-"""Extract small data-only PR artifacts from measured rendering reports."""
+"""Export existing shaping-gate results without changing measurement or policy."""
 import argparse
 import json
 from pathlib import Path
 
-COVERAGE = {'macos': [('macos', True), ('macos', False), ('skity', True)],
-            'ios': [('ios', True), ('ios', False), ('skity_coretext', True)],
-            'android': [('android', True), ('android', False), ('skity', True)]}
+from gate import digest
+
+HERE = Path(__file__).resolve().parent
+COVERAGE = {'macos': [('macos', True), ('skity', True)],
+            'ios': [('ios', True)], 'android': [('android', True)]}
 
 
-def collect(root, platform, baseline, candidate, outcome):
+def collect(root, platform, baseline, candidate, outcome, cases=None):
+    manifest = json.loads((HERE/'cases.json').read_text())['cases'] if cases is None else cases
+    texts = {case['id']: case['text'] for case in manifest}
     results = []
     for backend, disabled in COVERAGE[platform]:
         entry = dict(backend=backend, cache_disabled=disabled, status='unavailable')
-        file = root/'rendering'/backend/('off' if disabled else 'on')/'report.json'
-        if outcome in ('success', 'failure') and file.is_file():
-            report = json.loads(file.read_text())
-            if (report.get('schema') == 1 and report.get('platform') == platform and
-                    report.get('backend') == backend and report.get('mode') == 'render' and
-                    report.get('cache_disabled') is disabled and
-                    report.get('baseline') == baseline and report.get('candidate') == candidate):
-                entry.update({key: report[key] for key in
-                              ('cases', 'identity', 'rounds', 'iterations', 'issues', 'decision_stage', 'confirmation')})
-                entry['status'] = 'pass' if report['passed'] else 'fail'
-                entry['request_schedule'] = report.get('request_schedule', 'case-paired')
+        directory = root/'results'/backend if platform == 'macos' else root/'results'
+        report_path, config_path = directory/'report.json', directory/'config.json'
+        if outcome in ('success', 'failure') and report_path.is_file() and config_path.is_file():
+            try:
+                report = json.loads(report_path.read_text())
+                config = json.loads(config_path.read_text())
+                rows = report['cases']
+                valid = (report.get('schema') == 1 and report.get('platform') == platform
+                         and config.get('platform') == platform and config.get('backend') == backend
+                         and config.get('mode', 'shape') == 'shape' and config.get('cache_disabled', True) is True
+                         and config['baseline']['revision'] == baseline
+                         and config['candidate']['revision'] == candidate
+                         and len(rows) == len(texts) and {row['case'] for row in rows} == set(texts))
+                if cases is None:
+                    valid = valid and config.get('cases_sha256') == digest(HERE/'cases.json')
+                if valid:
+                    entry.update({key: report[key] for key in
+                                  ('identity', 'issues', 'decision_stage', 'confirmation')})
+                    entry.update(cases=[dict(row, text=texts[row['case']]) for row in rows],
+                                 rounds=config.get('rounds', 8), iterations=config.get('iterations', 1000),
+                                 status='pass' if report['passed'] else 'fail')
+            except (ValueError, KeyError, TypeError):
+                pass  # Malformed, stale or incomplete data is never promoted to a pass.
         results.append(entry)
     return dict(schema=1, platform=platform, baseline=baseline, candidate=candidate,
-                scope='cpu-layout-draw', measurement_outcome=outcome, results=results)
+                scope='shape', measurement_outcome=outcome, results=results)
 
 
 def main():

@@ -60,23 +60,6 @@ class GateTest(unittest.TestCase):
         self.assertTrue((self.root / mode / 'raw.json').exists())
         return report
 
-    def test_rendering_cache_states_and_direct_total(self):
-        code = ADAPTER.replace("cache_disabled=True, identity=identity", "cache_disabled=r['cache_disabled'], mode='render', identity=identity")
-        code = code.replace("dict(shape=value-1, cleanup=1, total=value)",
-                            "dict(setup=1, layout=value-4, draw=2, cleanup=1, total=value)")
-        self.adapter.write_text(code)
-        for disabled in (True, False):
-            config = dict(self.config(), mode='render', cache_disabled=disabled)
-            with contextlib.redirect_stdout(io.StringIO()):
-                report = gate.run(config, [CASE], self.root/str(disabled))
-            self.assertTrue(report['passed'])
-            self.assertIs(report['cache_disabled'], disabled)
-            self.assertEqual(CASE['text'], report['cases'][0]['text'])
-            for phase in ('setup', 'layout', 'draw', 'cleanup', 'total'):
-                self.assertIn(phase, report['cases'][0])
-        with self.assertRaises(ValueError):
-            gate.validate_config(dict(self.config(), mode='render', backend='skity', cache_disabled=False))
-
     def staged_adapter(self, mode):
         counter = self.root / 'invocations.txt'
         code = ADAPTER.replace("version, mode = sys.argv[1:]", """version, mode = sys.argv[1:]
@@ -284,35 +267,6 @@ counter.write_text(str(n))""".format(counter=str(counter)))
         finally:
             adapter.close()
             adapter.stderr.close()
-
-    def test_gate_does_not_restart_failed_persistent_hosts_for_remaining_texts(self):
-        for error in [ValueError('persistent adapter exited 1'),
-                      subprocess.TimeoutExpired(['host'], 60)]:
-            with self.subTest(error=error):
-                config = self.config()
-                for version in ['baseline', 'candidate']:
-                    config[version]['protocol'] = 'jsonl'
-                directory = self.root/('timeout' if isinstance(error, subprocess.TimeoutExpired) else 'exit')
-                with mock.patch.object(gate.JsonLinesAdapter, 'invoke', side_effect=error) as invoke, \
-                        contextlib.redirect_stdout(io.StringIO()):
-                    report = gate.run(config, [CASE, dict(CASE, id='second')], directory)
-                self.assertEqual(invoke.call_count, 2)
-                self.assertFalse(report['passed'])
-                self.assertFalse(report['confirmation']['attempted'])
-                self.assertEqual(len(report['issues']), 2)
-                self.assertTrue(all(row['status'] == 'invalid' for row in report['cases']))
-
-    def test_append_only_journal_matches_raw_round_snapshots(self):
-        config = self.config()
-        directory = self.root/'journal'
-        with contextlib.redirect_stdout(io.StringIO()):
-            gate.run(config, [CASE], directory)
-        raw = json.loads((directory/'initial/raw.json').read_text())
-        journal = [json.loads(line) for line in
-                   (directory/'initial/samples.jsonl').read_text().splitlines()]
-        self.assertEqual(raw, journal)
-        self.assertEqual(len(journal), 16)
-        self.assertTrue(all(row['adapter_wall_seconds'] > 0 for row in raw))
 
     def test_persistent_close_allows_app_launcher_cleanup(self):
         marker = self.root/'cleaned'

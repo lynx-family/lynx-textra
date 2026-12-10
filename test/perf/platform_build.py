@@ -7,7 +7,6 @@ import hashlib
 import json
 import os
 import shutil
-import shlex
 import subprocess
 from pathlib import Path
 
@@ -50,18 +49,9 @@ def overlay(tree):
     destination = tree/'test/perf'
     if destination.resolve() != HERE:
         destination.mkdir(parents=True, exist_ok=True)
-        for name in ['BUILD.gn', 'shaping_benchmark.cc', 'shaping_benchmark.h', 'rendering_benchmark.cc', 'rendering_benchmark.h']:
+        for name in ['BUILD.gn', 'shaping_benchmark.cc', 'shaping_benchmark.h']:
             shutil.copy2(HERE/name, destination/name)
         shutil.copytree(HERE/'hosts', destination/'hosts', dirs_exist_ok=True)
-
-
-def deduplicate_android_icu(text):
-    # Historical GN targets compile the identical dynamic ICU wrapper into
-    # both JavaShaper and SkShaper. Keep Java's object when linking the combined
-    # benchmark host; do not alter engine sources or permit arbitrary duplicates.
-    java = 'obj/src/textlayout/utils/javashaper.icu_wrapper.o'
-    skshaper = 'obj/src/textlayout/utils/skshaper.icu_wrapper.o'
-    return text.replace(skshaper, '') if java in text and skshaper in text else text
 
 
 def build(source, tree, output, arguments, jobs):
@@ -74,37 +64,18 @@ def build(source, tree, output, arguments, jobs):
     ninja = source/('buildtools/ninja/ninja' + suffix)
     flags = ' '.join(k+'='+json.dumps(v) for k,v in arguments.items())
     subprocess.run([str(gn), 'gen', str(output), '--root='+str(tree), '--args='+flags], check=True)
-    # Probe the target compiler: older Android NDKs do not know the newer
-    # HarfBuzz memory-call diagnostic. This generated-build-only compatibility
-    # adjustment is identical for both revisions and never changes codegen.
-    commands = execute([ninja, '-C', output, '-t', 'commands', 'perf_host']).splitlines()
-    compiler = shlex.split(next(line for line in commands if ' -c ' in line))[0]
-    memory_flag = '-Wno-error=nontrivial-memcall'
-    probe = subprocess.run([compiler, '-Werror', memory_flag, '-fsyntax-only', '-x', 'c++', '-'],
-                           input='', text=True, capture_output=True, cwd=output)
     # Keep historical integer-narrowing diagnostics without turning the timing
     # job into another warnings gate. Apply identically to both owned builds.
     for path in (output/'obj').rglob('*.ninja'):
         text = path.read_text()
-        if probe.returncode:
-            text = text.replace(memory_flag, '')
         text = '\n'.join(line+' -Wno-error=shorten-64-to-32'
                          if line.startswith('cflags_cc = ') else line
                          for line in text.split('\n'))
         path.write_text(text)
-    combined_icu = False
-    target = output/'obj/test/perf/perf_host.ninja'
-    if arguments.get('target_os') == 'android':
-        original = target.read_text()
-        normalized = deduplicate_android_icu(original)
-        combined_icu = normalized != original
-        target.write_text(normalized)
     invocation = [str(ninja), '-C', str(output), '-j', str(jobs), 'perf_host']
     subprocess.run(invocation, check=True)
     (output/'perf-build.json').write_text(json.dumps(dict(source=str(tree), args=arguments,
-        harness=benchmark_digest(HERE), command=invocation,
-        removed_unsupported_warning=memory_flag if probe.returncode else None,
-        deduplicated_android_icu=combined_icu), indent=2))
+        harness=benchmark_digest(HERE), command=invocation), indent=2))
     return output/('perf_host.exe' if os.name == 'nt' else 'perf_host')
 
 
