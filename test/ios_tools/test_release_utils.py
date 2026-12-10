@@ -12,6 +12,9 @@ import tempfile
 import unittest
 from unittest import mock
 from contextlib import redirect_stdout
+from urllib.error import HTTPError, URLError
+from urllib.parse import parse_qs, urlsplit
+from urllib.request import HTTPRedirectHandler
 import json
 import plistlib
 import zipfile
@@ -26,7 +29,7 @@ MODULE.loader.exec_module(release_utils)
 
 
 class FakeGithub:
-    """Exercise gh's HTTP envelope without any external GitHub request."""
+    """Simulate GitHub API requests and HTTP failures."""
     repository = "lynx-family/lynx-textra"
     source_sha = "a" * 40
     tag = "0.0.1-alpha.207.20261202.1"
@@ -47,13 +50,13 @@ class FakeGithub:
             "prerelease": prerelease, "draft": draft,
         }
 
-    def __call__(self, arguments, *, input, text, stdout, stderr):
-        assert arguments[:3] == ["gh", "api", "--include"]
-        method = arguments[arguments.index("--method") + 1]
-        endpoint = arguments[arguments.index("--method") + 2]
-        assert endpoint.startswith("repos/" + self.repository + "/")
-        path = endpoint.removeprefix("repos/" + self.repository + "/")
-        payload = json.loads(input) if input is not None else None
+    def __call__(self, request, *, timeout):
+        endpoint = "https://api.github.com/repos/" + self.repository + "/"
+        assert request.full_url.startswith(endpoint)
+        assert request.get_header("Authorization") == "Bearer workflow-test-token"
+        method = request.get_method()
+        path = request.full_url.removeprefix(endpoint)
+        payload = json.loads(request.data) if request.data is not None else None
         self.requests.append((method, path, payload))
         if (method, path) in self.failed_requests:
             status, data = self.failed_requests[(method, path)], {"message": "Request failed"}
@@ -85,15 +88,18 @@ class FakeGithub:
                 status, data = 201, self.releases[tag]
         else:
             raise AssertionError("Unexpected GitHub request: " + repr((method, path, payload)))
-        response = "HTTP/2.0 " + str(status) + " Status\r\nContent-Type: application/json\r\n\r\n" + json.dumps(data)
-        failed = status >= 400 or (method, path) in self.lost_responses
-        return subprocess.CompletedProcess(arguments, 1 if failed else 0, response, "Lost response" if failed else "")
+        if (method, path) in self.lost_responses:
+            raise URLError("Lost response")
+        body = io.BytesIO(json.dumps(data).encode())
+        if status >= 400:
+            raise HTTPError(request.full_url, status, "Request failed", {}, body)
+        return body
 
 
 class PrepareValidationTest(unittest.TestCase):
     def setUp(self):
         self.github = FakeGithub()
-        self.patch = mock.patch.object(subprocess, "run", side_effect=self.github)
+        self.patch = mock.patch.object(release_utils, "urlopen", side_effect=self.github)
         self.run = self.patch.start()
         self.addCleanup(self.patch.stop)
         self.environment = mock.patch.dict(os.environ, {"GH_TOKEN": "workflow-test-token"})
@@ -187,14 +193,14 @@ class PrepareValidationTest(unittest.TestCase):
 
     def test_failed_tag_creation_without_a_remote_tag_fails(self):
         self.github.failed_requests[("POST", "git/refs")] = 500
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(HTTPError):
             self.prepare()
         self.assertEqual(len(self.writes()), 1)
         self.assertEqual(self.github.releases, {})
 
     def test_failed_release_creation_without_a_remote_release_fails(self):
         self.github.failed_requests[("POST", "releases")] = 500
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(HTTPError):
             self.prepare()
         self.assertEqual(len(self.writes()), 2)
         self.assertEqual(self.github.releases, {})
@@ -202,12 +208,12 @@ class PrepareValidationTest(unittest.TestCase):
     def test_permission_or_network_failure_does_not_mean_missing_tag(self):
         for status in (403, 500):
             self.github.failed_requests[("GET", "git/ref/tags/" + self.github.tag)] = status
-            with self.subTest(status=status), self.assertRaises(subprocess.CalledProcessError):
+            with self.subTest(status=status), self.assertRaises(HTTPError):
                 self.prepare()
         self.assertEqual(self.writes(), [])
 
     def test_unknown_source_commit_does_not_create_anything(self):
-        with self.assertRaises(subprocess.CalledProcessError):
+        with self.assertRaises(HTTPError):
             self.prepare(source_sha="b" * 40)
         self.assertEqual(self.writes(), [])
 
@@ -223,7 +229,7 @@ class PrepareValidationTest(unittest.TestCase):
                 self.prepare(**arguments)
         self.run.assert_not_called()
 
-    def test_missing_explicit_token_does_not_fall_back_to_personal_gh_auth(self):
+    def test_missing_explicit_token_fails_before_any_request(self):
         with mock.patch.dict(os.environ, {"GH_TOKEN": ""}):
             with self.assertRaisesRegex(ValueError, "GH_TOKEN"):
                 self.prepare()
@@ -280,34 +286,31 @@ class PublicationPolicyTest(unittest.TestCase):
         for tag in ["1.2.3", "v1.2.3-rc.1"]:
             for prerelease in [True, False]:
                 with self.subTest(tag=tag, prerelease=prerelease):
-                    data = {"tagName": tag, "isDraft": False,
-                            "isPrerelease": prerelease, "assets": []}
-                    with mock.patch.object(subprocess, "check_output",
-                                           return_value=json.dumps(data)) as gh:
+                    data = {"tag_name": tag, "draft": False,
+                            "prerelease": prerelease, "assets": []}
+                    with mock.patch.object(release_utils, "github_api", return_value=data) as api:
                         self.assertEqual(
                             release_utils.publication_policy("owner/repo", tag),
                             {"publish_registries": str(not prerelease).lower()})
-                        self.assertIn("tagName,isDraft,isPrerelease,assets",
-                                      gh.call_args.args[0])
+                        api.assert_called_once_with("owner/repo", "releases/tags/" + tag)
 
     def test_missing_or_invalid_status_fails_closed(self):
         for status in [None, "false", "true", 0, 1]:
             with self.subTest(status=status), \
                     mock.patch.object(release_utils, "release",
-                                      return_value={"isPrerelease": status}):
+                                      return_value={"prerelease": status}):
                 with self.assertRaisesRegex(ValueError, "prerelease status"):
                     release_utils.publication_policy("owner/repo", "1.2.3")
 
     def test_draft_mismatch_and_api_failure_do_not_enable_publication(self):
-        for data in [{"tagName": "1.2.3", "isDraft": True, "isPrerelease": False},
-                     {"tagName": "1.2.4", "isDraft": False, "isPrerelease": False}]:
+        for data in [{"tag_name": "1.2.3", "draft": True, "prerelease": False},
+                     {"tag_name": "1.2.4", "draft": False, "prerelease": False}]:
             with self.subTest(data=data), mock.patch.object(
-                    subprocess, "check_output", return_value=json.dumps(data)):
+                    release_utils, "github_api", return_value=data):
                 with self.assertRaises(ValueError):
                     release_utils.publication_policy("owner/repo", "1.2.3")
-        with mock.patch.object(subprocess, "check_output", side_effect=
-                               subprocess.CalledProcessError(1, ["gh"])):
-            with self.assertRaises(subprocess.CalledProcessError):
+        with mock.patch.object(release_utils, "github_api", side_effect=URLError("no connection")):
+            with self.assertRaises(URLError):
                 release_utils.publication_policy("owner/repo", "1.2.3")
 
     def test_cli_emits_lowercase_boolean_job_output(self):
@@ -318,7 +321,7 @@ class PublicationPolicyTest(unittest.TestCase):
                         "release_utils.py", "publication-policy", "--repository",
                         "owner/repo", "--tag", "1.2.3", "--github-output", str(output)]), \
                         mock.patch.object(release_utils, "release",
-                                          return_value={"isPrerelease": prerelease}), \
+                                          return_value={"prerelease": prerelease}), \
                         redirect_stdout(io.StringIO()):
                     release_utils.main()
                 self.assertEqual(output.read_text(),
@@ -334,18 +337,46 @@ class ReleaseAssetTest(unittest.TestCase):
         self.asset.write_bytes(b"verified binary")
 
     def remote(self, *names):
-        return {"tagName": "v1.2.3", "isDraft": False,
+        return {"id": 123, "tag_name": "v1.2.3", "draft": False,
                 "assets": [{"name": name} for name in names]}
 
     def download(self, repository, tag, filename, directory):
         (Path(directory) / filename).write_bytes(self.asset.read_bytes())
 
     def test_draft_release_and_mismatched_tag_are_rejected(self):
-        for reply in ['{"tagName":"v1.2.3","isDraft":true}',
-                      '{"tagName":"v1.2.4","isDraft":false}']:
-            with mock.patch.object(subprocess, "check_output", return_value=reply):
+        for reply in ['{"tag_name":"v1.2.3","draft":true}',
+                      '{"tag_name":"v1.2.4","draft":false}']:
+            with mock.patch.object(release_utils, "github_api", return_value=json.loads(reply)):
                 with self.assertRaises(ValueError):
                     release_utils.release("lynx-family/lynx-textra", "v1.2.3")
+
+    @mock.patch.dict(os.environ, {"GH_TOKEN": "workflow-test-token"})
+    def test_download_streams_exact_asset_without_forwarding_auth_on_redirect(self):
+        remote = self.remote(self.asset.name)
+        remote["assets"][0].update({"id": 123, "size": self.asset.stat().st_size,
+                                    "state": "uploaded"})
+        with tempfile.TemporaryDirectory() as output, \
+                mock.patch.object(release_utils, "release", return_value=remote), \
+                mock.patch.object(release_utils, "urlopen", return_value=io.BytesIO(self.asset.read_bytes())) as http:
+            release_utils.download("owner/repo", "v1.2.3", self.asset.name, output)
+            self.assertEqual((Path(output) / self.asset.name).read_bytes(), self.asset.read_bytes())
+        request = http.call_args.args[0]
+        self.assertEqual(request.full_url, "https://api.github.com/repos/owner/repo/releases/assets/123")
+        self.assertEqual(request.get_header("Accept"), "application/octet-stream")
+        self.assertEqual(request.get_header("Authorization"), "Bearer workflow-test-token")
+        redirected = HTTPRedirectHandler().redirect_request(
+            request, None, 302, "Redirect", {}, "https://release-assets.githubusercontent.com/asset")
+        self.assertFalse(redirected.has_header("Authorization"))
+
+    def test_partial_download_keeps_existing_file(self):
+        remote = self.remote(self.asset.name)
+        remote["assets"][0].update({"id": 123, "size": self.asset.stat().st_size,
+                                    "state": "uploaded"})
+        with mock.patch.object(release_utils, "release", return_value=remote), \
+                mock.patch.object(release_utils, "urlopen", return_value=io.BytesIO(b"short")):
+            with self.assertRaisesRegex(ValueError, "size does not match"):
+                release_utils.download("owner/repo", "v1.2.3", self.asset.name, self.root)
+        self.assertEqual(self.asset.read_bytes(), b"verified binary")
 
     def test_restore_reuses_existing_archive_and_rejects_orphan_spec(self):
         with mock.patch.object(release_utils, "release", return_value=self.remote()), \
@@ -363,7 +394,7 @@ class ReleaseAssetTest(unittest.TestCase):
     def test_existing_identical_asset_is_not_reuploaded(self):
         with mock.patch.object(release_utils, "release", return_value=self.remote(self.asset.name)), \
                 mock.patch.object(release_utils, "download", side_effect=self.download), \
-                mock.patch.object(subprocess, "run") as upload:
+                mock.patch.object(release_utils, "urlopen", return_value=io.BytesIO(b"{}")) as upload:
             release_utils.upload_asset("owner/repo", "v1.2.3", self.asset)
             upload.assert_not_called()
 
@@ -372,31 +403,44 @@ class ReleaseAssetTest(unittest.TestCase):
             (Path(directory) / filename).write_bytes(b"different binary")
         with mock.patch.object(release_utils, "release", return_value=self.remote(self.asset.name)), \
                 mock.patch.object(release_utils, "download", side_effect=different), \
-                mock.patch.object(subprocess, "run") as upload:
+                mock.patch.object(release_utils, "urlopen", return_value=io.BytesIO(b"{}")) as upload:
             with self.assertRaisesRegex(ValueError, "different content"):
                 release_utils.upload_asset("owner/repo", "v1.2.3", self.asset)
 
             upload.assert_not_called()
 
+    @mock.patch.dict(os.environ, {"GH_TOKEN": "workflow-test-token"})
     def test_successful_upload_is_downloaded_and_verified(self):
+        def receive(request, *, timeout):
+            self.assertEqual(request.data.read(), self.asset.read_bytes())
+            return io.BytesIO(b"{}")
+
         with mock.patch.object(release_utils, "release", return_value=self.remote()), \
                 mock.patch.object(release_utils, "download", side_effect=self.download) as download, \
-                mock.patch.object(subprocess, "run") as upload:
+                mock.patch.object(release_utils, "urlopen", side_effect=receive) as upload:
             release_utils.upload_asset("owner/repo", "v1.2.3", self.asset)
             upload.assert_called_once()
-            self.assertNotIn("--clobber", upload.call_args.args[0])
+            request = upload.call_args.args[0]
+            endpoint = urlsplit(request.full_url)
+            self.assertEqual(endpoint.netloc, "uploads.github.com")
+            self.assertEqual(endpoint.path, "/repos/owner/repo/releases/123/assets")
+            self.assertEqual(parse_qs(endpoint.query), {"name": [self.asset.name]})
+            self.assertEqual(request.get_method(), "POST")
+            self.assertEqual(request.get_header("Content-length"), str(self.asset.stat().st_size))
             download.assert_called_once()
 
+    @mock.patch.dict(os.environ, {"GH_TOKEN": "workflow-test-token"})
     def test_lost_upload_reply_requires_remote_content_verification(self):
         with mock.patch.object(release_utils, "release", side_effect=[self.remote(), self.remote(self.asset.name)]), \
                 mock.patch.object(release_utils, "download", side_effect=self.download), \
-                mock.patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh")):
+                mock.patch.object(release_utils, "urlopen", side_effect=URLError("Lost response")):
             release_utils.upload_asset("owner/repo", "v1.2.3", self.asset)
 
+    @mock.patch.dict(os.environ, {"GH_TOKEN": "workflow-test-token"})
     def test_failed_upload_with_no_remote_asset_fails(self):
         with mock.patch.object(release_utils, "release", return_value=self.remote()), \
-                mock.patch.object(subprocess, "run", side_effect=subprocess.CalledProcessError(1, "gh")):
-            with self.assertRaises(subprocess.CalledProcessError):
+                mock.patch.object(release_utils, "urlopen", side_effect=URLError("Lost response")):
+            with self.assertRaises(URLError):
                 release_utils.upload_asset("owner/repo", "v1.2.3", self.asset)
 
 
