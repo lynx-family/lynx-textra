@@ -20,7 +20,8 @@
  * Layout errors may leave partial lines in a region and advance its context;
  * after failure clear the region and reset the context before reuse. Previously
  * returned metric copies remain ordinary values. No borrowed TextLine objects
- * or mutable C++ region internals are exposed.
+ * or mutable C++ region internals are exposed. Width and height must be
+ * finite and in [0, TEXTRA_LAYOUT_MAX_EXTENT].
  */
 typedef struct textra_layout_region_options {
   uint32_t struct_size;
@@ -62,7 +63,7 @@ textra_layout_region_get_metrics(const textra_layout_region_t* region,
  * without reflowing or changing the region's measured content dimensions.
  * Discards no lines. Call only between layout/draw operations. This supports
  * clipped, unwrapped content whose alignment width differs from its layout
- * width. width must be finite in [0, 1000000]. */
+ * width. The new width must be finite and in [0, TEXTRA_LAYOUT_MAX_EXTENT]. */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_layout_region_align_lines(textra_layout_region_t* region, float width);
 /* Position of the first visible occurrence of delegate, including generated
