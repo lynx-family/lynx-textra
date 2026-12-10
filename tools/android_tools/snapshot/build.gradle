@@ -1,0 +1,41 @@
+// Copyright 2026 The Lynx Authors. All rights reserved.
+// Licensed under the Apache License, Version 2.0.
+
+apply plugin: 'maven-publish'
+
+def snapshotVersion = findProperty('version')
+if (!(snapshotVersion ==~ /[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.-]+)?-SNAPSHOT/)) {
+    throw new GradleException('Expected a Textra -SNAPSHOT version')
+}
+def aarPath = findProperty('snapshotAar')
+if (!aarPath || !file(aarPath).isFile()) {
+    throw new GradleException('Expected the verified release AAR')
+}
+
+publishing {
+    publications {
+        snapshot(MavenPublication) {
+            groupId = 'org.lynxsdk.lynx'
+            artifactId = 'lynxtextra'
+            version = snapshotVersion
+            artifact(file(aarPath)) {
+                extension = 'aar'
+            }
+            pom {
+                name = 'lynxtextra'
+                description = 'A high-performance text layout engine.'
+                url = 'https://github.com/lynx-family/lynx-textra'
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = 'SonatypeSnapshots'
+            url = uri('https://central.sonatype.com/repository/maven-snapshots/')
+            credentials {
+                username = System.getenv('CENTRAL_TOKEN_USERNAME')
+                password = System.getenv('CENTRAL_TOKEN_PASSWORD')
+            }
+        }
+    }
+}

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import tempfile
+import tarfile
 from urllib.parse import quote
 import xml.etree.ElementTree as ET
 import zipfile
@@ -27,6 +28,7 @@ def asset_names(platform, tag):
         "android": [f"lynxtextra-{tag}.aar", f"lynxtextra-maven-{tag}.zip"],
         "ios": [f"LynxTextra-{tag}.xcframework.zip", "LynxTextra.podspec",
                 "LynxTextra.podspec.json"],
+        "harmony-snapshot": [f"lynxtextra-harmony-{version}-SNAPSHOT.har"],
         "harmony": [f"lynxtextra-harmony-{version}.har",
                     f"lynxtextra-harmony-changelog-{version}.md"],
     }[platform]
@@ -80,6 +82,16 @@ def verify_package(platform, tag, directory):
             raise ValueError("Missing or empty release asset: " + name)
     if platform == "android":
         verify_android(directory, tag)
+    elif platform == "harmony-snapshot":
+        expected = release_utils.VERSION_RE.fullmatch(tag).group(1) + "-SNAPSHOT"
+        with tarfile.open(directory / asset_names(platform, tag)[0], "r:gz") as archive:
+            entry = archive.getmember("package/oh-package.json5")
+            if not entry.isfile() or entry.size > 1024 * 1024:
+                raise ValueError("Invalid HAR package descriptor")
+            with archive.extractfile(entry) as descriptor:
+                info = json.load(descriptor)
+        if info.get("name") != "@lynx/lynxtextra" or info.get("version") != expected:
+            raise ValueError("Harmony snapshot package identity mismatch")
     elif platform == "ios":
         release_utils.verify_archive(directory / asset_names(platform, tag)[0],
                                      directory / "LynxTextra.podspec.json")
@@ -139,16 +151,37 @@ def require_stable(repository, tag):
         raise ValueError("Registry publication requires a regular GitHub Release")
 
 
+def prepare_podspec(repository, tag, directory, channel, version):
+    policy = release_utils.publication_policy(repository, tag, channel)
+    if policy["registry_version"] != version:
+        raise ValueError("Registry version differs from the release plan")
+    source = directory / "LynxTextra.podspec.json"
+    spec = json.loads(source.read_text())
+    if spec.get("version") != release_utils.VERSION_RE.fullmatch(tag).group(1):
+        raise ValueError("Restored Podspec does not match the GitHub release tag")
+    spec["version"] = version
+    (directory / "LynxTextra.registry.podspec.json").write_text(
+        json.dumps(spec, indent=2) + "\n")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=["restore", "upload", "require-stable"])
+    parser.add_argument("command", choices=["restore", "upload", "require-stable", "prepare-podspec"])
     parser.add_argument("--repository", required=True)
     parser.add_argument("--tag", required=True)
-    parser.add_argument("--platform", choices=["android", "ios", "harmony"])
+    parser.add_argument("--platform", choices=["android", "ios", "harmony", "harmony-snapshot"])
     parser.add_argument("--source-sha")
     parser.add_argument("--directory", type=Path)
     parser.add_argument("--require-existing", action="store_true")
+    parser.add_argument("--expected-channel", choices=["prerelease", "stable"])
+    parser.add_argument("--registry-version")
     args = parser.parse_args()
+    if args.command == "prepare-podspec":
+        if not all([args.directory, args.expected_channel, args.registry_version]):
+            parser.error("Podspec publication requires directory, expected-channel and registry-version")
+        prepare_podspec(args.repository, args.tag, args.directory, args.expected_channel,
+                        args.registry_version)
+        return
     if args.command == "require-stable":
         require_stable(args.repository, args.tag)
         return

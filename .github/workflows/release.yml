@@ -22,6 +22,13 @@ name: Build and Release SDK
         description: Create a non-latest test prerelease and validate the iOS binary package
         type: boolean
         default: false
+      release_channel:
+        description: Confirm the channel of the existing GitHub Release
+        type: choice
+        default: prerelease
+        options:
+        - prerelease
+        - stable
       publish_only:
         description: Use existing verified GitHub packages only; fail instead of compiling missing packages
         type: boolean
@@ -38,7 +45,8 @@ jobs:
       tag: ${{ steps.validation.outputs.tag || steps.plan.outputs.tag }}
       version: ${{ steps.validation.outputs.version || steps.plan.outputs.version }}
       checkout_ref: ${{ steps.validation.outputs.checkout_ref || steps.plan.outputs.checkout_ref }}
-      publish_registries: ${{ steps.policy.outputs.publish_registries }}
+      channel: ${{ steps.policy.outputs.channel }}
+      registry_version: ${{ steps.policy.outputs.registry_version }}
     steps:
     - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       with:
@@ -78,13 +86,17 @@ jobs:
       run: python3 tools/ios_tools/release_utils.py resolve --tag "$RELEASE_TAG"
     - name: Resolve package registry publication policy
       id: policy
+      if: github.event_name != 'workflow_dispatch' || !inputs.validation
       env:
         RELEASE_TAG: ${{ steps.validation.outputs.tag || steps.plan.outputs.tag }}
         GH_TOKEN: ${{ github.token }}
+        EXPECTED_CHANNEL: ${{ github.event_name == 'workflow_dispatch' && inputs.release_channel || (github.event.release.prerelease && 'prerelease' || 'stable') }}
       run: |
         python3 tools/ios_tools/release_utils.py publication-policy \
-          --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG"
-    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'v0.0.1-daily.') && (github.event_name != 'release' || github.event.action != 'published' || github.event.release.prerelease) }}
+          --repository "$GITHUB_REPOSITORY" --tag "$RELEASE_TAG" --expected-channel "$EXPECTED_CHANNEL"
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag, 'v0.0.1-daily.') &&
+      !startsWith(github.event.release.tag_name || inputs.tag, '0.0.1-daily.') &&
+      (github.event_name != 'release' || github.event.action != 'published' || github.event.release.prerelease) }}
   github-android-release:
     needs: resolve-release
     if: github.event_name == 'release' || inputs.platform == 'all' || inputs.platform == 'android'
@@ -300,14 +312,14 @@ jobs:
     needs:
     - resolve-release
     - github-android-release
-    if: needs.resolve-release.outputs.publish_registries == 'true'
+    if: needs.resolve-release.outputs.channel != ''
     runs-on: lynx-ubuntu-22.04-large
     timeout-minutes: 60
     permissions:
       contents: read
     env:
       TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
-      VERSION: ${{ needs.resolve-release.outputs.version }}
+      VERSION: ${{ needs.resolve-release.outputs.registry_version }}
       GH_TOKEN: ${{ github.token }}
     steps:
     - name: Check out release tooling
@@ -319,25 +331,45 @@ jobs:
       run: python3 tools/ios_tools/release_assets.py restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
         android --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/android-release --require-existing
     - name: Require a regular Release before publication
+      if: needs.resolve-release.outputs.channel == 'stable'
       run: python3 tools/ios_tools/release_assets.py require-stable --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME"
     - name: Publish artifact to maven
+      if: needs.resolve-release.outputs.channel == 'stable'
       uses: ./.github/actions/publish-maven
       with:
         portal_api_token: ${{ secrets.PORTAL_API_TOKEN }}
         artifact_path_list: '["${{ github.workspace }}/out/android-release/lynxtextra-maven-${{ needs.resolve-release.outputs.tag
           }}.zip"]'
+    - name: Setup Java for Snapshot publication
+      if: needs.resolve-release.outputs.channel == 'prerelease'
+      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961
+      with:
+        distribution: temurin
+        java-version: '11'
+    - name: Publish verified Android AAR to Sonatype Snapshots
+      if: needs.resolve-release.outputs.channel == 'prerelease'
+      env:
+        CENTRAL_TOKEN_USERNAME: ${{ secrets.MAVEN_CENTRAL_TOKEN_USERNAME }}
+        CENTRAL_TOKEN_PASSWORD: ${{ secrets.MAVEN_CENTRAL_TOKEN_PASSWORD }}
+      run: |
+        set -euo pipefail
+        python3 tools/ios_tools/release_utils.py publication-policy --repository "$GITHUB_REPOSITORY" \
+          --tag "$TAG_NAME" --expected-channel prerelease
+        bash platform/android/gradlew --project-dir tools/android_tools/snapshot --no-daemon \
+          publish -Pversion="$VERSION" -PsnapshotAar="$GITHUB_WORKSPACE/out/android-release/lynxtextra-${TAG_NAME}.aar"
   publish-ios:
     needs:
     - resolve-release
     - github-ios-release
-    if: needs.resolve-release.outputs.publish_registries == 'true'
+    if: needs.resolve-release.outputs.channel != ''
     runs-on: macos-15
     timeout-minutes: 60
     permissions:
       contents: read
     env:
       TAG_NAME: ${{ needs.resolve-release.outputs.tag }}
-      VERSION: ${{ needs.resolve-release.outputs.version }}
+      VERSION: ${{ needs.resolve-release.outputs.registry_version }}
+      RELEASE_CHANNEL: ${{ needs.resolve-release.outputs.channel }}
       GH_TOKEN: ${{ github.token }}
       LANG: en_US.UTF-8
       DEVELOPER_DIR: /Applications/Xcode_16.4.app/Contents/Developer
@@ -352,8 +384,10 @@ jobs:
     - name: Download and verify complete release package
       run: python3 tools/ios_tools/release_assets.py restore --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --platform
         ios --source-sha "${{ needs.resolve-release.outputs.checkout_ref }}" --directory out/ios-release --require-existing
-    - name: Require a regular Release before publication
-      run: python3 tools/ios_tools/release_assets.py require-stable --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME"
+    - name: Prepare registry Podspec from the verified GitHub package
+      run: |
+        python3 tools/ios_tools/release_assets.py prepare-podspec --repository "$GITHUB_REPOSITORY" \
+          --tag "$TAG_NAME" --expected-channel "$RELEASE_CHANNEL" --registry-version "$VERSION" --directory out/ios-release
     - name: Python Setup
       uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
       with:
@@ -368,7 +402,7 @@ jobs:
     - name: Install and link the binary pod independently
       run: |
         python3 tools/ios_tools/verify_binary_pod.py \
-          --spec out/ios-release/LynxTextra.podspec.json \
+          --spec out/ios-release/LynxTextra.registry.podspec.json \
           --gemfile "$BUNDLE_GEMFILE" \
           --deployment-target "$IOS_DEPLOYMENT_TARGET" \
           --output-dir "$RUNNER_TEMP/textra-ios-consumer"
@@ -386,15 +420,16 @@ jobs:
       env:
         SPECS_REPO_GITHUB_APP_TOKEN: ${{ steps.specs_app_token.outputs.token }}
       run: |
-        python3 "$GITHUB_WORKSPACE/tools/ios_tools/release_assets.py" require-stable --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME"
+        python3 "$GITHUB_WORKSPACE/tools/ios_tools/release_utils.py" publication-policy \
+          --repository "$GITHUB_REPOSITORY" --tag "$TAG_NAME" --expected-channel "$RELEASE_CHANNEL"
         python3 "$GITHUB_WORKSPACE/tools/ios_tools/publish_specs.py" \
-          --spec "$GITHUB_WORKSPACE/out/ios-release/LynxTextra.podspec.json"
+          --spec "$GITHUB_WORKSPACE/out/ios-release/LynxTextra.registry.podspec.json"
     - name: Install and link the published version from Specs
       run: |
         python3 tools/ios_tools/verify_binary_pod.py \
           --specs-version "$VERSION" \
           --specs-url https://github.com/lynx-family/Specs.git \
-          --expected-spec out/ios-release/LynxTextra.podspec.json \
+          --expected-spec out/ios-release/LynxTextra.registry.podspec.json \
           --gemfile "$BUNDLE_GEMFILE" \
           --deployment-target "$IOS_DEPLOYMENT_TARGET" \
           --output-dir "$RUNNER_TEMP/textra-ios-specs-consumer"
