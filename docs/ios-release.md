@@ -1,7 +1,7 @@
 # iOS binary distribution
 
 `LynxTextra` is distributed as a static XCFramework. Its versioned binary
-Podspec is published to the [Lynx Specs repository](https://github.com/lynx-family/Specs).
+Podspec can be explicitly published to the [Lynx Specs repository](https://github.com/lynx-family/Specs).
 That repository is a publicly readable, self-hosted CocoaPods index; publishing
 requires authorization. The binary ZIP remains a GitHub Release asset in
 `lynx-family/lynx-textra`. Moving the index does not restrict binary downloads.
@@ -66,9 +66,20 @@ Publishing a GitHub Release triggers the release workflow. Manual dispatch takes
 an explicit existing release tag; the iOS path requires that release to have
 already been published so CocoaPods can download its assets without workflow
 credentials. Manual dispatch defaults to the iOS path; select all platforms only
-when a combined release is intended.
+when a combined release is intended. Select `android` to build Android alone.
 
-The workflow resolves and validates the tag, removes an optional leading `v` for
+Both release events and manual dispatch query the target GitHub Release's
+`prerelease` flag. Prereleases upload only GitHub assets and skip Maven/Specs
+publication, Specs credentials and the from-Specs consumer. Regular releases
+publish to the selected platforms' registries. The archive integrity and
+independent binary consumer checks run in both modes. Version suffixes do not
+control this policy. See [SDK release policy](release.md).
+
+Each build first restores the complete checksummed package when it exists.
+On promotion, this skips SDK archiving. Separate publication jobs restore the
+same package and never compile the SDK. See [release promotion](release.md).
+
+For a new package, the workflow resolves and validates the tag, removes an optional leading `v` for
 the Pod version, and checks out the tag's exact commit. It archives the device and
 simulator frameworks, merges the XCFramework, and creates a binary Podspec from
 `demos/darwin/ios/TextlayoutDemo/LynxTextra.podspec.erb`. That generated spec uses
@@ -76,8 +87,8 @@ the Release ZIP URL and SHA256. The root `LynxTextra.podspec` remains the source
 build input, not the binary spec published to Specs.
 
 After the assets are available, validation installs the HTTP archive in a new
-consumer and builds it for iOS device arm64 and iOS Simulator arm64. A separate
-Specs publisher uses `pod repo push --local-only` with full CocoaPods lint,
+consumer and builds it for iOS device arm64 and iOS Simulator arm64. When
+the Release is not a prerelease, a separate Specs publisher uses `pod repo push --local-only` with full CocoaPods lint,
 followed by an authenticated Git push. There is no separate preceding lint step.
 It does not modify CocoaPods or disable lint.
 The resulting index entry is `LynxTextra/<version>/LynxTextra.podspec.json`.
@@ -99,10 +110,12 @@ Versions and assets are immutable. Repeating an identical version may reuse the
 matching remote entry; a different spec or binary at the same version fails.
 Publish a new version to correct a released package. A retry after an upload or
 Specs push failure should use the same tag and matching artifacts. The workflow
-reuses an existing ZIP for the selected release, compares any existing assets
-before upload, and does not replace a published ZIP with a freshly rebuilt one.
+stores the ZIP, Ruby/JSON Podspecs and a source/checksum manifest together. Restore
+checks the entire package against the current tag before reusing it. Legacy or
+partial packages without a complete manifest fail rather than being rebuilt.
+Uploads compare any existing assets and never replace them with a new build.
 
-## Validate the complete publishing path before merging
+## Validate a binary prerelease before merging
 
 Manually dispatch **Build and Release SDK** from the candidate branch with:
 
@@ -112,22 +125,20 @@ Manually dispatch **Build and Release SDK** from the candidate branch with:
 
 Validation accepts only `0.0.1-alpha.` followed by numeric dot-separated
 components. A `0.0.0` prerelease is below CocoaPods' default external dependency
-requirement of `>= 0` and cannot be used for this verification. Validation
-creates a tag at the selected workflow commit and a non-latest
-prerelease, then runs the normal iOS archive, asset, Specs publication, and
-from-Specs consumer checks. The repository's own `GITHUB_TOKEN` creates the tag
-and prerelease inside that run; these token-generated events do not start a
-second release workflow, so this iOS validation does not publish Android/Maven
-artifacts. Do not create the test release in the browser or with a personal/App
-token to launch this validation, because the regular release event would also
-start the other configured release jobs.
+requirement of `>= 0`. The workflow creates a tag at the selected commit and a
+non-latest prerelease, builds/uploads its binary and Podspec, and installs/links
+an independent binary consumer. The repository's own `GITHUB_TOKEN` creates the
+tag and prerelease; these token-generated events do not start another release
+workflow.
 
-The GitHub App settings above must already be available, including write access
-to the target Specs repository. Test releases and Specs versions are real,
-immutable published records; choose an unused test version. A successful normal
-PR build or a local bare-repository test does not establish that this external
-publishing path succeeded. Check the specific validation run through its final
-from-Specs install and build step.
+This mode follows the prerelease policy: it does not create a Specs App token,
+write to Specs, or run the from-Specs consumer. Specs credentials are not
+required. It validates binary distribution, not end-to-end registry publication.
+The test Release and its assets remain real GitHub records.
+
+To validate registry publication, use an intended regular Release with configured
+Specs credentials and check its final from-Specs consumer step. Marking a Release
+as regular enables real package registry writes for every selected platform.
 
 ## Validate a binary locally
 
