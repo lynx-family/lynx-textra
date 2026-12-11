@@ -28,8 +28,10 @@ shared_library("lynxtextra") {
     "src/main/cpp/native_text_node.cc",
     "src/main/cpp/tt_text_view.cc",
   ]
+  inputs = [ "exports.map" ]
   ldflags = [
     "-fuse-ld=lld",
+    "-Wl,--version-script=" + rebase_path("exports.map"),
     "-Xlinker",
     "-Map=output.map",
   ]

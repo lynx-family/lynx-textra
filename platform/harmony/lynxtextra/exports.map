@@ -1,0 +1,24 @@
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
+{
+  global:
+    textra_*;
+
+    # Preserve the native C++ ABI declared by headers shipped in the HAR.
+    _ZN8ttoffice6tttext14NativeTextNodeC[12]Ev;
+    _ZN8ttoffice6tttext14NativeTextNodeD[012]Ev;
+    _ZN8ttoffice6tttext14NativeTextNode15AppendParagraphEPNS0_15NativeParagraphE;
+    _ZN8ttoffice6tttext14NativeTextNode19AttachToNodeContentEP17ArkUI_NodeContent;
+    _ZN8ttoffice6tttext14NativeTextNode21DetachFromNodeContentEv;
+    _ZTIN8ttoffice6tttext14NativeTextNodeE;
+    _ZTSN8ttoffice6tttext14NativeTextNodeE;
+    _ZTVN8ttoffice6tttext14NativeTextNodeE;
+    _ZT[IS]N12NativeModule13ArkUIBaseNodeE;
+    _ZT[IS]N12NativeModule9ArkUINodeE;
+    _ZGVZN12NativeModule20NativeModuleInstance11GetInstanceEvE8instance;
+    _ZZN12NativeModule20NativeModuleInstance11GetInstanceEvE8instance;
+  local:
+    *;
+};
