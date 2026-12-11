@@ -214,17 +214,9 @@ class SKSHAPER_API SkShaper {
     struct Buffer {
       GlyphID* glyphs;  // required
       float* advances;  // required
-                        //      SkPoint*
-      //          positions;  // required, if (!offsets) put glyphs[i] at
-      //          positions[i]
-      //                      //           if ( offsets)
-      //                      positions[i+1]-positions[i] are
-      //                      //           advances
-      //      SkPoint* offsets;    // optional, if ( offsets) put glyphs[i] at
-      //                           // positions[i]+offsets[i]
       uint32_t* clusters;  // optional, utf8+clusters[i] starts run which
                            // produced glyphs[i]
-      //      SkPoint point;       // offset to add to all positions
+      float* offsets_x = nullptr;
     };
 
     /** Called when beginning a line. */

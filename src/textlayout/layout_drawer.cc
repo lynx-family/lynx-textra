@@ -26,17 +26,17 @@
 #include "src/textlayout/single_line_paragraph_impl.h"
 #include "src/textlayout/style/style_manager.h"
 #include "src/textlayout/text_line_impl.h"
+#include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/tt_rectf.h"
 
 #if defined(TTTEXT_DEBUG)
 // #define DRAW_AUXILIARY_LINE
 #endif
-namespace {
-constexpr float kUnderlineDefaultStrokeWidth = 1.f;
-}  // namespace
 namespace ttoffice {
 namespace tttext {
 namespace {
+constexpr float kUnderlineDefaultStrokeWidth = 1.f;
+
 void PrepareDrawingPaint(textra_paint_t* paint, const textra_font_t& font,
                          const textra_font_style_t& requested_style,
                          const textra_style_t& style) {
@@ -44,6 +44,96 @@ void PrepareDrawingPaint(textra_paint_t* paint, const textra_font_t& font,
       TypefaceNeedsFakeBold(font.typeface, &requested_style) || style.bold;
   paint->fake_italic |=
       TypefaceNeedsFakeItalic(font.typeface, &requested_style) || style.italic;
+}
+
+template <typename ShapedText, typename GetCodepoint>
+void GetGlyphPositions(const ShapedText& shaped, uint32_t glyph_start,
+                       uint32_t glyph_count, bool rtl, float letter_spacing,
+                       float pen_x, uint32_t char_count,
+                       const GetCodepoint& get_codepoint, float* pos_x,
+                       float* pos_y) {
+  const bool apply_letter_spacing = !FloatsEqual(letter_spacing, 0.f);
+  bool pending_letter_spacing = false;
+  uint32_t spaced_cluster = 0;
+  uint32_t spaced_char = 0;
+  GraphemeRange cached_cluster{0, 0};
+  bool has_cached_cluster = false;
+  std::vector<uint32_t> rtl_cluster_starts;
+  uint32_t rtl_char_base = 0;
+  if (apply_letter_spacing && rtl && char_count > 0 && glyph_count > 0) {
+    uint32_t min_char = char_count;
+    uint32_t max_char = 0;
+    for (uint32_t index = 0; index < glyph_count; ++index) {
+      const auto char_pos = shaped.GlyphToChar(glyph_start + index);
+      if (char_pos < char_count) {
+        min_char = std::min(min_char, char_pos);
+        max_char = std::max(max_char, char_pos);
+      }
+    }
+    if (min_char <= max_char) {
+      rtl_char_base = min_char;
+      rtl_cluster_starts.resize(max_char - min_char + 1);
+      auto cluster = FindGraphemeCluster(min_char, char_count, get_codepoint);
+      while (cluster.start <= max_char) {
+        const auto fill_end = std::min(cluster.end, max_char + 1);
+        for (uint32_t pos = std::max(cluster.start, min_char); pos < fill_end;
+             ++pos) {
+          rtl_cluster_starts[pos - min_char] = cluster.start;
+        }
+        if (cluster.end >= char_count) {
+          break;
+        }
+        cluster = {
+            cluster.end,
+            FindGraphemeClusterEnd(cluster.end, char_count, get_codepoint)};
+      }
+    }
+  }
+  for (uint32_t index = 0; index < glyph_count; ++index) {
+    const auto glyph = glyph_start + (rtl ? glyph_count - index - 1 : index);
+    const auto advance = shaped.Advances(glyph)[0];
+    uint32_t char_pos = 0;
+    uint32_t glyph_cluster = 0;
+    if (apply_letter_spacing) {
+      char_pos = shaped.GlyphToChar(glyph);
+      if (char_count > 0 && char_pos < char_count) {
+        if (rtl && char_pos >= rtl_char_base &&
+            char_pos - rtl_char_base < rtl_cluster_starts.size()) {
+          glyph_cluster = rtl_cluster_starts[char_pos - rtl_char_base];
+        } else {
+          if (!has_cached_cluster || char_pos < cached_cluster.start) {
+            cached_cluster =
+                FindGraphemeCluster(char_pos, char_count, get_codepoint);
+            has_cached_cluster = true;
+          } else {
+            while (char_pos >= cached_cluster.end) {
+              cached_cluster = {
+                  cached_cluster.end,
+                  FindGraphemeClusterEnd(cached_cluster.end, char_count,
+                                         get_codepoint)};
+            }
+          }
+          glyph_cluster = cached_cluster.start;
+        }
+      } else {
+        glyph_cluster = char_pos;
+      }
+      if (pending_letter_spacing &&
+          (glyph_cluster != spaced_cluster ||
+           (FloatsLarger(advance, 0.f) && char_pos != spaced_char))) {
+        pen_x += letter_spacing;
+        pending_letter_spacing = false;
+      }
+    }
+    pos_x[index] = pen_x + shaped.OffsetX(glyph) - std::min(advance, 0.f);
+    pos_y[index] = shaped.Positions(glyph)[1];
+    pen_x += std::max(advance, 0.f);
+    if (apply_letter_spacing && FloatsLarger(advance, 0.f)) {
+      pending_letter_spacing = true;
+      spaced_cluster = glyph_cluster;
+      spaced_char = char_pos;
+    }
+  }
 }
 }  // namespace
 
@@ -97,16 +187,16 @@ bool LayoutDrawer::DrawSingleLine(const Paragraph& paragraph, float x,
     pos_x = long_positions.data();
     pos_y = pos_x + count;
   }
-  float advance_x =
+  const float advance_x =
       FloatsLarger(result.skew_extra, 0.f) ? result.skew_extra : 0.f;
   for (uint32_t i = 0; i < count; ++i) {
     glyphs[i] = shaped.Glyphs(i);
-    const float advance = shaped.Advances(i)[0];
-    pos_y[i] = shaped.Positions(i)[1];
-    pos_x[i] = advance < 0 ? advance_x - advance : advance_x;
-    if (advance >= 0) advance_x += advance;
-    if (FloatsLarger(advance, 0)) advance_x += style.letter_spacing;
   }
+  GetGlyphPositions(
+      shaped, 0, count, false, style.letter_spacing, advance_x,
+      static_cast<uint32_t>(result.text.size()),
+      [&result](uint32_t idx) { return static_cast<uint32_t>(result.text[idx]); },
+      pos_x, pos_y);
   textra_status_t paint_status = TEXTRA_STATUS_OK;
   textra_paint_t* raw_painter = nullptr;
   paint_status = textra_canvas_create_paint(canvas_, &raw_painter);
@@ -435,23 +525,28 @@ void LayoutDrawer::DrawDrawerPiece(const TextLine* line,
     std::vector<float> pos_x(glyph_count);
     std::vector<float> pos_y(glyph_count);
     const auto skew_extra_width = run->GetSkewExtraWidth();
-    float char_x_pos =
+    const float char_x_pos =
         FloatsLarger(skew_extra_width, 0.f) ? skew_extra_width : 0.f;
-    for (uint32_t k = 0; k < glyph_count; k++) {
-      auto invert_glyph_id =
-          glyph_start + (run->IsRtl() ? glyph_count - k - 1 : k);
-      auto adv = result.Advances(invert_glyph_id)[0];
-      auto pos = result.Positions(invert_glyph_id);
-      pos_y[k] = pos[1];
-      if (adv < 0) {
-        pos_x[k] = char_x_pos - adv;
-      } else {
-        pos_x[k] = char_x_pos;
-        char_x_pos += adv;
-      }
-      if (FloatsLarger(adv, 0)) {
-        char_x_pos += layout_style.letter_spacing;
-      }
+    const auto resolve_positions = [&](uint32_t char_count,
+                                       const auto& get_codepoint) {
+      GetGlyphPositions(result, glyph_start, glyph_count, run->IsRtl(),
+                        layout_style.letter_spacing, char_x_pos,
+                        char_count, get_codepoint, pos_x.data(), pos_y.data());
+    };
+    if (run->IsGhostRun()) {
+      const auto content = run->GetGhostContent();
+      resolve_positions(content.GetCharCount(), [&content](uint32_t idx) {
+        return content.GetUnicode(idx);
+      });
+    } else if (const auto* paragraph = run->GetParagraph();
+               paragraph != nullptr) {
+      const auto content =
+          paragraph->GetContent(run->GetStartCharPos(), run->GetCharCount());
+      resolve_positions(content.GetCharCount(), [&content](uint32_t idx) {
+        return content.GetUnicode(idx);
+      });
+    } else {
+      resolve_positions(0, [](uint32_t) { return 0u; });
     }
     auto draw_glyph_offset =
         result.CharToGlyph(char_start_in_piece + piece_start) - glyph_start;

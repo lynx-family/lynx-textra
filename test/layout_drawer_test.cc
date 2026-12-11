@@ -10,6 +10,7 @@
 #include "mocks.h"
 #include "src/capi/textra_text_context_internal.h"
 #include "src/textlayout/layout_region.h"
+#include "src/textlayout/single_line_paragraph_impl.h"
 #include "src/textlayout/text_layout.h"
 #include "test_utils.h"
 
@@ -28,6 +29,244 @@ std::unique_ptr<LayoutRegion> LayoutVisualSplitLine(ParagraphImpl* paragraph) {
 }
 
 }  // namespace
+
+#if defined(ENABLE_SKSHAPER)
+TEST(LayoutDrawer, LetterSpacingPreservesHarfBuzzCombiningMarkPosition) {
+  constexpr float letter_spacing = 200.f;
+  for (bool rtl : {false, true}) {
+    SCOPED_TRACE(rtl);
+    const auto* utf8 = rtl ? u8"\u05D0\u05B0\u05D1\u05B0" : u8"x\u0301y";
+    const std::u32string_view text =
+        rtl ? U"\u05D0\u05B0\u05D1\u05B0" : U"x\u0301y";
+    const auto descriptor_owner =
+        MakeTestFontDescriptor({rtl ? "NotoSansHebrew" : "Inter"});
+    const FontDescriptor& descriptor = *descriptor_owner;
+    const ShapeStyle shape_style(descriptor, 20.f);
+    auto shaper = TestUtils::getRealShaper();
+    const auto shaped =
+        shaper->ShapeText(text.data(), text.size(), &shape_style, rtl);
+    const auto glyph_count = static_cast<uint32_t>(text.size());
+    ASSERT_EQ(shaped->GlyphCount(), glyph_count);
+    ASSERT_FLOAT_EQ(shaped->Advances(1)[0], 0.f);
+    ASSERT_NE(shaped->OffsetX(1), 0.f);
+
+    ParagraphImpl paragraph;
+    ttoffice::tttext::Style style;
+    style.SetFontDescriptor(descriptor);
+    style.SetTextSize(20.f);
+    style.SetLetterSpacing(letter_spacing);
+    paragraph.AddTextRun(&style, utf8);
+    TextLayout layout(std::move(shaper));
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    const auto width = shaped->MeasureWidth(0, text.size(), letter_spacing);
+    LayoutRegion region(width + 1.f, 100.f);
+    layout.Layout(&paragraph, &region, context);
+    ASSERT_EQ(region.GetLineCount(), 1u);
+
+    NiceMock<MockCanvasHelper> canvas;
+    ON_CALL(canvas, CreatePainter()).WillByDefault(Invoke([]() {
+      return TestCreatePaint();
+    }));
+    EXPECT_CALL(
+        canvas,
+        DrawGlyphs(_, glyph_count, _,
+                   rtl ? TEXTRA_WRITE_DIRECTION_RTL : TEXTRA_WRITE_DIRECTION_LTR,
+                   _, _, _, _, _))
+        .WillOnce(Invoke([&](const textra_typeface_t*, uint32_t,
+                             const uint16_t*, textra_write_direction_t, float,
+                             float, float* x, float*, textra_paint_t*) {
+          if (rtl) {
+            const auto second_base = shaped->Advances(2)[0] + letter_spacing;
+            EXPECT_FLOAT_EQ(x[0], shaped->OffsetX(3));
+            EXPECT_FLOAT_EQ(x[1], shaped->OffsetX(2));
+            EXPECT_FLOAT_EQ(x[2], second_base + shaped->OffsetX(1));
+            EXPECT_FLOAT_EQ(x[3], second_base + shaped->OffsetX(0));
+          } else {
+            EXPECT_FLOAT_EQ(x[0], shaped->OffsetX(0));
+            EXPECT_FLOAT_EQ(x[1], shaped->Advances(0)[0] + shaped->OffsetX(1));
+            EXPECT_FLOAT_EQ(x[2], shaped->Advances(0)[0] + letter_spacing +
+                                      shaped->OffsetX(2));
+          }
+        }));
+    LayoutDrawer drawer(&canvas);
+    drawer.DrawLayoutPage(&region);
+  }
+}
+#endif
+
+TEST(LayoutDrawer, LetterSpacingPreservesTrailingAdvanceCombiningClusters) {
+  class TrailingAdvanceShaper : public TTShaper {
+   public:
+    TrailingAdvanceShaper(FontmgrCollection& fonts, TypefaceRef font)
+        : TTShaper(fonts), font_(std::move(font)) {}
+
+    void ProcessBidirection(const char32_t*, uint32_t length, WriteDirection,
+                            uint32_t* visual_map, uint32_t* logical_map,
+                            uint8_t* dir_vec) override {
+      for (uint32_t index = 0; index < length; ++index) {
+        visual_map[index] = index;
+        logical_map[index] = index;
+        dir_vec[index] = 0;
+      }
+    }
+
+   private:
+    void OnShapeText(const ShapeKey& key, ShapeResult* result) const override {
+      TestShapingResultReader reader(4);
+      for (uint32_t idx = 0; idx < 4; ++idx) {
+        reader.glyphs_[idx] = static_cast<GlyphID>(idx + 1);
+        reader.advances_[idx] = {(idx % 2 == 1) ? 100.f : 0.f, 0.f};
+      }
+      reader.font_ = font_;
+      reader.font_size_ = key.style_.GetFontSize();
+      result->AppendPlatformShapingResult(reader, key.style_.GetFontSize());
+    }
+
+    TypefaceRef font_;
+  };
+
+  auto typeface = std::make_shared<FixedMetricsTypefaceHelper>(0x72000000);
+  FontmgrCollection fonts(WrapTestFontManager(
+      std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{typeface})));
+  ParagraphImpl paragraph;
+  ttoffice::tttext::Style style;
+  style.SetTextSize(100.f);
+  style.SetLetterSpacing(100.f);
+  paragraph.AddTextRun(&style, u8"A\u0301A\u0301");
+  TextLayout layout(std::make_unique<TrailingAdvanceShaper>(fonts, typeface));
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+  LayoutRegion region(500.f, 200.f);
+  layout.Layout(&paragraph, &region, context);
+  ASSERT_EQ(region.GetLineCount(), 1u);
+
+  NiceMock<MockCanvasHelper> canvas;
+  ON_CALL(canvas, CreatePainter()).WillByDefault(Invoke([]() {
+    return TestCreatePaint();
+  }));
+  EXPECT_CALL(canvas,
+              DrawGlyphs(_, 4u, _, TEXTRA_WRITE_DIRECTION_LTR, _, _, _, _, _))
+      .WillOnce(Invoke([](const textra_typeface_t*, uint32_t, const uint16_t*,
+                          textra_write_direction_t, float, float, float* x,
+                          float*, textra_paint_t*) {
+        EXPECT_FLOAT_EQ(x[0], 0.f);
+        EXPECT_FLOAT_EQ(x[1], 0.f);
+        EXPECT_FLOAT_EQ(x[2], 200.f);
+        EXPECT_FLOAT_EQ(x[3], 200.f);
+      }));
+  LayoutDrawer drawer(&canvas);
+  drawer.DrawLayoutPage(&region);
+}
+
+TEST(LayoutDrawer, LetterSpacingHandlesSingleLineNegativeAndMultiAdvance) {
+  class CustomMetricsReader final : public PlatformShapingResultReader {
+   public:
+    CustomMetricsReader(std::vector<float> advances, std::vector<float> offsets,
+                        FontRef font)
+        : advances_(std::move(advances)),
+          offsets_(std::move(offsets)),
+          font_(std::move(font)) {}
+
+    uint32_t GlyphCount() const override {
+      return static_cast<uint32_t>(advances_.size());
+    }
+    uint32_t TextCount() const override { return GlyphCount(); }
+    GlyphID ReadGlyphID(uint32_t idx) const override {
+      return static_cast<GlyphID>(idx + 1);
+    }
+    float ReadAdvanceX(uint32_t idx) const override { return advances_[idx]; }
+    float ReadOffsetX(uint32_t idx) const override { return offsets_[idx]; }
+    uint32_t ReadIndices(uint32_t idx) const override { return idx; }
+    TypefaceRef ReadFontId(uint32_t) const override { return nullptr; }
+    FontRef ReadFont(uint32_t idx) const override { return font_; }
+
+   private:
+    std::vector<float> advances_;
+    std::vector<float> offsets_;
+    FontRef font_;
+  };
+
+  class CustomMetricsShaper final : public TTShaper {
+   public:
+    CustomMetricsShaper(FontmgrCollection& fonts, TypefaceRef font,
+                        std::vector<float> advances, std::vector<float> offsets)
+        : TTShaper(fonts),
+          font_(std::move(font)),
+          advances_(std::move(advances)),
+          offsets_(std::move(offsets)) {}
+
+    void ProcessBidirection(const char32_t*, uint32_t length, WriteDirection,
+                            uint32_t* visual_map, uint32_t* logical_map,
+                            uint8_t* dir_vec) override {
+      for (uint32_t index = 0; index < length; ++index) {
+        visual_map[index] = index;
+        logical_map[index] = index;
+        dir_vec[index] = 0;
+      }
+    }
+
+    void OnShapeText(const ShapeKey& key, ShapeResult* result) const override {
+      CustomMetricsReader reader(
+          advances_, offsets_,
+          CreateTestFontRef(font_, key.style_.GetFontSize()));
+      result->AppendPlatformShapingResult(reader, key.style_.GetFontSize());
+    }
+
+   private:
+    TypefaceRef font_;
+    std::vector<float> advances_;
+    std::vector<float> offsets_;
+  };
+
+  auto typeface = std::make_shared<FixedMetricsTypefaceHelper>(0x72000001);
+  FontmgrCollection fonts(WrapTestFontManager(
+      std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{typeface})));
+  auto draw_positions = [&](const char* utf8, float letter_spacing,
+                            std::vector<float> advances,
+                            std::vector<float> offsets, bool single_line) {
+    ttoffice::tttext::Style style;
+    style.SetTextSize(10.f);
+    style.SetLetterSpacing(letter_spacing);
+    TextLayout layout(std::make_unique<CustomMetricsShaper>(
+        fonts, typeface, std::move(advances), std::move(offsets)));
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    std::vector<float> captured;
+    NiceMock<MockCanvasHelper> canvas;
+    ON_CALL(canvas, CreatePainter()).WillByDefault(Invoke([]() {
+      return TestCreatePaint();
+    }));
+    EXPECT_CALL(canvas, DrawGlyphs(_, _, _, _, _, _, _, _, _))
+        .WillOnce(Invoke([&](const textra_typeface_t*, uint32_t count,
+                             const uint16_t*, textra_write_direction_t, float,
+                             float, float* x, float*, textra_paint_t*) {
+          captured.assign(x, x + count);
+        }));
+    LayoutDrawer drawer(&canvas);
+    if (single_line) {
+      SingleLineParagraphImpl paragraph;
+      paragraph.AddTextRun(&style, utf8,
+                           static_cast<uint32_t>(std::strlen(utf8)));
+      EXPECT_TRUE(layout.LayoutSingleLine(&paragraph, context));
+      EXPECT_TRUE(drawer.DrawSingleLine(paragraph, 0.f, 0.f));
+    } else {
+      ParagraphImpl paragraph;
+      paragraph.AddTextRun(&style, utf8);
+      LayoutRegion region(500.f, 100.f);
+      layout.Layout(&paragraph, &region, context);
+      drawer.DrawLayoutPage(&region);
+    }
+    return captured;
+  };
+
+  EXPECT_EQ(draw_positions(u8"A\u0301B", 20.f, {10.f, 0.f, 10.f},
+                           {0.f, -4.f, 0.f}, true),
+            (std::vector<float>{0.f, 6.f, 30.f}));
+  EXPECT_EQ(draw_positions(u8"A\u0301B", -6.f, {10.f, 0.f, 10.f},
+                           {0.f, -4.f, 0.f}, false),
+            (std::vector<float>{0.f, 6.f, 4.f}));
+  EXPECT_EQ(draw_positions(u8"\U0001F1FA\U0001F1F8", 20.f, {10.f, 10.f},
+                           {0.f, 0.f}, false),
+            (std::vector<float>{0.f, 30.f}));
+}
 
 TEST(LayoutDrawer, DrawTextLine) {
   // Arrange
