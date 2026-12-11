@@ -231,6 +231,9 @@ float TextLayoutImpl::CalculatePunctuationCompression(
   const auto type = config.type;
   const auto& shape_result = run.shape_result_;
   const auto glyph_index = shape_result.CharToGlyph(0);
+  if (glyph_index >= shape_result.GlyphCount()) {
+    return 0;
+  }
   const auto& source_font = shape_result.Font(glyph_index);
   const auto font_size = run.GetLayoutStyle().GetScaledTextSize();
   const auto bounds =
