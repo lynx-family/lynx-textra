@@ -106,15 +106,17 @@ class SimpleBreak {
     if (base::IsSpaceChar(ch32)) {
       return CharType::kWhiteSpace;
     }
-    if (StrFind(base::LeftPunctuation(), ch32) ||
-        StrFind(base::CJKLeftPunctuation(), ch32)) {
+    constexpr auto left_punctuation = base::LeftPunctuation();
+    if (std::binary_search(left_punctuation.begin(), left_punctuation.end(),
+                           ch32)) {
       return CharType::kLeftPunctuation;
     }
     if (StrFind(base::NeutralPunctuation(), ch32)) {
       return CharType::kNeutralPunctuation;
     }
-    if (StrFind(base::RightPunctuation(), ch32) ||
-        StrFind(base::CJKRightPunctuation(), ch32)) {
+    constexpr auto right_punctuation = base::RightPunctuation();
+    if (std::binary_search(right_punctuation.begin(), right_punctuation.end(),
+                           ch32)) {
       return CharType::kRightPunctuation;
     }
     if (base::IsCJK(ch32)) {
