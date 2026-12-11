@@ -408,6 +408,87 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
 
 #endif
 
+CFAttributedStringRef CopyWithCanonicalClusters(
+    CFAttributedStringRef source, const EncodedShapeText& encoded,
+    std::vector<uint32_t>* index_map) {
+  const auto text = CFAttributedStringGetString(source);
+  const auto length = CFStringGetLength(text);
+  const auto marks = CFCharacterSetGetPredefined(kCFCharacterSetNonBase);
+  const auto characters =
+      reinterpret_cast<const UniChar*>(encoded.Utf16().data());
+  CFMutableAttributedStringRef normalized = nullptr;
+  CFMutableStringRef cluster = nullptr;
+  std::vector<CGGlyph> glyphs;
+  std::vector<UniChar> cluster_chars;
+  CFIndex copied_until = 0;
+  CFRange mark;
+  for (CFIndex offset = 0;
+       offset < length &&
+       CFStringFindCharacterFromSet(text, marks,
+                                    CFRangeMake(offset, length - offset), 0,
+                                    &mark);) {
+    const auto range =
+        CFStringGetRangeOfComposedCharactersAtIndex(text, mark.location);
+    offset = range.location + range.length;
+    const auto attributes =
+        CFAttributedStringGetAttributes(source, range.location, nullptr);
+    const auto font = static_cast<CTFontRef>(
+        CFDictionaryGetValue(attributes, kCTFontAttributeName));
+    if (!font) continue;
+
+    glyphs.resize(range.length);
+    if (CTFontGetGlyphsForCharacters(font, characters + range.location,
+                                     glyphs.data(), range.length)) {
+      continue;
+    }
+    if (!cluster) {
+      cluster = CFStringCreateMutable(kCFAllocatorDefault, 0);
+      if (!cluster) break;
+    } else {
+      CFStringReplaceAll(cluster, CFSTR(""));
+    }
+    CFStringAppendCharacters(cluster, characters + range.location,
+                             range.length);
+    CFStringNormalize(cluster, kCFStringNormalizationFormC);
+    const auto cluster_length = CFStringGetLength(cluster);
+    if (cluster_length == 0) continue;
+    cluster_chars.resize(cluster_length);
+    CFStringGetCharacters(cluster, CFRangeMake(0, cluster_length),
+                          cluster_chars.data());
+    if (cluster_length == range.length &&
+        std::equal(cluster_chars.begin(), cluster_chars.end(),
+                   characters + range.location)) {
+      continue;
+    }
+    glyphs.resize(cluster_length);
+    if (CTFontGetGlyphsForCharacters(font, cluster_chars.data(), glyphs.data(),
+                                     cluster_length)) {
+      if (!normalized) {
+        normalized = CFAttributedStringCreateMutableCopy(
+            kCFAllocatorDefault, 0, source);
+      }
+      if (normalized) {
+        index_map->insert(index_map->end(), encoded.Map() + copied_until,
+                          encoded.Map() + range.location);
+        const auto start = static_cast<CFIndex>(index_map->size());
+        CFAttributedStringReplaceString(
+            normalized, CFRangeMake(start, range.length), cluster);
+        CFAttributedStringSetAttributes(
+            normalized, CFRangeMake(start, cluster_length), attributes, true);
+        index_map->insert(index_map->end(), cluster_length,
+                          encoded.Map()[range.location]);
+        copied_until = offset;
+      }
+    }
+  }
+  if (cluster) CFRelease(cluster);
+  if (normalized) {
+    index_map->insert(index_map->end(), encoded.Map() + copied_until,
+                      encoded.Map() + length + 1);
+  }
+  return normalized;
+}
+
 CFDictionaryRef GetSafeFontCascadeAttributes(CTFontRef font) {
 #ifdef USE_UIKIT
   return GetSystemUIFontCascadeAttributes(GetUIFontWeightIndex(font));
@@ -605,7 +686,7 @@ void ShaperCoreText::ProcessBidirection(const char32_t* text, uint32_t length,
 
 class CTShapingResult : public PlatformShapingResultReader {
  public:
-  CTShapingResult() {}
+  explicit CTShapingResult(uint32_t text_length) : text_length_(text_length) {}
 
  public:
   uint32_t GlyphCount() const override {
@@ -633,7 +714,7 @@ class CTShapingResult : public PlatformShapingResultReader {
 
   void AppendResult(const FontRef& font, CGGlyph* glyphs, CGSize* advances,
                     CFIndex* indices, CGPoint* position, int glyph_count,
-                    int char_count, bool is_rtl) {
+                    bool is_rtl) {
     if (is_rtl) {
       ct_glyphs_.insert(ct_glyphs_.begin(), glyphs, glyphs + glyph_count);
       ct_advances_.insert(ct_advances_.begin(), advances,
@@ -649,7 +730,6 @@ class CTShapingResult : public PlatformShapingResultReader {
       fonts_.insert(fonts_.end(), glyph_count, font);
       ct_position_.insert(ct_position_.end(), position, position + glyph_count);
     }
-    text_length_ += char_count;
   }
 
  public:
@@ -666,11 +746,28 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
   const EncodedShapeText encoded(key.text_, tmp_buf_, SHAPER_BUFF_SIZE);
   const auto* u16_char_map = encoded.Map();
   auto cfa = GenerateAttributeString(encoded, attributes, key.style_);
+  if (!cfa) {
+    CFRelease(attributes);
+    return;
+  }
+  std::vector<uint32_t> normalized_map;
+  if (!encoded.IsAscii()) {
+    if (auto normalized =
+            CopyWithCanonicalClusters(cfa, encoded, &normalized_map)) {
+      CFRelease(cfa);
+      cfa = normalized;
+      u16_char_map = normalized_map.data();
+    }
+  }
+  const auto utf16_length = CFAttributedStringGetLength(cfa);
   auto line = CTLineCreateWithAttributedString(cfa);
+  CFRelease(cfa);
+  CFRelease(attributes);
+  if (!line) return;
   CFArrayRef array_ref = CTLineGetGlyphRuns(line);
   auto array_count = CFArrayGetCount(array_ref);
 
-  CTShapingResult ct_result;
+  CTShapingResult ct_result(u16_char_map[utf16_length]);
   for (auto k = 0; k < array_count; k++) {
     auto run = (CTRunRef)CFArrayGetValueAtIndex(array_ref, k);
     auto run_status = CTRunGetStatus(run);
@@ -678,9 +775,11 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
     auto glyph_count = CTRunGetGlyphCount(run);
 
     CFRange range = CTRunGetStringRange(run);
-    auto char32_start = u16_char_map[range.location];
-    auto char32_end = u16_char_map[range.location + range.length];
-    auto char_count = char32_end - char32_start;
+    if (glyph_count == 0 || range.location < 0 ||
+        range.location >= utf16_length || range.length < 0 ||
+        range.length > utf16_length - range.location) {
+      continue;
+    }
     CTFontRef font = (CTFontRef)CFDictionaryGetValue(
         CTRunGetAttributes(run), (__bridge CFStringRef)NSFontAttributeName);
     const FontRef run_font(textra_font_manager_get_font_from_native(
@@ -711,7 +810,10 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
       }
     }
     for (auto k = 0; k < glyph_count; k++) {
-      ct_indices[k] = u16_char_map[ct_indices[k]];
+      const auto index = ct_indices[k];
+      ct_indices[k] = u16_char_map[index >= 0 && index < utf16_length
+                                       ? index
+                                       : range.location];
       if (static_cast<size_t>(ct_indices[k]) < key.text_.length() &&
           IsZeroWidthJoiner(key.text_[static_cast<size_t>(ct_indices[k])])) {
         ct_advances[k].width = 0;
@@ -729,12 +831,9 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
     }
     ct_result.AppendResult(run_font, ct_glyphs.data(), ct_advances.data(),
                            ct_indices.data(), ct_position.data(),
-                           static_cast<uint32_t>(glyph_count),
-                           static_cast<int32_t>(char_count), is_rtl);
+                           static_cast<int32_t>(glyph_count), is_rtl);
   }
   result->AppendPlatformShapingResult(ct_result, key.style_.GetFontSize());
-  CFRelease(attributes);
-  CFRelease(cfa);
   CFRelease(line);
 }
 
