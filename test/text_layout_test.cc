@@ -17,9 +17,11 @@
 #include "mocks.h"
 #include "src/capi/textra_text_context_internal.h"
 #include "src/textlayout/backend_resources.h"
+#include "src/textlayout/internal/boundary_analyst.h"
 #include "src/textlayout/shape_cache.h"
 #include "src/textlayout/style/paragraph_style.h"
 #include "src/textlayout/style_attributes.h"
+#include "src/textlayout/text_layout_impl.h"
 #include "src/textlayout/utils/tt_rectf.h"
 #include "test/capi/typeface_operations_test_support.h"
 #include "test_utils.h"
@@ -1583,6 +1585,32 @@ TEST_F(TextLayoutTest, ParagraphStyle_OverflowWrap) {
       EXPECT_LE(region->GetLine(i)->GetLineRight(), page_width);
     }
   }
+}
+
+TEST_F(TextLayoutTest, SkipsTrailingSpacesBeforeBoundaryInSameRun) {
+  class ParagraphWithInternalBoundary : public ParagraphImpl {
+   public:
+    void SetMandatoryBoundaryAfter(uint32_t char_index) {
+      boundary_analyst_->UpgradeBoundaryType(Range::MakeLW(char_index, 1),
+                                             BoundaryType::kMustLineBreak);
+    }
+  } paragraph;
+  auto shaper = GetFixedSizeMockShaper();
+  ttoffice::tttext::Style style;
+  style.SetTextSize(10.f);
+  paragraph.AddTextRun(&style, "a  b");
+  paragraph.SetShaper(shaper.get());
+  paragraph.TransformLayoutStyleOnlyOnce();
+  paragraph.FormatRunList();
+  paragraph.SetMandatoryBoundaryAfter(2);
+  ASSERT_EQ(paragraph.GetRunCount(), 1u);
+
+  float width = 10.f;
+  LayoutResult result = LayoutResult::kNormal;
+  const auto end = TextLayoutImpl::FindBreakPosInWord(paragraph, {0, 0},
+                                                      &width, &result);
+  EXPECT_EQ(end, LayoutPosition(0, 3));
+  EXPECT_FLOAT_EQ(width, 0.f);
 }
 
 TEST_F(TextLayoutTest, KeepAllMovesCJKWordToNextLine) {
