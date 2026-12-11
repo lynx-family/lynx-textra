@@ -4,12 +4,58 @@
 
 #include <gtest/gtest.h>
 
+#include "mocks.h"
 #include "src/textlayout/backend_resources.h"
 #include "src/textlayout/layout_drawer.h"
 #include "src/textlayout/paragraph_impl.h"
 #include "src/textlayout/text_layout.h"
 #include "test_src.h"
 #include "test_utils.h"
+
+#if defined(ENABLE_SKSHAPER)
+TEST(ShapeTest, DefaultIgnorablesWithoutSpaceGlyphDrawNothing) {
+  class TypefaceWithoutSpace : public FixedMetricsTypefaceHelper {
+   public:
+    TypefaceWithoutSpace() : FixedMetricsTypefaceHelper(0x71000000) {}
+
+    const void* GetFontData() const override { return font_data_; }
+    size_t GetFontDataSize() const override { return sizeof(font_data_); }
+    uint16_t UnicharToGlyph(Unichar codepoint, uint32_t) const override {
+      return codepoint == U'x' ? 1 : 0;
+    }
+
+   private:
+    const unsigned char font_data_[12] = {0, 1, 0, 0};
+  };
+
+  auto typeface = std::make_shared<TypefaceWithoutSpace>();
+  FontmgrCollection fonts(WrapTestFontManager(
+      std::make_shared<TestFontMgr>(std::vector<TypefaceRef>{typeface})));
+  auto shaper = std::make_unique<ShaperSkShaper>(fonts);
+  const ShapeStyle shape_style({}, 12.f);
+  const auto shaped = shaper->ShapeText(U"\u034F\u200C", 2, &shape_style, false);
+  EXPECT_EQ(shaped->CharCount(), 2u);
+  EXPECT_EQ(shaped->GlyphCount(), 0u);
+  EXPECT_EQ(shaped->FontByCharId(0), nullptr);
+
+  ParagraphImpl paragraph;
+  ttoffice::tttext::Style style;
+  style.SetTextSize(12.f);
+  paragraph.AddTextRun(&style, u8"\u034F\u200C");
+  TextLayout layout(std::move(shaper));
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+  LayoutRegion region(1.f, 100.f);
+  layout.Layout(&paragraph, &region, context);
+  ASSERT_EQ(region.GetLineCount(), 1u);
+  EXPECT_EQ(region.GetLine(0)->GetCharCount(), 2u);
+  EXPECT_FLOAT_EQ(region.GetLine(0)->GetLineWidth(), 0.f);
+
+  testing::NiceMock<MockCanvasHelper> canvas;
+  EXPECT_CALL(canvas, DrawGlyphs).Times(0);
+  LayoutDrawer drawer(&canvas);
+  drawer.DrawLayoutPage(&region);
+}
+#endif
 
 TEST(ShapeTest, SmallShapeTest) {
   float width = 500;
