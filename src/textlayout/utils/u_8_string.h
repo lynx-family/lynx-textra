@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 namespace ttoffice {
 namespace base {
@@ -27,13 +28,35 @@ static constexpr char16_t kReplacementU16() { return u'\xFFFD'; }
 static constexpr const char32_t* NeutralPunctuation() {
   return U"-_–+=/*@#·゠・^&|\\";
 }
-static constexpr const char32_t* LeftPunctuation() { return U"([{<"; }
-static constexpr const char32_t* RightPunctuation() {
-  return U"],.;!?:\"')>}%~`";
+static constexpr std::u32string_view LeftPunctuation() {
+  return U"(<[{\u00A1\u00BF\u0F3A\u0F3C\u169B"
+         U"\u2018\u201A\u201C\u201E\u2045\u207D\u208D\u2308\u230A"
+         U"\u2329\u2768\u276A\u276C\u276E\u2770\u2772\u2774\u27C5"
+         U"\u27E6\u27E8\u27EA\u27EC\u27EE\u2983\u2985\u2987\u2989"
+         U"\u298B\u298D\u298F\u2991\u2993\u2995\u2997\u29D8\u29DA"
+         U"\u29FC\u2E18\u2E22\u2E24\u2E26\u2E28\u2E42\u2E55\u2E57"
+         U"\u2E59\u2E5B\u3008\u300A\u300C\u300E\u3010\u3014\u3016"
+         U"\u3018\u301A\u301D\uFD3F\uFE17\uFE35\uFE37\uFE39\uFE3B"
+         U"\uFE3D\uFE3F\uFE41\uFE43\uFE47\uFE59\uFE5B\uFE5D\uFF08"
+         U"\uFF3B\uFF5B\uFF5F\uFF62\U00013258\U00013259\U0001325A"
+         U"\U00013286\U00013288\U00013379\U0001342F\U00013437"
+         U"\U0001343C\U0001343E\U000145CE\U0001E95E\U0001E95F";
 }
-static constexpr const char32_t* CJKLeftPunctuation() { return U"“（《[【‘"; }
-static constexpr const char32_t* CJKRightPunctuation() {
-  return U"）】”’》？、，。！：；……～";
+static constexpr std::u32string_view RightPunctuation() {
+  return U"!\"%'),.:;>?]`}~\u0F3B\u0F3D\u169C"
+         U"\u2019\u201D\u2026\u2046\u207E\u208E\u2309\u230B\u232A"
+         U"\u2769\u276B\u276D\u276F\u2771\u2773\u2775\u27C6\u27E7"
+         U"\u27E9\u27EB\u27ED\u27EF\u2984\u2986\u2988\u298A\u298C"
+         U"\u298E\u2990\u2992\u2994\u2996\u2998\u29D9\u29DB\u29FD"
+         U"\u2E23\u2E25\u2E27\u2E29\u2E56\u2E58\u2E5A\u2E5C\u3001"
+         U"\u3002\u3009\u300B\u300D\u300F\u3011\u3015\u3017\u3019"
+         U"\u301B\u301E\u301F\uFD3E\uFE10\uFE11\uFE12\uFE18\uFE36"
+         U"\uFE38\uFE3A\uFE3C\uFE3E\uFE40\uFE42\uFE44\uFE48\uFE50"
+         U"\uFE52\uFE5A\uFE5C\uFE5E\uFF01\uFF09\uFF0C\uFF0E\uFF1A"
+         U"\uFF1B\uFF1F\uFF3D\uFF5D\uFF5E\uFF60\uFF61\uFF63\uFF64"
+         U"\U0001325B\U0001325C\U0001325D\U00013282\U00013287"
+         U"\U00013289\U0001337A\U0001337B\U00013438\U0001343D"
+         U"\U0001343F\U000145CF";
 }
 
 inline uint32_t Utf8CharBytes(const char* c) {
