@@ -19,6 +19,7 @@ Pod::Spec.new do |s|
 
 
   s.subspec "LynxTextra" do |sp|
+    sp.compiler_flags         = "-fvisibility=hidden", "-fvisibility-inlines-hidden"
     sp.header_mappings_dir    = "public"
     sp.public_header_files    = "public/textra/textra.h",
                                 "public/textra/textra_backend.h",

@@ -37,6 +37,10 @@ source_set("LynxTextra") {
     "//ROOT",
   ]
 
+  cflags = [
+    "-fvisibility=hidden",
+    "-fvisibility-inlines-hidden",
+  ]
   defines = [ "TTTEXT_OS_IOS" ]
   if (use_lru_cache) {
     defines += [ "USE_LRU_CACHE=1" ]

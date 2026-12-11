@@ -52,6 +52,15 @@ endif ()
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -flto=full -Wl,--gc-sections -Wl,--hash-style=sysv -fno-rtti -fno-exceptions")
 include(${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists_impl/impl/${FLAVOR}${BUILD_TYPE}/${CMAKE_ANDROID_ARCH_ABI}/CMakeLists-impl.cmake)
 
+# NDK r21 excludes libgcc symbols before applying the version script.
+# Let exports.map expose the emulated TLS compatibility symbol and hide the rest.
+string(REPLACE "-Wl,--exclude-libs,libgcc.a" ""
+       CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
+string(REPLACE "-Wl,--exclude-libs,libgcc_real.a" ""
+       CMAKE_SHARED_LINKER_FLAGS "${CMAKE_SHARED_LINKER_FLAGS}")
+set_property(TARGET lynxtextra APPEND PROPERTY LINK_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
+
 find_library(log-lib log)
 target_link_libraries(lynxtextra
         ${log-lib}

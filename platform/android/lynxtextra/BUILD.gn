@@ -13,8 +13,13 @@ shared_library("lynxtextra") {
     "//third_party/icu/source/common",
   ]
   sources = []
+  inputs = [ "exports.map" ]
   ldflags = [
     "-fuse-ld=lld",
+    "-Wl,--version-script=" + rebase_path("exports.map"),
+
+    # Load the NDK r21 runtime symbol before LTO adds its TLS references.
+    "-Wl,-u,__emutls_get_address",
     "-Xlinker",
     "-Map=output.map",
   ]

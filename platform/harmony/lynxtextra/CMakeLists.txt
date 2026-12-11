@@ -75,4 +75,6 @@ set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror=shorten-64-to-32 -Wshorten-64-to
 set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -Werror=sign-compare -Wsign-compare")
 set(CMAKE_CXX_FLAGS_RELEASE "${CMAKE_CXX_FLAGS_RELEASE} -O3 -flto=full -Wl,--gc-sections -Wl,--hash-style=sysv")
 include(${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists_impl/impl/${BUILD_TYPE}/${ABI}/CMakeLists-impl.cmake)
+set_property(TARGET lynxtextra APPEND PROPERTY LINK_DEPENDS
+             "${CMAKE_CURRENT_SOURCE_DIR}/exports.map")
 #target_link_libraries(lynxtextra PUBLIC libace_napi.z.so libace_ndk.z.so libnative_drawing.so libnative_display_manager.so)
