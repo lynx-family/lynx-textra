@@ -577,29 +577,55 @@ float LayoutDrawer::DrawTextRun(const BaseRun* run, uint32_t start_char_in_run,
       }
     } else {
       const auto piece_y = y + style->baseline_offset;
+      std::optional<TTStringPiece> content;
+      if (paragraph != nullptr && run->GetType() != RunType::kGhostRun) {
+        content.emplace(paragraph->GetContent());
+      }
+      const uint32_t content_char_count =
+          content.has_value() ? content->GetCharCount() : 0;
       std::vector<uint16_t> glyphs(glyph_count);
-      std::vector<const textra_font_t*> fonts(glyph_count);
       uint32_t prev_start = 0;
-      uint32_t prev_glyph_id = run->IsRtl() ? glyph_count - 1 : 0;
+      uint32_t batch_glyph_id = 0;
+      const textra_font_t* batch_font = nullptr;
+      bool has_batch = false;
+      const auto flush_batch = [&](uint32_t end_index) {
+        if (!has_batch || end_index <= prev_start) {
+          return;
+        }
+        DrawGlyphsOrText(run, glyphs.data() + prev_start,
+                         end_index - prev_start, result.Font(batch_glyph_id), x,
+                         piece_y, pos_x + prev_start, pos_y + prev_start,
+                         painter, *style);
+        has_batch = false;
+      };
       for (uint32_t k = 0; k < glyph_count; k++) {
         auto invert_glyph_id =
             glyph_start + (run->IsRtl() ? glyph_count - k - 1 : k);
         glyphs[k] = result.Glyphs(invert_glyph_id);
-        fonts[k] = result.Font(invert_glyph_id).get();
-        if (k > 0 && fonts[k] != fonts[k - 1] &&
-            !textra_font_equal(fonts[k], fonts[k - 1])) {
-          DrawGlyphsOrText(run, glyphs.data() + prev_start, k - prev_start,
-                           result.Font(prev_glyph_id + glyph_start), x, piece_y,
-                           pos_x + prev_start, pos_y + prev_start, painter,
-                           *style);
+        if (content.has_value()) {
+          const auto char_pos =
+              run->GetStartCharPos() + result.GlyphToChar(invert_glyph_id);
+          if (char_pos < content_char_count) {
+            const auto ch = content->GetUnicode(char_pos);
+            if (ch == U'\n' || ch == U'\r') {
+              flush_batch(k);
+              continue;
+            }
+          }
+        }
+        const auto* font = result.Font(invert_glyph_id).get();
+        if (has_batch && font != batch_font &&
+            !textra_font_equal(font, batch_font)) {
+          flush_batch(k);
+        }
+        if (!has_batch) {
           prev_start = k;
-          prev_glyph_id = invert_glyph_id - glyph_start;
+          batch_glyph_id = invert_glyph_id;
+          batch_font = font;
+          has_batch = true;
         }
       }
-      DrawGlyphsOrText(run, glyphs.data() + prev_start,
-                       glyph_count - prev_start,
-                       result.Font(prev_glyph_id + glyph_start), x, piece_y,
-                       pos_x + prev_start, pos_y + prev_start, painter, *style);
+      flush_batch(glyph_count);
     }
     piece_start = piece_end;
     pos_x += glyph_count;
