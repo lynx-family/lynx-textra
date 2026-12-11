@@ -79,6 +79,14 @@ class ShapingBlockReader : public PlatformShapingResultReader {
     }
     return block.fRun->GetAdvances()[idx_in_block + block.fGlyphs.GetStart()];
   }
+  float ReadOffsetX(uint32_t idx) const override {
+    auto& block = block_list_[SeekBlock(idx)];
+    auto idx_in_block = idx - glyph_offset_;
+    if (!block.fRun->leftToRight()) {
+      idx_in_block = block.fGlyphs.GetLength() - idx_in_block - 1;
+    }
+    return block.fRun->GetOffsetsX()[idx_in_block + block.fGlyphs.GetStart()];
+  }
   uint32_t ReadIndices(uint32_t idx) const override {
     auto& block = block_list_[SeekBlock(idx)];
     auto idx_in_block = idx - glyph_offset_;
