@@ -159,6 +159,8 @@ class BaseRun {
    * exceed max_width.
    */
   float MeasureRunByWidth(uint32_t& break_pos_in_run, float max_width) const;
+  float MeasureRunByWidth(uint32_t& break_pos_in_run, float current_line_width,
+                          float line_max_width) const;
   const Style& GetLayoutStyle() const { return layout_style_; }
   const ShapeStyle& GetShapeStyle() const {
     return layout_style_.GetShapeStyle();

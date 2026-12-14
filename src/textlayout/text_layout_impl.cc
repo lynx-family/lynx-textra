@@ -354,7 +354,8 @@ bool TextLayoutImpl::UpdateLineEndPunctuation(TextLineImpl* line,
     const auto next_compression = calculate(next, false, true);
     const auto added_width =
         next->GetWidth(0) + old_next_compression - next_compression;
-    if (!FloatsLarger(added_width, range->GetAvailableWidth()) &&
+    const LineBreakerWithLittleRounding line_breaker(range->GetRangeWidth());
+    if (!line_breaker.BreakLine(range->GetContentWidth() + added_width) &&
         !FloatsEqual(next_compression, old_next_compression)) {
       SetPunctuationCompression(next, next_compression);
       return true;
@@ -437,8 +438,9 @@ LayoutPosition TextLayoutImpl::AddBreakableRunsToLine(
   auto range_lst_size = static_cast<int>(line->range_lst_.size());
   while (range_idx < range_lst_size) {
     auto& range = line->range_lst_[range_idx];
-    auto range_width = range->GetAvailableWidth();
-    greedy_break_pos = FindBreakPosInWord(paragraph, pos, &range_width, result);
+    greedy_break_pos = FindBreakPosInWord(
+        paragraph, pos, range->GetContentWidth(), range->GetRangeWidth(),
+        result);
     // break at default breakable position if not the last line, otherwise
     // break at any position.
     bool is_last_line = region->GetLineCount() + 1 >=
@@ -593,10 +595,11 @@ float TextLayoutImpl::AddWordListToRunRange(LineRange* range,
 }
 LayoutPosition TextLayoutImpl::FindBreakPosInWord(
     const ParagraphImpl& paragraph, const LayoutPosition& position,
-    float* max_width, LayoutResult* result) {
+    float current_width, float max_width, LayoutResult* result) {
   auto break_pos = position;
   const auto end_pos =
       paragraph.FindNextBoundary(position, BoundaryType::kMustLineBreak);
+  const LineBreakerWithLittleRounding line_breaker(max_width);
   while (break_pos < end_pos) {
     const auto* break_run = paragraph.GetRun(break_pos.GetRunIdx());
     auto break_pos_in_run = break_pos.GetCharIdx();
@@ -604,20 +607,21 @@ LayoutPosition TextLayoutImpl::FindBreakPosInWord(
         break_run->GetType() == RunType::kInlineObject) {
       TTASSERT(break_pos_in_run == 0);
       const auto width = break_run->GetWidth(0);
-      if (FloatsLarger(width, *max_width)) {
+      if (line_breaker.BreakLine(current_width + width)) {
         return break_pos;
       }
-      *max_width -= width;
+      current_width += width;
       break_pos_in_run = break_run->GetCharCount();
     } else {
       const auto width =
-          break_run->MeasureRunByWidth(break_pos_in_run, *max_width);
+          break_run->MeasureRunByWidth(break_pos_in_run, current_width,
+                                       max_width);
       if (break_pos_in_run == break_pos.GetCharIdx()) {
         TTASSERT(width == 0);
         break;
         // return break_pos;
       }
-      *max_width -= width;
+      current_width += width;
     }
     if (break_pos_in_run == break_run->GetCharCount()) {
       break_pos.NextRun();

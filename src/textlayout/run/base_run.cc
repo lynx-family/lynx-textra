@@ -67,12 +67,18 @@ float BaseRun::GetRawWidth(uint32_t char_start_in_run,
 }
 float BaseRun::MeasureRunByWidth(uint32_t& break_pos_in_run,
                                  float max_width) const {
+  return MeasureRunByWidth(break_pos_in_run, 0.f, max_width);
+}
+float BaseRun::MeasureRunByWidth(uint32_t& break_pos_in_run,
+                                 float current_line_width,
+                                 float line_max_width) const {
   TTASSERT(break_pos_in_run < GetCharCount());
   TTASSERT(shape_result_.Valid());
   if (shape_result_.GlyphCount() == 0) {
     break_pos_in_run = GetCharCount();
     return 0;
   }
+  const LineBreakerWithLittleRounding line_breaker(line_max_width);
   auto advance_width = 0.f;
   auto width = 0.f;
   auto& idx = break_pos_in_run;
@@ -87,7 +93,10 @@ float BaseRun::MeasureRunByWidth(uint32_t& break_pos_in_run,
     if (glyph_id != prev_glyph_id) {
       const auto ww = shape_result_.Advances(glyph_id)[0] + letter_spacing;
       const auto next_advance_width = advance_width + ww;
-      if (FloatsLarger(next_advance_width + width_adjustment, max_width)) break;
+      if (line_breaker.BreakLine(current_line_width + next_advance_width +
+                                 width_adjustment)) {
+        break;
+      }
       advance_width = next_advance_width;
       width = advance_width + width_adjustment;
     }
