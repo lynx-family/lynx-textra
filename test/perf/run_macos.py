@@ -12,7 +12,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-from gate import benchmark_digest, digest, run
+from fetch_fonts import fetch
+from gate import benchmark_digest, digest, run, unpaired_marks
 from paired_build import build_pair, verify_shared_dependencies
 
 HERE = Path(__file__).resolve().parent
@@ -104,6 +105,8 @@ def main():
                   benchmark_sha256=benchmark_digest(HERE),
                   fonts=json.loads(args.fonts.read_text()) if args.fonts else [])
     config['fonts'] = [str((source / f).resolve()) for f in config['fonts']]
+    if args.backend in ('skity', 'both'):
+        config['fonts'].extend(str(f) for f in fetch(output / 'fonts', group='mixed-marks'))
     for font in config['fonts']:
         if not Path(font).is_file():
             parser.error('fixed font unavailable: ' + font)
@@ -141,6 +144,8 @@ def main():
         for backend in (('macos', 'skity') if args.backend == 'both' else (args.backend,)):
             selected = dict(config,backend=backend,
                             fonts=config['fonts'] if backend == 'skity' else [])
+            if backend == 'skity':
+                selected['unpaired_marks'] = unpaired_marks(before)
             suffix = '.' + backend if args.backend == 'both' else ''
             (output / ('config'+suffix+'.json')).write_text(json.dumps(selected, indent=2))
             directory = output/'results'/backend if args.backend == 'both' else output/'results'

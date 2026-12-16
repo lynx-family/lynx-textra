@@ -203,12 +203,25 @@ def classify(before, after, policy):
                 slower_pairs=slower, regression=regression)
 
 
+# Older SkShaper versions can loop indefinitely on these two inputs.
+MIXED_MARKS = {'Vai-Lao-Balinese-Han', 'Runic-Tibetan-Sundanese-Han'}
+
+
+def unpaired_marks(baseline):
+    manifest = baseline / 'test/perf/cases.json'
+    cases = json.loads(manifest.read_text())['cases'] if manifest.is_file() else []
+    return sorted(MIXED_MARKS.difference(case['id'] for case in cases))
+
+
 def _run_once(config, cases, output):
     validate_config(config)
     output.mkdir(parents=True, exist_ok=False)
     (output / 'config.json').write_text(json.dumps(config, indent=2))
     records, issues, reference = [], [], {}
     unavailable = set()
+    unpaired = set(config.get('unpaired_marks', []))
+    if unpaired and (config['backend'] != 'skity' or not unpaired <= MIXED_MARKS):
+        raise ValueError('Only mixed-mark Skity probes may run without a baseline')
     rounds = config.get('rounds', 8)
     expected_identity = None
     for trial in range(rounds):
@@ -218,6 +231,8 @@ def _run_once(config, cases, output):
             rotated = cases[trial % len(cases):] + cases[:trial % len(cases)]
             for case in rotated:
                 for version in (['baseline', 'candidate'] if trial % 2 == 0 else ['candidate', 'baseline']):
+                    if version == 'baseline' and case['id'] in unpaired:
+                        continue
                     if (version, case['id']) in unavailable:
                         continue
                     request = dict(schema=1, request_id=uuid.uuid4().hex, case=case,
@@ -261,7 +276,14 @@ def _run_once(config, cases, output):
         name = case['id']
         row = dict(case=name, status='invalid')
         selected = [r for r in records if r['case'] == name]
-        if len(selected) == rounds * 2:
+        if name in unpaired and len(selected) == rounds:
+            row['missing'] = reference['candidate', name]['missing']
+            row['status'] = 'missing_glyphs' if row['missing'] else 'candidate_only'
+            for phase in ('shape', 'cleanup', 'total'):
+                row[phase] = dict(candidate_us=statistics.median(
+                    statistics.median(b[phase] for b in r['response']['batches'])
+                    for r in selected))
+        elif len(selected) == rounds * 2:
             before = reference['baseline', name]
             after = reference['candidate', name]
             row['output_equal'] = before == after
@@ -279,7 +301,7 @@ def _run_once(config, cases, output):
     except ValueError as error:
         issues.append(dict(reason='inputs changed during run: ' + str(error)))
     report = dict(schema=1, platform=config['platform'], identity=expected_identity,
-                  passed=not issues and all(x['status'] == 'pass' for x in summary), cases=summary, issues=issues,
+                  passed=not issues and all(x['status'] in ('pass', 'candidate_only') for x in summary), cases=summary, issues=issues,
                   outputs={v: {c['id']: reference.get((v, c['id'])) for c in cases}
                            for v in ('baseline', 'candidate')})
     (output / 'report.json').write_text(json.dumps(report, indent=2))
@@ -295,7 +317,7 @@ def _run_once(config, cases, output):
         number = lambda key: f"{total[key]:.3f}" if key in total else '-'
         lines.append('| {} | {} | {} | {} | {} | {} |'.format(
             row['case'], number('baseline_us'), number('candidate_us'),
-            number('paired_percent') + '%', total.get('slower_pairs', '-'), row['status']))
+            number('paired_percent') + '%' if 'paired_percent' in total else '-', total.get('slower_pairs', '-'), row['status']))
     if issues:
         lines += ['', 'Execution/identity/input errors (see issues.json):']
         lines += ['- ' + json.dumps(issue, ensure_ascii=False) for issue in issues]
@@ -314,7 +336,7 @@ def run(config, cases, output):
     report, selected = initial, 'initial'
     suspects = [row['case'] for row in initial['cases'] if row['status'] == 'regression']
     timing_only = (suspects and not initial['issues'] and
-                   all(row['status'] in ('pass', 'regression') for row in initial['cases']))
+                   all(row['status'] in ('pass', 'regression', 'candidate_only') for row in initial['cases']))
     confirm = bool(timing_only and config.get('confirm_regressions', True) and
                    not config.get('aa_control', False))
     if confirm:

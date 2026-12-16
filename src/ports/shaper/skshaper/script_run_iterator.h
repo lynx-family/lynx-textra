@@ -60,6 +60,18 @@ class UnicodeScriptRunIterator final : public SkShaper::ScriptRunIterator {
         return Tag('B', 'e', 'n', 'g');
       case UnicodeScript::kJavanese:
         return Tag('J', 'a', 'v', 'a');
+      case UnicodeScript::kLao:
+        return Tag('L', 'a', 'o', 'o');
+      case UnicodeScript::kBalinese:
+        return Tag('B', 'a', 'l', 'i');
+      case UnicodeScript::kVai:
+        return Tag('V', 'a', 'i', 'i');
+      case UnicodeScript::kTibetan:
+        return Tag('T', 'i', 'b', 't');
+      case UnicodeScript::kRunic:
+        return Tag('R', 'u', 'n', 'r');
+      case UnicodeScript::kSundanese:
+        return Tag('S', 'u', 'n', 'd');
       case UnicodeScript::kCommon:
       case UnicodeScript::kInherited:
         return Tag('Z', 'y', 'y', 'y');

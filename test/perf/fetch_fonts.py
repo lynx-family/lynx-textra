@@ -9,7 +9,7 @@ import urllib.request
 from pathlib import Path
 
 
-def fetch(destination, manifest=None):
+def fetch(destination, manifest=None, *, group=None):
     manifest = manifest or Path(__file__).with_name('fonts.lock.json')
     lock = json.loads(manifest.read_text())
     if lock['schema'] != 1:
@@ -17,6 +17,8 @@ def fetch(destination, manifest=None):
     destination.mkdir(parents=True, exist_ok=True)
     fonts = []
     for item in lock['fonts']:
+        if group and item.get('group') != group:
+            continue
         name = item['name']
         if Path(name).name != name or '/' in name or '\\' in name:
             raise ValueError('font filename must be a basename')

@@ -276,6 +276,13 @@ def compare(hosts, cases, backend, disabled, directory, invoke):
     return dict(result, backend=backend, cache_disabled=disabled)
 
 
+def is_mixed_marks_upgrade(previous, current):
+    # Only the transition from the original 33 texts changes the reference.
+    return len(previous) == 33 and current[:-2] == previous and [
+        case["id"] for case in current[-2:]
+    ] == ["Vai-Lao-Balinese-Han", "Runic-Tibetan-Sundanese-Han"]
+
+
 def markdown(report):
     def text(value):
         return (
@@ -298,6 +305,8 @@ def markdown(report):
     baseline = report.get("baseline") or "first Daily; no comparison"
     if report.get("previous_cpp_baseline"):
         baseline = "C API reference run; no comparison"
+    if previous := report.get("previous_marks_baseline"):
+        baseline = f"New mixed-mark reference; {previous} used the old texts and fonts"
     lines = [
         f"## Daily performance: {report['platform']}",
         f"Baseline: `{baseline}` · Current: `{report['candidate']}`",
@@ -373,6 +382,12 @@ def main():
             if old.get("textra_api") is None and candidate.get("textra_api") == "c":
                 # The public API migration changed the measured call paths.
                 result["previous_cpp_baseline"] = result["baseline"]
+                result["baseline"] = None
+                del data["baseline"]
+            elif is_mixed_marks_upgrade(
+                json.loads((old["directory"] / "cases.json").read_text())["cases"], cases
+            ):
+                result["previous_marks_baseline"] = result["baseline"]
                 result["baseline"] = None
                 del data["baseline"]
             elif (

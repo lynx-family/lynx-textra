@@ -2,7 +2,7 @@
 
 This measures `ShapeText`, result cleanup, and their directly timed total. It
 never enables ShapeCache or includes build, font loading, IPC, layout or draw
-cost in the timings. The same 33 workloads cover Latin, combining marks, Han,
+cost in the timings. The same 35 workloads cover Latin, combining marks, Han,
 Arabic, Hebrew, Thai, Indic scripts, Japanese, Korean, Emoji and script mixing.
 
 ## Gate contract
@@ -31,6 +31,16 @@ Arabic, Hebrew, Thai, Indic scripts, Japanese, Korean, Emoji and script mixing.
 `results/report.json`, `summary.md`, raw responses, stderr and input/configuration
 checksums are retained. Build errors fail the job before performance reporting.
 A missing device/toolchain is **not** a passing performance result.
+
+## Mixed-mark fallback
+
+The cases `ꕥ᭄້兜兜...` and `ᚠ᮫ི兜兜...` use six additional pinned Noto
+fonts for Skity. Pre-fix SkShaper can stall on these inputs. For Skity only,
+each case absent from the base manifest runs on the candidate alone.
+The job summary and JSON artifact show candidate timings. Missing glyphs,
+unstable output and execution failures still fail the job. The PR comment
+shows paired measurements, including these cases once present on the base.
+Native backends compare both revisions immediately.
 
 ## Timing-only confirmation
 

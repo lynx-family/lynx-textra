@@ -67,8 +67,8 @@ round on the same runner and the same owned emulator/simulator.
 | iOS arm64 simulator | CoreText | off, on | Skity-CoreText | off |
 | Android x86 emulator | Java | off, on | Skity | off |
 
-Each job runs **33 texts × 3 scopes = 99 configurations**; all platforms total
-**297**. macOS Skity-CoreText is excluded. Harmony has no runtime measurements.
+Each job runs **35 texts × 3 scopes = 105 configurations**; all platforms total
+**315**. macOS Skity-CoreText is excluded. Harmony has no runtime measurements.
 Apple native/CoreText uses the runner's system fonts. Skity uses fixed file fonts,
 including the repository's COLRv1 emoji font on macOS and Android.
 Comparisons are within a platform only. A changed contract, architecture, renderer or font
@@ -105,7 +105,9 @@ the Daily run/report as failed; missing jobs are reported as unavailable.
 ## Text manifest
 
 The exact strings are in [`../perf/cases.json`](../perf/cases.json). The shared
-33-case manifest covers single scripts, mixed scripts, emoji/ZWJ sequences,
+first Daily with the two mixed-mark cases records a new reference because
+the previous 33-case package lacks their fonts. Subsequent runs compare
+the same 35 texts. The 35-case manifest covers single scripts, mixed scripts, emoji/ZWJ sequences,
 combining symbols, RTL and alternate Han-primary fallback:
 
 | Case | Preview |
@@ -143,6 +145,8 @@ combining symbols, RTL and alternate Han-primary fallback:
 | `Japanese-halfwidth` | 日本語ｶﾀｶﾅひらがなガギグ。日本語ｶﾀｶﾅひらがなガギグ。日本語ｶﾀｶﾅひらがなガギグ。日本語ｶﾀｶﾅ |
 | `Kana-punctuation` | カタカナ、ひらがな。（カナ）かな！カタカナ、ひらがな。（カナ）かな！カタカナ、ひらがな。（カナ）かな！カ |
 | `Japanese-Latin` | 日本語HelloひらがなABCカタカナ123。日本語HelloひらがなABCカタカナ123。日本語Hel |
+| `Vai-Lao-Balinese-Han` | ꕥ᭄້兜兜... |
+| `Runic-Tibetan-Sundanese-Han` | ᚠ᮫ི兜兜... |
 
 ## Local validation
 

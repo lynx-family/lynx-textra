@@ -33,15 +33,14 @@ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 #include "src/ports/shaper/skshaper/one_line_shaper.h"
 
-#include "src/textlayout/font_descriptor_internal.h"
-
 #include <algorithm>
 #include <limits>
 #include <unordered_set>
 
-#include "src/textlayout/backend_resources.h"
 #include "src/ports/shaper/skshaper/run.h"
 #include "src/ports/shaper/skshaper/script_run_iterator.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/font_descriptor_internal.h"
 #include "src/textlayout/tt_shaper.h"
 #include "src/textlayout/utils/grapheme_utils.h"
 #include "src/textlayout/utils/hasher.h"
@@ -278,75 +277,31 @@ void OneLineShaper::commitRunBuffer(const RunInfo&) {
 // }
 #endif
 
-#define EMPTY_TEXT \
-  TextRange { tttext::Range::EmptyIndex(), tttext::Range::EmptyIndex() }
-
 void OneLineShaper::fillGaps(size_t startingCount) {
-  // Fill out gaps between all unresolved blocks
-  TextRange resolvedTextLimits = fCurrentRun->fTextRange;
-  if (!fCurrentRun->leftToRight()) {
-    resolvedTextLimits.Swap();
-    //    std::swap(resolvedTextLimits.GetStart(), resolvedTextLimits.GetEnd());
-  }
-  TextIndex resolvedTextStart = resolvedTextLimits.GetStart();
-  GlyphIndex resolvedGlyphsStart = 0;
-
-  auto begin = fUnresolvedBlocks.begin();
-  auto end = fUnresolvedBlocks.end();
-  begin += startingCount;  // Skip the old ones, do the new ones
-  TextRange prevText = EMPTY_TEXT;
-  for (; begin != end; ++begin) {
-    auto& unresolved = *begin;
-
-    if (unresolved.fText == prevText) {
-      // Clean up repetitive blocks that appear inside the same grapheme block
-      unresolved.fText = EMPTY_TEXT;
-      continue;
-    } else {
-      prevText = unresolved.fText;
+  // Glyphs are in visual order. Store text ranges in logical order even for
+  // RTL runs, and only count non-empty gaps as progress during fallback.
+  const bool ltr = fCurrentRun->leftToRight();
+  const auto text = fCurrentRun->textRange();
+  TextIndex cursor = ltr ? text.GetStart() : text.GetEnd();
+  GlyphIndex glyph = 0;
+  auto addGap = [&](TextIndex limit, GlyphIndex glyphLimit) {
+    const TextRange gap =
+        ltr ? TextRange(cursor, limit) : TextRange(limit, cursor);
+    if (!gap.Empty() && glyph < glyphLimit) {
+      fResolvedBlocks.emplace_back(fCurrentRun, gap,
+                                   GlyphRange(glyph, glyphLimit));
     }
+  };
 
-    TextRange resolvedText(resolvedTextStart, fCurrentRun->leftToRight()
-                                                  ? unresolved.fText.GetStart()
-                                                  : unresolved.fText.GetEnd());
-    if (resolvedText.Width() > 0) {
-      if (!fCurrentRun->leftToRight()) {
-        resolvedText.Swap();
-      }
-
-      GlyphRange resolvedGlyphs(resolvedGlyphsStart,
-                                unresolved.fGlyphs.GetStart());
-      RunBlock resolved(fCurrentRun, resolvedText, resolvedGlyphs);
-
-      if (resolvedGlyphs.Width() == 0) {
-        // Extend the unresolved block with an empty resolved
-        if (unresolved.fText.GetEnd() <= resolved.fText.GetStart()) {
-          unresolved.fText.SetEnd(resolved.fText.GetEnd());
-        }
-        if (unresolved.fText.GetStart() >= resolved.fText.GetEnd()) {
-          unresolved.fText.SetStart(resolved.fText.GetStart());
-        }
-      } else {
-        fResolvedBlocks.emplace_back(resolved);
-      }
-    }
-    resolvedGlyphsStart = unresolved.fGlyphs.GetEnd();
-    resolvedTextStart = fCurrentRun->leftToRight()
-                            ? unresolved.fText.GetEnd()
-                            : unresolved.fText.GetStart();
+  for (size_t i = startingCount; i < fUnresolvedBlocks.size(); ++i) {
+    const auto& block = fUnresolvedBlocks[i];
+    addGap(ltr ? block.fText.GetStart() : block.fText.GetEnd(),
+           block.fGlyphs.GetStart());
+    cursor = ltr ? block.fText.GetEnd() : block.fText.GetStart();
+    glyph = block.fGlyphs.GetEnd();
   }
-
-  TextRange resolvedText(resolvedTextStart, resolvedTextLimits.GetEnd());
-  if (resolvedText.Width() > 0) {
-    if (!fCurrentRun->leftToRight()) {
-      resolvedText.Swap();
-    }
-
-    GlyphRange resolvedGlyphs(resolvedGlyphsStart,
-                              static_cast<unsigned int>(fCurrentRun->size()));
-    RunBlock resolved(fCurrentRun, resolvedText, resolvedGlyphs);
-    fResolvedBlocks.emplace_back(resolved);
-  }
+  addGap(ltr ? text.GetEnd() : text.GetStart(),
+         static_cast<GlyphIndex>(fCurrentRun->size()));
 }
 
 void OneLineShaper::finish(TextRange blockText) {
@@ -520,45 +475,38 @@ GlyphRange OneLineShaper::glyphRangeForTextRange(TextRange textRange) {
 }
 
 void OneLineShaper::addUnresolvedWithRun(GlyphRange glyphRange) {
-  auto text_range = expandTextRangeToProtected(normalizeTextRange(glyphRange));
-  glyphRange = glyphRangeForTextRange(text_range);
-  RunBlock unresolved(fCurrentRun, text_range, glyphRange);
-  if (unresolved.fGlyphs.GetLength() == fCurrentRun->size()) {
-    TTASSERT(unresolved.fText.GetLength() ==
-             fCurrentRun->fTextRange.GetLength());
-  } else if (!fUnresolvedBlocks.empty()) {
-    auto& lastUnresolved = fUnresolvedBlocks.back();
-    if (lastUnresolved.fRun != nullptr &&
-        lastUnresolved.fRun == unresolved.fRun) {
-      if (lastUnresolved.fText.GetEnd() == unresolved.fText.GetStart()) {
-        // Two pieces next to each other - can join them
-        lastUnresolved.fText.SetEnd(unresolved.fText.GetEnd());
-        lastUnresolved.fGlyphs.SetEnd(glyphRange.GetEnd());
-        return;
-      } else if (lastUnresolved.fText == unresolved.fText) {
-        // Nothing was resolved; ignore it
-        return;
-      } else if (lastUnresolved.fText.Contain(unresolved.fText)) {
-        // We get here for the very first unresolved piece
-        return;
-      } else if (!tttext::Range::Intersect(lastUnresolved.fText,
-                                           unresolved.fText)
-                      .Empty()) {
-        // Few pieces of the same unresolved text block can ignore the second
-        // one
-        lastUnresolved.fGlyphs.SetStart(
-            std::min(lastUnresolved.fGlyphs.GetStart(), glyphRange.GetStart()));
-        lastUnresolved.fGlyphs.SetEnd(
-            std::max(lastUnresolved.fGlyphs.GetEnd(), glyphRange.GetEnd()));
-        lastUnresolved.fText.SetStart(std::min(lastUnresolved.fText.GetStart(),
-                                               unresolved.fText.GetStart()));
-        lastUnresolved.fText.SetEnd(
-            std::max(lastUnresolved.fText.GetEnd(), unresolved.fText.GetEnd()));
-        return;
-      }
+  // A missing glyph can be in the middle of a HarfBuzz cluster. Include
+  // its siblings before mapping to text, then align both sets of boundaries
+  // when a protected grapheme overlaps another cluster.
+  while (glyphRange.GetStart() > 0 && clusterIndex(glyphRange.GetStart() - 1) ==
+                                          clusterIndex(glyphRange.GetStart())) {
+    glyphRange.SetStart(glyphRange.GetStart() - 1);
+  }
+  while (glyphRange.GetEnd() < fCurrentRun->size() &&
+         clusterIndex(glyphRange.GetEnd() - 1) ==
+             clusterIndex(glyphRange.GetEnd())) {
+    glyphRange.SetEnd(glyphRange.GetEnd() + 1);
+  }
+  auto text = normalizeTextRange(glyphRange);
+  while (true) {
+    const auto expanded = expandTextRangeToProtected(text);
+    if (expanded == text) break;
+    glyphRange = glyphRangeForTextRange(expanded);
+    const auto aligned = normalizeTextRange(glyphRange);
+    if (aligned.GetLength() <= text.GetLength()) break;
+    text = aligned;
+  }
+
+  if (!fUnresolvedBlocks.empty()) {
+    auto& last = fUnresolvedBlocks.back();
+    if (last.fRun == fCurrentRun &&
+        (last.fText.IsIntersect(text) || last.fText.IsAdjacent(text))) {
+      last.fText.Merge(text);
+      last.fGlyphs.Merge(glyphRange);
+      return;
     }
   }
-  fUnresolvedBlocks.emplace_back(unresolved);
+  fUnresolvedBlocks.emplace_back(fCurrentRun, text, glyphRange);
 }
 
 // Glue whitespaces to the next/prev unresolved blocks
@@ -859,12 +807,6 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
     auto unresolvedCount = fUnresolvedBlocks.size();
     while (unresolvedCount-- > 0) {
       auto unresolvedRange = fUnresolvedBlocks.front().fText;
-      if (unresolvedRange == EMPTY_TEXT) {
-        // Duplicate blocks should be ignored
-        fUnresolvedBlocks.pop_front();
-        continue;
-      }
-
       if (visit == FontVisit::kEmojiFallback) {
         const auto key = EmojiFallbackKey(content_, unresolvedRange.GetStart(),
                                           unresolvedRange.GetEnd());
@@ -884,14 +826,17 @@ bool OneLineShaper::shape(const char32_t* content, uint32_t len,
       fCurrentText = unresolvedRange;
       if (preselect) {
         auto fallback = [&](Unichar ch) {
-          FontKey key(ch, textra_font_style_t(style.GetFontDescriptor().font_style), "");
+          FontKey key(ch,
+                      textra_font_style_t(style.GetFontDescriptor().font_style),
+                      "");
           {
             std::lock_guard<std::mutex> lock(fFallbackFontsMutex);
             auto found = fFallbackFonts.find(key);
             if (found != fFallbackFonts.end()) return found->second;
           }
           auto found = fFontCollection_.defaultFallback(
-              ch, textra_font_style_t(style.GetFontDescriptor().font_style), "");
+              ch, textra_font_style_t(style.GetFontDescriptor().font_style),
+              "");
           if (found) {
             std::lock_guard<std::mutex> lock(fFallbackFontsMutex);
             fFallbackFonts.emplace(key, found);
@@ -939,7 +884,8 @@ ClusterIndex OneLineShaper::clusterIndex(GlyphIndex glyph) {
 
 bool OneLineShaper::FontKey::operator==(
     const OneLineShaper::FontKey& other) const {
-  return fUnicode == other.fUnicode && textra_font_style_equal(fFontStyle, other.fFontStyle) &&
+  return fUnicode == other.fUnicode &&
+         textra_font_style_equal(fFontStyle, other.fFontStyle) &&
          fLocale == other.fLocale;
 }
 

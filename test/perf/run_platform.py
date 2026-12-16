@@ -16,7 +16,7 @@ import uuid
 import zipfile
 from pathlib import Path
 
-from gate import benchmark_digest, digest, run
+from gate import benchmark_digest, digest, run, unpaired_marks
 from paired_build import build_pair
 from fetch_fonts import fetch
 from platform_build import HERE, artifacts, build, checkout, cleanup, execute, write_metadata
@@ -255,8 +255,10 @@ def main():
             (output/'build-only.json').write_text(json.dumps(dict(built=True,performance_measured=False,
                  reason='Harmony SDK container has no device execution pool'),indent=2))
             return 0
-        (output/'config.json').write_text(json.dumps(config,indent=2))
+        if config['backend'] == 'skity':
+            config['unpaired_marks'] = unpaired_marks(trees[0])
         config['cases_sha256'] = digest(HERE/'cases.json')
+        (output/'config.json').write_text(json.dumps(config,indent=2))
         report = run(config,json.loads((HERE/'cases.json').read_text())['cases'],output/'results')
         return 0 if report['passed'] else 1
     finally:

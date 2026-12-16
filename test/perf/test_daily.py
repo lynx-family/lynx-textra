@@ -357,9 +357,12 @@ class BenchmarkTest(unittest.TestCase):
 
     def test_manifest_coverage(self):
         cases = json.loads((ROOT / "test/perf/cases.json").read_text())["cases"]
-        self.assertEqual(len(cases), 33)
+        self.assertEqual(len(cases), 35)
+        self.assertTrue(benchmark.is_mixed_marks_upgrade(cases[:-2], cases))
+        self.assertFalse(benchmark.is_mixed_marks_upgrade(cases, cases))
+        self.assertFalse(benchmark.is_mixed_marks_upgrade(cases[2:], cases))
         self.assertEqual(
-            sum(len(scopes) for scopes in benchmark.COVERAGE.values()) * len(cases), 297
+            sum(len(scopes) for scopes in benchmark.COVERAGE.values()) * len(cases), 315
         )
         for scopes in benchmark.COVERAGE.values():
             self.assertEqual([disabled for _, disabled in scopes], [True, False, True])
