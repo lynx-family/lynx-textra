@@ -25,6 +25,24 @@ class ReportTest(unittest.TestCase):
         (directory/'report.json').write_text(json.dumps(report))
         return config, report
 
+    def test_skity_probe_keeps_real_timings_without_fabricating_deltas(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            config, report = self.fixture(root)
+            probe = dict(id='Vai-Lao-Balinese-Han', text='ꕥ᭄້兜兜...')
+            config.update(platform='macos', backend='skity', unpaired_marks=[probe['id']])
+            report.update(platform='macos', passed=True)
+            report['cases'][0]['status'] = 'pass'
+            report['cases'].append(dict(case=probe['id'], status='candidate_only',
+                                        total=dict(candidate_us=12)))
+            folder = root/'results/skity'
+            folder.mkdir()
+            (folder/'config.json').write_text(json.dumps(config))
+            (folder/'report.json').write_text(json.dumps(report))
+            entry = collect(root, 'macos', 'base', 'head', 'success', [CASE, probe])['results'][1]
+            self.assertEqual([r['case'] for r in entry['cases']], ['mixed'])
+            self.assertEqual(entry['candidate_only'][0]['total'], {'candidate_us': 12})
+
     def test_extracts_original_format_without_changing_gate(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp);self.fixture(root)

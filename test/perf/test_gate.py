@@ -175,6 +175,23 @@ counter.write_text(str(n))""".format(counter=str(counter)))
         self.assertIn('confirmation invalid', report['issues'][0]['reason'])
         self.assertTrue((self.root/'removed/report.json').exists())
 
+    def test_skity_mixed_marks_bootstrap(self):
+        manifest = Path(__file__).with_name('cases.json')
+        cases = json.loads(manifest.read_text())['cases']
+        probes = [c for c in cases if c['id'] in gate.MIXED_MARKS]
+        self.assertEqual([c['text'] for c in probes], ['ꕥ᭄້兜兜...', 'ᚠ᮫ི兜兜...'])
+        self.assertEqual(gate.unpaired_marks(manifest.parents[2]), [])
+        for mode in ('pass', 'missing'):
+            config = dict(self.config(mode), backend='skity',
+                          unpaired_marks=gate.unpaired_marks(self.root))
+            report = gate.run(config, [CASE] + probes, self.root / mode)
+            self.assertEqual(report['passed'], mode == 'pass')
+            self.assertIn('baseline_us', report['cases'][0]['total'])
+            for row in report['cases'][1:]:
+                self.assertIsNone(report['outputs']['baseline'][row['case']])
+                self.assertEqual(row['total'], {'candidate_us': 10})
+                self.assertEqual(row['status'], 'candidate_only' if mode == 'pass' else 'missing_glyphs')
+
     def test_equal_timings_pass(self):
         self.assertTrue(self.measure('pass')['passed'])
 

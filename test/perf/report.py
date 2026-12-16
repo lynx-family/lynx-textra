@@ -6,7 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
-from gate import digest
+from gate import MIXED_MARKS, digest
 
 HERE = Path(__file__).resolve().parent
 COVERAGE = {'macos': [('macos', True), ('skity', True)],
@@ -34,10 +34,17 @@ def collect(root, platform, baseline, candidate, outcome, cases=None):
                          and len(rows) == len(texts) and {row['case'] for row in rows} == set(texts))
                 if cases is None:
                     valid = valid and config.get('cases_sha256') == digest(HERE/'cases.json')
+                unpaired = set(config.get('unpaired_marks', []))
+                if unpaired and (backend != 'skity' or not unpaired <= MIXED_MARKS):
+                    continue
                 if valid:
                     entry.update({key: report[key] for key in
                                   ('identity', 'issues', 'decision_stage', 'confirmation')})
-                    entry.update(cases=[dict(row, text=texts[row['case']]) for row in rows],
+                    # Only paired rows have deltas for the PR bot. Keep first-run
+                    # Skity timings in the job summary and full JSON artifact.
+                    labeled = [dict(row, text=texts[row['case']]) for row in rows]
+                    entry.update(cases=[row for row in labeled if row['case'] not in unpaired],
+                                 candidate_only=[row for row in labeled if row['case'] in unpaired],
                                  rounds=config.get('rounds', 8), iterations=config.get('iterations', 1000),
                                  status='pass' if report['passed'] else 'fail')
             except (ValueError, KeyError, TypeError):

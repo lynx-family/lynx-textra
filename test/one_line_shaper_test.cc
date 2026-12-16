@@ -70,6 +70,14 @@ class CoverageTypeface final : public TypefaceProvider<CoverageTypeface> {
   uint32_t GetUnitsPerEm() const { return 1000; }
   uint16_t UnicharToGlyph(Unichar codepoint, uint32_t = 0) const {
     ++glyph_queries;
+    if (glyph_query_limit && glyph_queries >= glyph_query_limit) {
+      // Resolve every remaining glyph so a stalled fallback can finish.
+      if (glyph_queries == glyph_query_limit) {
+        ADD_FAILURE() << "Fallback reached " << glyph_query_limit
+                      << " glyph queries on one face";
+      }
+      return 1;
+    }
     return coverage_.count(codepoint) != 0 ? 1 : 0;
   }
   void UnicharsToGlyphs(const Unichar* text, uint32_t count,
@@ -79,6 +87,7 @@ class CoverageTypeface final : public TypefaceProvider<CoverageTypeface> {
     }
   }
 
+  size_t glyph_query_limit = 0;
   mutable size_t glyph_queries = 0;
   mutable size_t missing_advances = 0;
   mutable size_t font_data_queries = 0;
@@ -669,6 +678,88 @@ TEST_P(OneLineShaperFallbackTest, FallbackDoesNotShapeUnrelatedBlocks) {
   // FontRef-manager coverage queries are allowed; an emoji candidate must not
   // actually shape the separate Arabic blocks and request .notdef advances.
   EXPECT_EQ(manager->fonts[1]->missing_advances, 0u);
+}
+
+void CheckTrailingHan(const ShapeResult& result) {
+  // The test font maps each character in "兜兜..." to a separate glyph.
+  constexpr uint32_t kSuffixLength = 5;
+  ASSERT_GE(result.GlyphCount(), kSuffixLength);
+  for (uint32_t i = 0; i < kSuffixLength; ++i) {
+    const auto ch = result.CharCount() - kSuffixLength + i;
+    const auto glyph = result.GlyphCount() - kSuffixLength + i;
+    EXPECT_EQ(result.CharToGlyph(ch), glyph);
+    EXPECT_EQ(result.GlyphToChar(glyph), ch);
+  }
+}
+
+TEST_P(OneLineShaperFallbackTest, MixedMarksPreserveTrailingHan) {
+  for (const std::u32string text : {U"ꕥ᭄້兜兜...", U"ᚠ᮫ི兜兜..."}) {
+    auto manager = std::make_shared<CoverageFontManager>(
+        std::initializer_list<std::initializer_list<Unichar>>{
+            {text[0]}, {text[1]}, {text[2]}, {U'兜', U'.'}});
+    for (const auto& font : manager->fonts) font->glyph_query_limit = 100;
+    FontmgrCollection collection(WrapTestFontManager(manager));
+    ShaperSkShaper shaper(collection);
+    const ShapeStyle style(FontDescriptor(), 16.f);
+    auto result =
+        shaper.ShapeText(text.data(), text.size(), &style, GetParam());
+    ASSERT_TRUE(result);
+    ASSERT_EQ(result->CharCount(), text.size());
+    CheckTrailingHan(*result);
+    for (uint32_t i = 0; i < result->GlyphCount(); ++i) {
+      EXPECT_LT(result->GlyphToChar(i), text.size());
+      EXPECT_NE(result->Glyphs(i), 0);
+    }
+    for (uint32_t i = 0; i < text.size(); ++i) {
+      ASSERT_LT(result->CharToGlyph(i), result->GlyphCount());
+      EXPECT_EQ(UnwrapTestTypeface(result->FontByCharId(i)),
+                manager->fonts[std::min(i, 3u)]);
+    }
+  }
+}
+
+TEST_P(OneLineShaperFallbackTest, OverlappingClustersStopFallback) {
+  // U+0315 and U+1714 reorder into one HarfBuzz cluster. No single
+  // candidate covers that cluster and its protected base together.
+  const std::u32string text = U"\u10A0\u0315\u1714兜兜...";
+  auto manager = std::make_shared<CoverageFontManager>(
+      std::initializer_list<std::initializer_list<Unichar>>{
+          {text[0]}, {text[1]}, {text[2]}, {U'兜', U'.'}});
+  for (const auto& font : manager->fonts) font->glyph_query_limit = 100;
+  FontmgrCollection collection(WrapTestFontManager(manager));
+  ShaperSkShaper shaper(collection);
+  const ShapeStyle style(FontDescriptor(), 16.f);
+  auto result = shaper.ShapeText(text.data(), text.size(), &style, GetParam());
+  ASSERT_TRUE(result);
+  ASSERT_EQ(result->CharCount(), text.size());
+  CheckTrailingHan(*result);
+  for (uint32_t i = 0; i < text.size(); ++i) {
+    ASSERT_LT(result->CharToGlyph(i), result->GlyphCount());
+    if (i >= 3) {
+      EXPECT_NE(result->Glyphs(result->CharToGlyph(i)), 0);
+      EXPECT_EQ(UnwrapTestTypeface(result->FontByCharId(i)), manager->fonts[3]);
+    }
+  }
+}
+
+TEST_P(OneLineShaperFallbackTest, OverlappingClustersTryCompleteFont) {
+  const std::u32string text = U"\u10A0\u0315\u1714";
+  auto manager = std::make_shared<CoverageFontManager>(
+      std::initializer_list<std::initializer_list<Unichar>>{
+          {text[0]}, {text[1]}, {text[0], text[1], text[2]}});
+  for (const auto& font : manager->fonts) font->glyph_query_limit = 100;
+  FontmgrCollection collection(WrapTestFontManager(manager));
+  ShaperSkShaper shaper(collection);
+  const ShapeStyle style(FontDescriptor(), 16.f);
+  auto result = shaper.ShapeText(text.data(), text.size(), &style, GetParam());
+  ASSERT_TRUE(result);
+  ASSERT_EQ(result->CharCount(), text.size());
+  for (uint32_t i = 0; i < text.size(); ++i) {
+    EXPECT_EQ(UnwrapTestTypeface(result->FontByCharId(i)), manager->fonts[2]);
+  }
+  for (uint32_t i = 0; i < result->GlyphCount(); ++i) {
+    EXPECT_NE(result->Glyphs(i), 0);
+  }
 }
 
 TEST_P(OneLineShaperFallbackTest, FailedFallbackDoesNotAdvanceAnotherBlock) {

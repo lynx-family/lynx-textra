@@ -198,6 +198,18 @@
       "text": "日本語HelloひらがなABCカタカナ123。日本語HelloひらがなABCカタカナ123。日本語HelloひらがなABCカタカナ123。日本語HelloひらがなABCカタカナ123。",
       "rtl": false,
       "primary": "default"
+    },
+    {
+      "id": "Vai-Lao-Balinese-Han",
+      "text": "ꕥ᭄້兜兜...",
+      "rtl": false,
+      "primary": "default"
+    },
+    {
+      "id": "Runic-Tibetan-Sundanese-Han",
+      "text": "ᚠ᮫ི兜兜...",
+      "rtl": false,
+      "primary": "default"
     }
   ]
 }

@@ -284,7 +284,7 @@ jobs:
       run: python3 automation/test/perf/android_emulator.py start --abi x86 --state out/emulator.json
       if: matrix.platform == 'android'
     - run: python3 automation/test/daily/compare.py --platform "${{ matrix.platform }}" --input inputs --output out/results
-      name: Compare 33 texts with native cache off/on and Skity cache off
+      name: Compare 35 texts with native cache off/on and Skity cache off
     - run: python3 automation/test/perf/android_emulator.py stop --state out/emulator.json
       if: always() && matrix.platform == 'android' && steps.emulator.outcome != 'skipped'
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f

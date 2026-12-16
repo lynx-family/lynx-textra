@@ -43,6 +43,54 @@
       "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosansjp/NotoSansJP%5Bwght%5D.ttf",
       "sha256": "c2f3b4d463500a2ddcd3849cded1fceeb9fd6d1c32e6cbecd568453ba50fc68f",
       "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosansjp/OFL.txt"
+    },
+    {
+      "id": "notosansvai",
+      "name": "NotoSansVai-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosansvai/NotoSansVai-Regular.ttf",
+      "sha256": "1ee63dafc2d2a71c42d7bb06259ae1728d8fd155bc752254a1cc5a7002e13a8d",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosansvai/OFL.txt",
+      "group": "mixed-marks"
+    },
+    {
+      "id": "notosanslao",
+      "name": "NotoSansLao[wdth,wght].ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosanslao/NotoSansLao%5Bwdth%2Cwght%5D.ttf",
+      "sha256": "9608b94603a82d09a8038946f9775242f99e3b3459b7f1e4d5b335b578cd7ab3",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosanslao/OFL.txt",
+      "group": "mixed-marks"
+    },
+    {
+      "id": "notoserifbalinese",
+      "name": "NotoSerifBalinese-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notoserifbalinese/NotoSerifBalinese-Regular.ttf",
+      "sha256": "781c98b8d5ff17e9647442f2d2e931c2033df17b3ce63cb376fc9b6c8ede05d4",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notoserifbalinese/OFL.txt",
+      "group": "mixed-marks"
+    },
+    {
+      "id": "notosansrunic",
+      "name": "NotoSansRunic-Regular.ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosansrunic/NotoSansRunic-Regular.ttf",
+      "sha256": "615b6c1166a8c51816dc1536784acbf486547e3bed03dbfdd70910e10066793b",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosansrunic/OFL.txt",
+      "group": "mixed-marks"
+    },
+    {
+      "id": "notoseriftibetan",
+      "name": "NotoSerifTibetan[wght].ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notoseriftibetan/NotoSerifTibetan%5Bwght%5D.ttf",
+      "sha256": "060ec022b04c306de3f58d051fb0e1cf81a5b610c5910fbfc43bba154c057cda",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notoseriftibetan/OFL.txt",
+      "group": "mixed-marks"
+    },
+    {
+      "id": "notosanssundanese",
+      "name": "NotoSansSundanese[wght].ttf",
+      "url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosanssundanese/NotoSansSundanese%5Bwght%5D.ttf",
+      "sha256": "28282be9cce5a96e6b5baa3cc48044187f65d610879ff29b1dc5fe5ea465df6a",
+      "license_url": "https://raw.githubusercontent.com/google/fonts/06bfe0d62a98375cb09c942fa18e68bd32cff057/ofl/notosanssundanese/OFL.txt",
+      "group": "mixed-marks"
     }
   ]
 }
