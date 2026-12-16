@@ -82,8 +82,10 @@ textra_font_descriptor_destroy(textra_font_descriptor_t* descriptor) {
 textra_status_t TEXTRA_CALL textra_font_descriptor_add_family(
     textra_font_descriptor_t* descriptor, const char* utf8, uint32_t length,
     textra_bool_t literal) {
-  if (!descriptor || literal > 1 || !ValidFamily(utf8, length))
+  if (!descriptor || !utf8 || literal > 1)
     return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (!length) return TEXTRA_STATUS_OK;
+  if (!ValidFamily(utf8, length)) return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (descriptor->family_count == UINT32_MAX || length == UINT32_MAX ||
       (size_t)descriptor->family_count + 1 >
           SIZE_MAX / sizeof(*descriptor->families))

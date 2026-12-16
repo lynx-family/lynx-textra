@@ -31,7 +31,8 @@
 /* ascent/descent are signed baseline-relative top/bottom coordinates. Both
  * must be finite, descent >= ascent, with a finite height. A raised box may
  * have a negative descent; a lowered box may have a positive ascent. advance
- * is finite and nonnegative. */
+ * is a finite signed offset along the line. Negative values move the next
+ * run back toward the preceding content. */
 typedef struct textra_run_metrics {
   uint32_t struct_size;
   float ascent;  /* Signed relative to baseline, normally <= 0. */

@@ -58,10 +58,13 @@ inline void Draw(const textra_paint_t* p, const SkPaint& paint, F draw) {
   const textra_resolved_gradient_t* p_gradient = textra_paint_get_gradient(p);
   uint32_t p_stroke_color = 0;
   textra_paint_get_stroke_color(p, &p_stroke_color);
-  draw(paint);
-  if (HostPaint(p)) return;
+  if (HostPaint(p)) {
+    draw(paint);
+    return;
+  }
+  if (p_gradient || paint.getColor() != 0) draw(paint);
   if ((p_gradient || textra_paint_has_fill_color(p)) &&
-      textra_paint_has_stroke_color(p)) {
+      textra_paint_has_stroke_color(p) && p_stroke_color) {
     auto stroke = paint;
     stroke.setShader(nullptr);
     stroke.setColor(p_stroke_color);

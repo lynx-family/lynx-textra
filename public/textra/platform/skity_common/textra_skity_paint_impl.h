@@ -15,8 +15,12 @@ static inline skity_shader textra_skity_impl_make_gradient_shader(
   if (!fill->stop_count || fill->stop_count > INT32_MAX || !fill->colors ||
       !fill->positions)
     return NULL;
-  colors = (skity_color4f*)textra_skity_impl_allocate(fill->stop_count,
-                                                      sizeof(*colors));
+  void* storage = textra_skity_impl_allocate(fill->stop_count, sizeof(*colors));
+#ifdef __cplusplus
+  colors = static_cast<skity_color4f*>(storage);
+#else
+  colors = storage;
+#endif
   if (!colors) return NULL;
   for (i = 0; i < fill->stop_count; ++i) {
     uint32_t c = fill->colors[i];
@@ -96,9 +100,10 @@ static inline textra_status_t textra_skity_impl_apply_paint(
     skity_paint_set_fill_color(native_paint, paint_fill_color);
     skity_paint_set_style(native_paint, SKITY_PAINT_STYLE_FILL);
   }
-  if (textra_paint_has_stroke_color(paint)) {
+  if (textra_paint_has_stroke_color(paint) &&
+      (paint_stroke_color || !textra_paint_has_fill_color(paint))) {
     skity_paint_set_stroke_color(native_paint, paint_stroke_color);
-    skity_paint_set_style(native_paint, textra_paint_has_fill_color(paint)
+    skity_paint_set_style(native_paint, paint_fill_color
                                             ? SKITY_PAINT_STYLE_STROKE_AND_FILL
                                             : SKITY_PAINT_STYLE_STROKE);
   }
@@ -156,7 +161,7 @@ static inline textra_bool_t textra_skity_impl_stroke_pass(
   uint32_t paint_options_stroke_color = 0;
   textra_paint_get_stroke_color(paint_options, &paint_options_stroke_color);
   if (textra_skity_impl_has_host_paint(paint_options) ||
-      !paint_options_gradient || !textra_paint_has_stroke_color(paint_options))
+      !paint_options_gradient || !paint_options_stroke_color)
     return TEXTRA_FALSE;
   skity_paint_set_shader(native_paint, NULL);
   skity_paint_set_color(native_paint, paint_options_stroke_color);

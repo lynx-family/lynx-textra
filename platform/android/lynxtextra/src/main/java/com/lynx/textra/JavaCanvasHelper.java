@@ -492,8 +492,10 @@ public class JavaCanvasHelper {
         painter.setStrokeCap(Paint.Cap.BUTT);
         break;
     }
-    has_fill_color_ = (flag & (1 << 6)) != 0;
-    has_stroke_color_ = (flag & (1 << 7)) != 0;
+    // Legacy hosts serialize unset colors as transparent black. Gradients
+    // are handled independently from the solid fill pass.
+    has_fill_color_ = (flag & (1 << 6)) != 0 && color_ != 0;
+    has_stroke_color_ = (flag & (1 << 7)) != 0 && stroke_color_ != 0;
     is_bold_ = (flag & (1 << 2)) > 0;
     is_italic_ = (flag & (1 << 3)) > 0;
     is_underline_ = (flag & (1 << 4)) > 0;

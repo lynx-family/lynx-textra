@@ -11,6 +11,7 @@ import android.graphics.fonts.Font;
 import android.graphics.text.LineBreaker;
 import android.graphics.text.MeasuredText;
 import android.os.Build;
+import java.util.IdentityHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -20,6 +21,7 @@ public class JavaFontManager {
       new ConcurrentHashMap<>();
   private final ConcurrentHashMap<Integer, JavaTypeface> mTypefaceByIndex =
       new ConcurrentHashMap<>();
+  private final IdentityHashMap<Typeface, JavaTypeface> mImported = new IdentityHashMap<>();
   private final AtomicInteger mCount = new AtomicInteger();
 
   public JavaFontManager(long handler) {
@@ -28,6 +30,19 @@ public class JavaFontManager {
 
   public long GetNativeHandler() {
     return mNativeHandler;
+  }
+
+  // JNI imports have no CSS family. Keep them out of named family lookup.
+  // Serialize lookup and creation so racing imports cannot leak native handles.
+  synchronized int importTypeface(Typeface typeface) {
+    JavaTypeface face = mImported.get(typeface);
+    if (face == null) {
+      face = RegisterTypeface(typeface, new JavaTypeface.FontKey(),
+          mNativeHandler == 0 ? 0 : CreateNativeTypeface(mNativeHandler));
+      mTypefaceByIndex.put(face.mIndex, face);
+      mImported.put(typeface, face);
+    }
+    return face.mIndex;
   }
 
   public JavaTypeface CreateOrRegisterTypeface(

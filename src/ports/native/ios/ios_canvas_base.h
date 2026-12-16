@@ -9,17 +9,17 @@
 #import <CoreText/CoreText.h>
 #import <UIKit/UIKit.h>
 #include <textra/textra_color.h>
-#include "src/capi/textra_paint_internal.h"
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/layout_definition.h"
 
 #include <array>
 #include <memory>
 #include <type_traits>
 #include <vector>
 
+#include "src/capi/textra_paint_internal.h"
 #include "src/ports/native/ios/coregraphics_gradient.h"
 #include "src/ports/native/ios/typeface_coretext.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_definition.h"
 
 /**
  * @brief A canvas helper implementation backed by Apple's CoreGraphics
@@ -48,20 +48,24 @@ inline void FillRect(State& state, float left, float top, float right,
 inline void DrawColor(State& state, uint32_t color);
 inline void DrawLine(State& state, float x1, float y1, float x2, float y2,
                      const textra_paint_t* painter);
-inline void DrawRect(State& state, float left, float top, float right, float bottom,
-                     const textra_paint_t* painter);
-inline void DrawRoundRect(State& state, float left, float top, float right, float bottom,
-                          float radius, const textra_paint_t* painter);
-inline void DrawOval(State& state, float left, float top, float right, float bottom,
-                     const textra_paint_t* painter);
-inline void DrawCircle(State& state, float x, float y, float radius, const textra_paint_t* painter);
-inline void DrawArc(State& state, float left, float top, float right, float bottom,
-                    float startAngle, float sweepAngle, bool useCenter,
-                    const textra_paint_t* painter);
+inline void DrawRect(State& state, float left, float top, float right,
+                     float bottom, const textra_paint_t* painter);
+inline void DrawRoundRect(State& state, float left, float top, float right,
+                          float bottom, float radius,
+                          const textra_paint_t* painter);
+inline void DrawOval(State& state, float left, float top, float right,
+                     float bottom, const textra_paint_t* painter);
+inline void DrawCircle(State& state, float x, float y, float radius,
+                       const textra_paint_t* painter);
+inline void DrawArc(State& state, float left, float top, float right,
+                    float bottom, float startAngle, float sweepAngle,
+                    bool useCenter, const textra_paint_t* painter);
 inline void AddPath(State& state, const textra_path_t* path);
-inline void DrawPath(State& state, const textra_path_t* path, const textra_paint_t* painter);
-inline void DrawArcTo(State& state, float start_x, float start_y, float mid_x, float mid_y,
-                      float end_x, float end_y, float radius, const textra_paint_t* painter);
+inline void DrawPath(State& state, const textra_path_t* path,
+                     const textra_paint_t* painter);
+inline void DrawArcTo(State& state, float start_x, float start_y, float mid_x,
+                      float mid_y, float end_x, float end_y, float radius,
+                      const textra_paint_t* painter);
 inline void DrawText(State& state, const textra_font_t* font, const char* text,
                      uint32_t text_bytes, float x, float y,
                      const textra_paint_t* painter);
@@ -71,15 +75,17 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
                        const float* x, const float* y,
                        const textra_paint_t* painter);
 
-inline void DrawImage(State& state, const char* src, float left, float top, float right,
-                      float bottom, const textra_paint_t* painter);
-inline void DrawImageRect(State& state, const char* src, float src_left, float src_top,
-                          float src_right, float src_bottom, float dst_left, float dst_top,
-                          float dst_right, float dst_bottom, const textra_paint_t* painter,
+inline void DrawImage(State& state, const char* src, float left, float top,
+                      float right, float bottom, const textra_paint_t* painter);
+inline void DrawImageRect(State& state, const char* src, float src_left,
+                          float src_top, float src_right, float src_bottom,
+                          float dst_left, float dst_top, float dst_right,
+                          float dst_bottom, const textra_paint_t* painter,
                           bool srcRectPercent);
 inline BOOL CheckValide(State& state);
 inline CGLineCap ToCGLineCap(State& state, textra_paint_cap_t cap);
-inline CGPathDrawingMode ApplyPainterStyle(State& state, const textra_paint_t* painter);
+inline CGPathDrawingMode ApplyPainterStyle(State& state,
+                                           const textra_paint_t* painter);
 inline void StartPaint(State& state) {
   if (!CheckValide(state)) return;
 }
@@ -147,18 +153,22 @@ inline void DrawColor(State& state, uint32_t color) {
   CGContextFillRect(state.context_,
                     CGContextGetClipBoundingBox(state.context_));
 }
+inline bool HasVisibleColor(const textra_paint_t* painter) {
+  return (painter->has_fill_color && painter->fill_color) ||
+         (painter->has_stroke_color && painter->stroke_color);
+}
 inline void DrawLine(State& state, float x1, float y1, float x2, float y2,
                      const textra_paint_t* painter) {
-  if (!CheckValide(state)) return;
+  if (!CheckValide(state) || !HasVisibleColor(painter)) return;
   CGContextBeginPath(state.context_);
   CGContextMoveToPoint(state.context_, x1, y1);
   CGContextAddLineToPoint(state.context_, x2, y2);
   CGContextSetLineWidth(state.context_, painter->stroke_width);
   CGContextDrawPath(state.context_, ApplyPainterStyle(state, painter));
 }
-inline void DrawRect(State& state, float left, float top, float right, float bottom,
-                     const textra_paint_t* painter) {
-  if (!CheckValide(state)) return;
+inline void DrawRect(State& state, float left, float top, float right,
+                     float bottom, const textra_paint_t* painter) {
+  if (!CheckValide(state) || !HasVisibleColor(painter)) return;
   CGContextBeginPath(state.context_);
   CGContextAddRect(state.context_,
                    CGRectMake(left, top, right - left, bottom - top));
@@ -166,9 +176,10 @@ inline void DrawRect(State& state, float left, float top, float right, float bot
   CGContextSetLineWidth(state.context_, painter->stroke_width);
   CGContextDrawPath(state.context_, ApplyPainterStyle(state, painter));
 }
-inline void DrawRoundRect(State& state, float left, float top, float right, float bottom,
-                          float radius, const textra_paint_t* painter) {
-  if (!CheckValide(state)) return;
+inline void DrawRoundRect(State& state, float left, float top, float right,
+                          float bottom, float radius,
+                          const textra_paint_t* painter) {
+  if (!CheckValide(state) || !HasVisibleColor(painter)) return;
   CGContextBeginPath(state.context_);
   UIBezierPath* path = [UIBezierPath
       bezierPathWithRoundedRect:CGRectMake(left, top, right - left,
@@ -179,9 +190,9 @@ inline void DrawRoundRect(State& state, float left, float top, float right, floa
   CGContextSetLineWidth(state.context_, painter->stroke_width);
   CGContextDrawPath(state.context_, ApplyPainterStyle(state, painter));
 }
-inline void DrawOval(State& state, float left, float top, float right, float bottom,
-                     const textra_paint_t* painter) {
-  if (!CheckValide(state)) return;
+inline void DrawOval(State& state, float left, float top, float right,
+                     float bottom, const textra_paint_t* painter) {
+  if (!CheckValide(state) || !HasVisibleColor(painter)) return;
   CGContextBeginPath(state.context_);
   CGContextAddEllipseInRect(state.context_,
                             CGRectMake(left, top, right - left, bottom - top));
@@ -191,16 +202,16 @@ inline void DrawOval(State& state, float left, float top, float right, float bot
 }
 inline void DrawCircle(State& state, float x, float y, float radius,
                        const textra_paint_t* painter) {
-  if (!CheckValide(state)) return;
+  if (!CheckValide(state) || !HasVisibleColor(painter)) return;
   CGContextBeginPath(state.context_);
   CGContextAddArc(state.context_, x, y, radius, 0, 2 * M_PI, 1);
   CGContextClosePath(state.context_);
   CGContextSetLineWidth(state.context_, painter->stroke_width);
   CGContextDrawPath(state.context_, ApplyPainterStyle(state, painter));
 }
-inline void DrawArc(State& state, float left, float top, float right, float bottom,
-                    float startAngle, float sweepAngle, bool useCenter,
-                    const textra_paint_t* painter) {
+inline void DrawArc(State& state, float left, float top, float right,
+                    float bottom, float startAngle, float sweepAngle,
+                    bool useCenter, const textra_paint_t* painter) {
   if (!CheckValide(state)) return;
   assert(false);
   //  CGContextBeginPath(state.context_);
@@ -259,15 +270,17 @@ inline void AddPath(State& state, const textra_path_t* path) {
   //      break;
   //  }
 }
-inline void DrawPath(State& state, const textra_path_t* path, const textra_paint_t* painter) {
+inline void DrawPath(State& state, const textra_path_t* path,
+                     const textra_paint_t* painter) {
   //  if (!CheckValide(state)) return;
   //  CGContextBeginPath(state.context_);
   //  AddPath(state, path);
   //  CGContextClosePath(state.context_);
   //  CGContextDrawPath(state.context_, ApplyPainterStyle(state, painter));
 }
-inline void DrawArcTo(State& state, float start_x, float start_y, float mid_x, float mid_y,
-                      float end_x, float end_y, float radius, const textra_paint_t* painter) {
+inline void DrawArcTo(State& state, float start_x, float start_y, float mid_x,
+                      float mid_y, float end_x, float end_y, float radius,
+                      const textra_paint_t* painter) {
   if (!CheckValide(state)) return;
   //  CGContextBeginPath(state.context_);
   CGContextMoveToPoint(state.context_, start_x, start_y);
@@ -328,6 +341,7 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
                        const float* x, const float* y,
                        const textra_paint_t* painter) {
   if (!CheckValide(state)) return;
+  if (!painter->gradient && !HasVisibleColor(painter)) return;
   if (font == nullptr || glyph_count == 0) return;
   auto ct_font = static_cast<CTFontRef>(font->native_font);
 
@@ -350,7 +364,7 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
   auto text_mat = CGAffineTransformIdentity;
   float bold_width = 0;
   // Synthesis is already resolved from the actual typeface by the engine.
-  if (painter->fake_bold && !painter->has_stroke_color) {
+  if (painter->fake_bold && !painter->stroke_color) {
     auto size = CTFontGetSize(ct_font);
     bold_width = size / 40.0;
     CGContextSetTextDrawingMode(state.context_, kCGTextFillStroke);
@@ -381,7 +395,7 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
     CGContextTranslateCTM(state.context_, -ox, -oy);
     tttext::DrawCoreGraphicsGradient(state.context_, *painter->gradient);
     CGContextRestoreGState(state.context_);
-    if (painter->has_stroke_color) {
+    if (painter->has_stroke_color && painter->stroke_color) {
       CGContextSetTextDrawingMode(state.context_, kCGTextStroke);
       CTFontDrawGlyphs(ct_font, glyphs, cg_position, glyph_count,
                        state.context_);
@@ -407,20 +421,24 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
     CGContextSetLineCap(
         state.context_,
         ToCGLineCap(state, static_cast<textra_paint_cap_t>(painter->cap)));
-    CGContextSetRGBStrokeColor(
-        state.context_, textra_color_get_red_ratio(fill_color), textra_color_get_green_ratio(fill_color),
-        textra_color_get_blue_ratio(fill_color), textra_color_get_alpha_ratio(fill_color));
+    CGContextSetRGBStrokeColor(state.context_,
+                               textra_color_get_red_ratio(fill_color),
+                               textra_color_get_green_ratio(fill_color),
+                               textra_color_get_blue_ratio(fill_color),
+                               textra_color_get_alpha_ratio(fill_color));
     CGContextDrawPath(state.context_, kCGPathStroke);
   }
 }
 
-inline void DrawImage(State& state, const char* src, float left, float top, float right,
-                      float bottom, const textra_paint_t* painter) {
+inline void DrawImage(State& state, const char* src, float left, float top,
+                      float right, float bottom,
+                      const textra_paint_t* painter) {
   if (!CheckValide(state)) return;
 }
-inline void DrawImageRect(State& state, const char* src, float src_left, float src_top,
-                          float src_right, float src_bottom, float dst_left, float dst_top,
-                          float dst_right, float dst_bottom, const textra_paint_t* painter,
+inline void DrawImageRect(State& state, const char* src, float src_left,
+                          float src_top, float src_right, float src_bottom,
+                          float dst_left, float dst_top, float dst_right,
+                          float dst_bottom, const textra_paint_t* painter,
                           bool srcRectPercent) {
   if (!CheckValide(state)) return;
 }
@@ -436,29 +454,37 @@ inline CGLineCap ToCGLineCap(State& state, textra_paint_cap_t cap) {
       return kCGLineCapButt;
   }
 }
-inline CGPathDrawingMode ApplyPainterStyle(State& state, const textra_paint_t* painter) {
+inline CGPathDrawingMode ApplyPainterStyle(State& state,
+                                           const textra_paint_t* painter) {
   CGPathDrawingMode mode = kCGPathFillStroke;
   auto fill_color = textra_color_t(painter->fill_color);
   auto stroke_color = textra_color_t(painter->stroke_color);
-  if (painter->has_fill_color && painter->has_stroke_color) {
+  const bool fill =
+      painter->has_fill_color && (fill_color || painter->gradient);
+  const bool stroke = painter->has_stroke_color && stroke_color;
+  if (fill && stroke) {
     mode = kCGPathFillStroke;
     CGContextSetTextDrawingMode(state.context_, kCGTextFillStroke);
   } else {
-    if (painter->has_fill_color) {
+    if (fill) {
       mode = kCGPathFill;
       CGContextSetTextDrawingMode(state.context_, kCGTextFill);
     }
-    if (painter->has_stroke_color) {
+    if (stroke) {
       mode = kCGPathStroke;
       CGContextSetTextDrawingMode(state.context_, kCGTextStroke);
     }
   }
-  CGContextSetRGBFillColor(
-      state.context_, textra_color_get_red_ratio(fill_color), textra_color_get_green_ratio(fill_color),
-      textra_color_get_blue_ratio(fill_color), textra_color_get_alpha_ratio(fill_color));
-  CGContextSetRGBStrokeColor(
-      state.context_, textra_color_get_red_ratio(stroke_color), textra_color_get_green_ratio(stroke_color),
-      textra_color_get_blue_ratio(stroke_color), textra_color_get_alpha_ratio(stroke_color));
+  CGContextSetRGBFillColor(state.context_,
+                           textra_color_get_red_ratio(fill_color),
+                           textra_color_get_green_ratio(fill_color),
+                           textra_color_get_blue_ratio(fill_color),
+                           textra_color_get_alpha_ratio(fill_color));
+  CGContextSetRGBStrokeColor(state.context_,
+                             textra_color_get_red_ratio(stroke_color),
+                             textra_color_get_green_ratio(stroke_color),
+                             textra_color_get_blue_ratio(stroke_color),
+                             textra_color_get_alpha_ratio(stroke_color));
   CGContextSetLineWidth(state.context_, painter->stroke_width);
   CGContextSetLineCap(
       state.context_,
@@ -560,8 +586,8 @@ inline const textra_backend_canvas_api_t& Callbacks() {
       DrawCircle(*static_cast<State*>(p), x, y, radius, painter);
       return TEXTRA_STATUS_OK;
     };
-    a.draw_arc = [](void* p, float left, float top, float right, float bottom, float startAngle,
-                    float sweepAngle, uint32_t useCenter,
+    a.draw_arc = [](void* p, float left, float top, float right, float bottom,
+                    float startAngle, float sweepAngle, uint32_t useCenter,
                     const textra_paint_t* painter) -> textra_status_t {
       void* host_paint = nullptr;
       textra_paint_get_host_object(painter, &host_paint);
@@ -578,8 +604,8 @@ inline const textra_backend_canvas_api_t& Callbacks() {
       DrawPath(*static_cast<State*>(p), path, painter);
       return TEXTRA_STATUS_OK;
     };
-    a.draw_arc_to = [](void* p, float start_x, float start_y, float mid_x, float mid_y, float end_x,
-                       float end_y, float radius,
+    a.draw_arc_to = [](void* p, float start_x, float start_y, float mid_x,
+                       float mid_y, float end_x, float end_y, float radius,
                        const textra_paint_t* painter) -> textra_status_t {
       void* host_paint = nullptr;
       textra_paint_get_host_object(painter, &host_paint);
@@ -588,8 +614,9 @@ inline const textra_backend_canvas_api_t& Callbacks() {
                 end_y, radius, painter);
       return TEXTRA_STATUS_OK;
     };
-    a.draw_text = [](void* p, const textra_font_t* font, const char* text, uint32_t text_bytes,
-                     float x, float y, const textra_paint_t* painter) -> textra_status_t {
+    a.draw_text = [](void* p, const textra_font_t* font, const char* text,
+                     uint32_t text_bytes, float x, float y,
+                     const textra_paint_t* painter) -> textra_status_t {
       if (!font || !painter) return TEXTRA_STATUS_INVALID_ARGUMENT;
       void* host_paint = nullptr;
       textra_paint_get_host_object(painter, &host_paint);
@@ -610,7 +637,8 @@ inline const textra_backend_canvas_api_t& Callbacks() {
                  origin_x, origin_y, x, y, painter);
       return TEXTRA_STATUS_OK;
     };
-    a.draw_image = [](void* p, const char* src, float left, float top, float right, float bottom,
+    a.draw_image = [](void* p, const char* src, float left, float top,
+                      float right, float bottom,
                       const textra_paint_t* painter) -> textra_status_t {
       void* host_paint = nullptr;
       textra_paint_get_host_object(painter, &host_paint);
@@ -619,8 +647,9 @@ inline const textra_backend_canvas_api_t& Callbacks() {
                 painter);
       return TEXTRA_STATUS_OK;
     };
-    a.draw_image_rect = [](void* p, const char* src, float src_left, float src_top, float src_right,
-                           float src_bottom, float dst_left, float dst_top, float dst_right,
+    a.draw_image_rect = [](void* p, const char* src, float src_left,
+                           float src_top, float src_right, float src_bottom,
+                           float dst_left, float dst_top, float dst_right,
                            float dst_bottom, const textra_paint_t* painter,
                            uint32_t srcRectPercent) -> textra_status_t {
       DrawImageRect(*static_cast<State*>(p), src, src_left, src_top, src_right,
@@ -628,7 +657,8 @@ inline const textra_backend_canvas_api_t& Callbacks() {
                     painter, srcRectPercent != 0);
       return TEXTRA_STATUS_OK;
     };
-    a.draw_round_rect = [](void* p, float left, float top, float right, float bottom, float radius,
+    a.draw_round_rect = [](void* p, float left, float top, float right,
+                           float bottom, float radius,
                            const textra_paint_t* painter) -> textra_status_t {
       void* host_paint = nullptr;
       textra_paint_get_host_object(painter, &host_paint);

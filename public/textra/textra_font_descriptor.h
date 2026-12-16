@@ -14,10 +14,14 @@ typedef struct textra_font_feature {
   int32_t value;
 } textra_font_feature_t;
 
-#define TEXTRA_FONT_STYLE_NORMAL_INITIALIZER {400, 5, 0}
-#define TEXTRA_FONT_STYLE_BOLD_INITIALIZER {700, 5, 0}
-#define TEXTRA_FONT_STYLE_ITALIC_INITIALIZER {400, 5, 1}
-#define TEXTRA_FONT_STYLE_BOLD_ITALIC_INITIALIZER {700, 5, 1}
+#define TEXTRA_FONT_STYLE_NORMAL_INITIALIZER \
+  { 400, 5, 0 }
+#define TEXTRA_FONT_STYLE_BOLD_INITIALIZER \
+  { 700, 5, 0 }
+#define TEXTRA_FONT_STYLE_ITALIC_INITIALIZER \
+  { 400, 5, 1 }
+#define TEXTRA_FONT_STYLE_BOLD_ITALIC_INITIALIZER \
+  { 700, 5, 1 }
 static inline textra_bool_t textra_font_style_equal(textra_font_style_t left,
                                                     textra_font_style_t right) {
   return left.weight == right.weight && left.width == right.width &&
@@ -51,6 +55,7 @@ TEXTRA_API void TEXTRA_CALL
 textra_font_descriptor_destroy(textra_font_descriptor_t* font_descriptor);
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_font_descriptor_clear_families(textra_font_descriptor_t* descriptor);
+/* A non-null, empty family is ignored, preserving the fallback order. */
 TEXTRA_API textra_status_t TEXTRA_CALL textra_font_descriptor_add_family(
     textra_font_descriptor_t* descriptor, const char* utf8, uint32_t byte_count,
     textra_bool_t literal);
