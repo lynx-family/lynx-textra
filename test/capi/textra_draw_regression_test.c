@@ -510,7 +510,7 @@ static void test_signed_delegate_metrics(textra_text_layout_t* engine,
   const float invalid_boxes[][3] = {{1, 0, 20},
                                     {NAN, 0, 20},
                                     {0, INFINITY, 20},
-                                    {-1, 0, -1},
+                                    {-1, 0, -INFINITY},
                                     {-FLT_MAX, FLT_MAX, 20}};
   for (uint32_t i = 0; i < 5; ++i) {
     box.top = invalid_boxes[i][0];

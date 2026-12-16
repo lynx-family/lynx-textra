@@ -18,8 +18,7 @@ textra_status_t RefreshRunDelegate(textra_run_delegate_t* delegate) {
   if (status) return status;
   if (!isfinite(metrics.ascent) || !isfinite(metrics.descent) ||
       metrics.descent < metrics.ascent ||
-      !isfinite(metrics.descent - metrics.ascent) ||
-      !isfinite(metrics.advance) || metrics.advance < 0)
+      !isfinite(metrics.descent - metrics.ascent) || !isfinite(metrics.advance))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   delegate->metrics = metrics;
   return TEXTRA_STATUS_OK;

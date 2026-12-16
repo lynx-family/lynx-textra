@@ -1,8 +1,5 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
-#include <atomic>
-#include <string>
-
 #include "src/ports/native/java/java_canvas_helper.h"
 #include "src/ports/native/java/java_font_manager.h"
 #include "src/ports/native/java/tttext_jni_proxy.h"
@@ -95,33 +92,15 @@ textra_typeface_t* NativeAndroidTypeface(const void* font,
   auto manager = GetJavaFontManagerState(fonts);
   auto* env = TTTextJNIProxy::GetCurrentJNIEnv();
   if (!env || !manager || !font) return nullptr;
-  auto cls = env->GetObjectClass(JavaFontManagerGetInstance(manager.get()));
-  auto register_font =
-      env->GetMethodID(cls, "CreateOrRegisterTypeface",
-                       "(Landroid/graphics/Typeface;Ljava/lang/String;IZ)Lcom/"
-                       "lynx/textra/JavaTypeface;");
-  static std::atomic<uint64_t> next_font{0};
-  auto family =
-      std::string("__textra_native_") + std::to_string(next_font.fetch_add(1));
-  auto name = env->NewStringUTF(family.c_str());
-  auto instance =
-      register_font && name && !env->ExceptionCheck()
-          ? env->CallObjectMethod(
-                JavaFontManagerGetInstance(manager.get()), register_font,
-                static_cast<jobject>(const_cast<void*>(font)), name,
-                textra_font_style_t{400, 5, 0}.weight, JNI_FALSE)
-          : nullptr;
-  if (name) env->DeleteLocalRef(name);
+  auto instance = JavaFontManagerGetInstance(manager.get());
+  auto cls = env->GetObjectClass(instance);
+  if (ClearException(env) || !cls) return nullptr;
+  auto import_font =
+      env->GetMethodID(cls, "importTypeface", "(Landroid/graphics/Typeface;)I");
   env->DeleteLocalRef(cls);
-  if (ClearException(env) || !instance) {
-    if (instance) env->DeleteLocalRef(instance);
-    return nullptr;
-  }
-  auto face_class = env->GetObjectClass(instance);
-  auto index = env->GetFieldID(face_class, "mIndex", "I");
-  auto value = index ? env->GetIntField(instance, index) : 0;
-  env->DeleteLocalRef(face_class);
-  env->DeleteLocalRef(instance);
+  if (ClearException(env) || !import_font) return nullptr;
+  auto value = env->CallIntMethod(
+      instance, import_font, static_cast<jobject>(const_cast<void*>(font)));
   if (ClearException(env) || !value) return nullptr;
   FontDescriptor descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
   descriptor.platform_font = static_cast<uint64_t>(value);

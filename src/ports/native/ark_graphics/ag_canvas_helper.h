@@ -124,7 +124,8 @@ inline void DrawImageRect(State& state, const char* src, float src_left,
                           bool srcRectPercent = false);
 inline ShapePainter AttachShapePainter(State& state,
                                        const textra_paint_t* painter);
-inline OH_Drawing_PenLineCapStyle ToAGPenLineCap(State& state, textra_paint_cap_t cap);
+inline OH_Drawing_PenLineCapStyle ToAGPenLineCap(State& state,
+                                                 textra_paint_cap_t cap);
 inline void DetachShapePainter(State& state, const ShapePainter& painter);
 inline void StartPaint(State& state) {}
 inline void EndPaint(State& state) {}
@@ -160,6 +161,7 @@ inline void DrawColor(State& state, uint32_t color) {
 }
 inline void DrawLine(State& state, float x1, float y1, float x2, float y2,
                      const textra_paint_t* painter) {
+  if (!painter->stroke_color) return;
   auto* pen = OH_Drawing_PenCreate();
   OH_Drawing_PenSetColor(pen, textra_color_t(painter->stroke_color));
   OH_Drawing_PenSetWidth(pen, painter->stroke_width);
@@ -174,6 +176,7 @@ inline void DrawLine(State& state, float x1, float y1, float x2, float y2,
 }
 inline void DrawRect(State& state, float left, float top, float right,
                      float bottom, const textra_paint_t* painter) {
+  if (!painter->fill_color && !painter->stroke_color) return;
   auto paint = AttachShapePainter(state, painter);
   auto* rect = OH_Drawing_RectCreate(left, top, right, bottom);
   OH_Drawing_CanvasDrawRect(state.canvas_, rect);
@@ -183,6 +186,7 @@ inline void DrawRect(State& state, float left, float top, float right,
 inline void DrawRoundRect(State& state, float left, float top, float right,
                           float bottom, float radius,
                           const textra_paint_t* painter) {
+  if (!painter->fill_color && !painter->stroke_color) return;
   auto paint = AttachShapePainter(state, painter);
   auto* rect = OH_Drawing_RectCreate(left, top, right, bottom);
   auto* round_rect = OH_Drawing_RoundRectCreate(rect, radius, radius);
@@ -197,6 +201,7 @@ inline void DrawOval(State& state, float left, float top, float right,
 }
 inline void DrawCircle(State& state, float x, float y, float radius,
                        const textra_paint_t* painter) {
+  if (!painter->fill_color && !painter->stroke_color) return;
   auto paint = AttachShapePainter(state, painter);
   auto* point = OH_Drawing_PointCreate(x, y);
   OH_Drawing_CanvasDrawCircle(state.canvas_, point, radius);
@@ -210,6 +215,7 @@ inline void DrawArc(State& state, float left, float top, float right,
 }
 inline void DrawPath(State& state, const textra_path_t* path,
                      const textra_paint_t* painter) {
+  if (!painter->fill_color && !painter->stroke_color) return;
   auto* ag_path = OH_Drawing_PathCreate();
   auto paint = AttachShapePainter(state, painter);
 
@@ -271,21 +277,18 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
   auto* brush = OH_Drawing_BrushCreate();
   auto* pen = OH_Drawing_PenCreate();
   if (gradient || painter->has_fill_color) {
-    OH_Drawing_BrushSetColor(
-        brush,
-        gradient
-            ? TEXTRA_COLOR_WHITE
-            : textra_color_t(painter->fill_color));
+    OH_Drawing_BrushSetColor(brush, gradient
+                                        ? TEXTRA_COLOR_WHITE
+                                        : textra_color_t(painter->fill_color));
     if (gradient) OH_Drawing_BrushSetShaderEffect(brush, gradient);
     OH_Drawing_CanvasAttachBrush(state.canvas_, brush);
   }
   if (painter->has_stroke_color) {
-    OH_Drawing_PenSetColor(pen,
-                           textra_color_t(painter->stroke_color));
+    OH_Drawing_PenSetColor(pen, textra_color_t(painter->stroke_color));
     OH_Drawing_PenSetWidth(pen, painter->stroke_width);
     OH_Drawing_PenSetCap(
-        pen, ToAGPenLineCap(state,
-                            static_cast<textra_paint_cap_t>(painter->cap)));
+        pen,
+        ToAGPenLineCap(state, static_cast<textra_paint_cap_t>(painter->cap)));
     OH_Drawing_CanvasAttachPen(state.canvas_, pen);
   }
 
@@ -330,17 +333,22 @@ inline void DrawImageRect(State& state, const char* src, float src_left,
 }
 inline ShapePainter AttachShapePainter(State& state,
                                        const textra_paint_t* painter) {
-  auto* brush = OH_Drawing_BrushCreate();
-  auto* pen = OH_Drawing_PenCreate();
-  OH_Drawing_BrushSetColor(brush,
-                           textra_color_t(painter->fill_color));
-  OH_Drawing_CanvasAttachBrush(state.canvas_, brush);
-  OH_Drawing_PenSetColor(pen, textra_color_t(painter->stroke_color));
-  OH_Drawing_PenSetWidth(pen, painter->stroke_width);
-  OH_Drawing_PenSetCap(
-      pen,
-      ToAGPenLineCap(state, static_cast<textra_paint_cap_t>(painter->cap)));
-  OH_Drawing_CanvasAttachPen(state.canvas_, pen);
+  OH_Drawing_Brush* brush = nullptr;
+  OH_Drawing_Pen* pen = nullptr;
+  if (painter->fill_color) {
+    brush = OH_Drawing_BrushCreate();
+    OH_Drawing_BrushSetColor(brush, painter->fill_color);
+    OH_Drawing_CanvasAttachBrush(state.canvas_, brush);
+  }
+  if (painter->stroke_color) {
+    pen = OH_Drawing_PenCreate();
+    OH_Drawing_PenSetColor(pen, painter->stroke_color);
+    OH_Drawing_PenSetWidth(pen, painter->stroke_width);
+    OH_Drawing_PenSetCap(
+        pen,
+        ToAGPenLineCap(state, static_cast<textra_paint_cap_t>(painter->cap)));
+    OH_Drawing_CanvasAttachPen(state.canvas_, pen);
+  }
   return {brush, pen};
 }
 inline OH_Drawing_PenLineCapStyle ToAGPenLineCap(State& state,
@@ -356,10 +364,14 @@ inline OH_Drawing_PenLineCapStyle ToAGPenLineCap(State& state,
   }
 }
 inline void DetachShapePainter(State& state, const ShapePainter& painter) {
-  OH_Drawing_CanvasDetachBrush(state.canvas_);
-  OH_Drawing_CanvasDetachPen(state.canvas_);
-  OH_Drawing_BrushDestroy(painter.brush);
-  OH_Drawing_PenDestroy(painter.pen);
+  if (painter.brush) {
+    OH_Drawing_CanvasDetachBrush(state.canvas_);
+    OH_Drawing_BrushDestroy(painter.brush);
+  }
+  if (painter.pen) {
+    OH_Drawing_CanvasDetachPen(state.canvas_);
+    OH_Drawing_PenDestroy(painter.pen);
+  }
 }
 inline const textra_backend_canvas_api_t& Callbacks() {
   static const auto table = [] {

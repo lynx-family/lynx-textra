@@ -357,7 +357,58 @@ static void test_region_clear(textra_rendering_backend_t backend) {
   textra_text_layout_destroy(layout);
 }
 
+static textra_status_t TEXTRA_CALL measure_spacer(void* userdata,
+                                                  textra_run_metrics_t* out) {
+  out->advance = *(float*)userdata;
+  return TEXTRA_STATUS_OK;
+}
+
+static float spaced_width(textra_text_layout_t* layout, float advance,
+                          int ghost) {
+  textra_paragraph_options_t options = {0};
+  options.struct_size = sizeof(options);
+  textra_paragraph_t* paragraph = NULL;
+  OK(textra_paragraph_create(&options, &paragraph));
+  textra_run_callbacks_t callbacks = {0};
+  callbacks.struct_size = sizeof(callbacks);
+  callbacks.version = TEXTRA_ABI_VERSION;
+  callbacks.measure = measure_spacer;
+  textra_run_delegate_t* spacer = NULL;
+  OK(textra_run_delegate_create(&callbacks, &advance, &spacer));
+  OK(textra_paragraph_add_text_run(paragraph, NULL, "left", 4));
+  if (ghost) {
+    OK(textra_paragraph_add_ghost_shape_run(paragraph, NULL, spacer));
+  } else {
+    OK(textra_paragraph_add_shape_run(paragraph, NULL, spacer, TEXTRA_FALSE));
+  }
+  textra_run_delegate_destroy(spacer);
+  OK(textra_paragraph_add_text_run(paragraph, NULL, "right", 5));
+  textra_text_context_t* context = NULL;
+  OK(textra_text_context_create(&context));
+  textra_layout_region_t* region = create_region(0);
+  textra_layout_flow_t flow = TEXTRA_LAYOUT_FLOW_BREAK_REGION;
+  OK(textra_text_layout_layout(layout, paragraph, region, context, &flow));
+  CHECK(flow == TEXTRA_LAYOUT_FLOW_NORMAL);
+  textra_text_line_metrics_t line = {0};
+  OK(textra_text_line_get_metrics(region, 0, &line));
+  textra_layout_region_destroy(region);
+  textra_text_context_destroy(context);
+  textra_paragraph_destroy(paragraph);
+  return line.bounds.right - line.bounds.left;
+}
+
+static void test_signed_spacing(textra_rendering_backend_t backend) {
+  textra_text_layout_t* layout = create_layout(backend);
+  for (int ghost = 0; ghost <= 1; ++ghost) {
+    float baseline = spaced_width(layout, 0, ghost);
+    float reduced = spaced_width(layout, -4, ghost);
+    CHECK(fabsf(baseline - reduced - 4) < 0.01f);
+  }
+  textra_text_layout_destroy(layout);
+}
+
 static void test_backend(textra_rendering_backend_t backend) {
+  test_signed_spacing(backend);
   test_bindings(backend);
   test_caller_owned_lifetime(backend);
   test_region_clear(backend);

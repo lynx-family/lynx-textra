@@ -1,12 +1,12 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0.
 #include <gtest/gtest.h>
-#include "src/textlayout/backend_resources.h"
 
 #include <limits>
 #include <type_traits>
 
 #include "src/capi/textra_run_delegate_internal.h"
+#include "src/textlayout/backend_resources.h"
 
 namespace tttext = ttoffice::tttext;
 
@@ -52,6 +52,19 @@ TEST(RunDelegateCapi, CStorageCopiesCallbacksAndRetainsOneResource) {
   textra_run_delegate_destroy(delegate);
   EXPECT_EQ(state.destroyed, 1);
 }
+TEST(RunDelegateCapi, SignedAdvanceSurvivesCreationAndRefresh) {
+  State state;
+  state.advance = -4;
+  auto callbacks = Callbacks();
+  textra_run_delegate_t* delegate = nullptr;
+  ASSERT_EQ(textra_run_delegate_create(&callbacks, &state, &delegate),
+            TEXTRA_STATUS_OK);
+  auto owner = tttext::AdoptRunDelegateRef(delegate);
+  EXPECT_FLOAT_EQ(delegate->metrics.advance, -4);
+  state.advance = -2;
+  EXPECT_EQ(RefreshRunDelegate(delegate), TEXTRA_STATUS_OK);
+  EXPECT_FLOAT_EQ(delegate->metrics.advance, -2);
+}
 TEST(RunDelegateCapi, FailedCreationLeavesUserdataWithCaller) {
   State state;
   auto callbacks = Callbacks();
@@ -62,7 +75,7 @@ TEST(RunDelegateCapi, FailedCreationLeavesUserdataWithCaller) {
   EXPECT_EQ(delegate, nullptr);
   EXPECT_EQ(state.destroyed, 0);
   state.status = TEXTRA_STATUS_OK;
-  state.advance = -1;
+  state.advance = -std::numeric_limits<float>::infinity();
   EXPECT_EQ(textra_run_delegate_create(&callbacks, &state, &delegate),
             TEXTRA_STATUS_INVALID_ARGUMENT);
   EXPECT_EQ(state.destroyed, 0);
@@ -74,7 +87,8 @@ TEST(RunDelegateCapi, InvalidRefreshDoesNotPublishNewMetrics) {
   ASSERT_EQ(textra_run_delegate_create(&callbacks, &state, &delegate),
             TEXTRA_STATUS_OK);
   auto owner = tttext::AdoptRunDelegateRef(delegate);
-  for (float value : {-1.f, std::numeric_limits<float>::infinity(),
+  for (float value : {-std::numeric_limits<float>::infinity(),
+                      std::numeric_limits<float>::infinity(),
                       std::numeric_limits<float>::quiet_NaN()}) {
     state.advance = value;
     EXPECT_EQ(RefreshRunDelegate(delegate), TEXTRA_STATUS_INVALID_ARGUMENT);

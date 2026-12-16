@@ -56,6 +56,28 @@ TEST(FontDescriptor, FamiliesCopyBoundedBytesAndKeepOrder) {
   EXPECT_EQ(std::memcmp(output, "Inter", 5), 0);
   EXPECT_EQ(literal, TEXTRA_TRUE);
 }
+TEST(FontDescriptor, EmptyFamiliesPreserveFallbackOrder) {
+  auto descriptor = CreateDescriptor();
+  ASSERT_EQ(
+      textra_font_descriptor_add_family(descriptor.get(), "", 0, TEXTRA_TRUE),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(descriptor->family_count, 0u);
+  ASSERT_EQ(textra_font_descriptor_add_family(descriptor.get(), "Inter", 5,
+                                              TEXTRA_TRUE),
+            TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      textra_font_descriptor_add_family(descriptor.get(), "", 0, TEXTRA_FALSE),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(textra_font_descriptor_add_family(descriptor.get(), "sans-serif",
+                                              10, TEXTRA_FALSE),
+            TEXTRA_STATUS_OK);
+  ASSERT_EQ(descriptor->family_count, 2u);
+  EXPECT_STREQ(descriptor->families[0].name, "Inter");
+  EXPECT_STREQ(descriptor->families[1].name, "sans-serif");
+  EXPECT_EQ(textra_font_descriptor_add_family(descriptor.get(), nullptr, 0,
+                                              TEXTRA_TRUE),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+}
 TEST(FontDescriptor, InvalidUtf8LeavesFamiliesUnchanged) {
   auto descriptor = CreateDescriptor();
   const char* invalid[]{"\xc0\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80",
