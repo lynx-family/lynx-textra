@@ -56,6 +56,17 @@ TEST(ScriptRunIterator, ResolvesNeutralsUsingUpstreamRules) {
   EXPECT_TRUE(Collect(U"").empty());
 }
 
+TEST(ScriptRunIterator, SplitsScriptSpecificMarksBeforeHan) {
+  EXPECT_EQ(Collect(U"ᚠ᮫ི兜兜..."), (ScriptRuns{{1, Tag("Runr")},
+                                              {2, Tag("Tibt")},
+                                              {3, Tag("Sund")},
+                                              {8, Tag("Hani")}}));
+  EXPECT_EQ(Collect(U"ꕥ᭄້兜兜..."), (ScriptRuns{{1, Tag("Vaii")},
+                                               {2, Tag("Laoo")},
+                                               {3, Tag("Bali")},
+                                               {8, Tag("Hani")}}));
+}
+
 TEST(ScriptRunIterator, CoalescesKanaButPreservesOtherScriptBoundaries) {
   EXPECT_EQ(Collect(U"ひらがなカタカナ"), (ScriptRuns{{8, Tag("Hira")}}));
   EXPECT_EQ(Collect(U"カタカナひらがな"), (ScriptRuns{{8, Tag("Kana")}}));
