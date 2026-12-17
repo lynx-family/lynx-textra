@@ -65,6 +65,7 @@ class Run {
  public:
   std::vector<GlyphID>& GetGlyphs() { return fGlyphs; }
   std::vector<float>& GetAdvances() { return advances_; }
+  const std::vector<float>& GetOffsetsX() const { return offsets_x_; }
   std::vector<uint32_t> GetIndices() { return fClusterIndexes; }
 
  private:
@@ -77,7 +78,7 @@ class Run {
   FontRef fFont;
   std::vector<GlyphID> fGlyphs;
   std::vector<float> advances_;
-  //  std::vector<TTPoint> fPositions;
+  std::vector<float> offsets_x_;
   std::vector<uint32_t> fClusterIndexes;
   textra_font_metrics_t fFontMetrics;
   SkScalar fCorrectAscent;
