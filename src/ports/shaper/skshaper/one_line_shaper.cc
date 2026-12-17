@@ -439,13 +439,7 @@ void OneLineShaper::finish(TextRange blockText) {
 }
 
 void OneLineShaper::addFullyResolved() {
-  if (this->fCurrentRun->size() == 0) {
-    return;
-  }
-  RunBlock resolved(
-      fCurrentRun, this->fCurrentRun->fTextRange,
-      GlyphRange(0, static_cast<unsigned int>(this->fCurrentRun->size())));
-  fResolvedBlocks.emplace_back(resolved);
+  fResolvedBlocks.emplace_back(fCurrentRun);
 }
 
 // Make it [left:right) regardless of a text direction
