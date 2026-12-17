@@ -172,18 +172,7 @@ def seal(repository, data, output):
     available = {a["name"]: a for a in release["assets"]}
     records, platforms = {}, {}
     for platform in PLATFORMS:
-        p = read_asset(repository, tag, "daily-" + platform + ".json")
-        if (
-            p.get("source_sha") != source
-            or p.get("platform") != platform
-            or p.get("tag") != tag
-        ):
-            raise ValueError("mixed Daily platform sources")
-        expected = {"sdk-" + platform + ".tar.gz"} | (
-            {"performance-" + platform + ".tar.gz"} if platform in RUNTIME else set()
-        )
-        if set(p.get("assets", {})) != expected:
-            raise ValueError("incomplete Daily platform")
+        p = platform_marker(repository, data, platform)
         for name, record in p["assets"].items():
             asset = available.get(name, {})
             if asset.get("size") != record["size"] or (
@@ -217,11 +206,8 @@ def download(repository, manifest, name, directory):
     return path
 
 
-def restore_platform(repository, data, platform, directory):
-    release = require_daily(repository, data["tag"], data["source_sha"])
+def platform_marker(repository, data, platform):
     marker_name = "daily-" + platform + ".json"
-    if not any(a["name"] == marker_name for a in release["assets"]):
-        return False
     marker = read_asset(repository, data["tag"], marker_name)
     if (
         marker.get("source_sha") != data["source_sha"]
@@ -234,13 +220,36 @@ def restore_platform(repository, data, platform, directory):
         expected.add("performance-" + platform + ".tar.gz")
     if set(marker.get("assets", {})) != expected:
         raise ValueError("Incomplete Daily platform marker")
-    for name in expected:
+    return marker
+
+
+def restore_platform(repository, data, platform, directory):
+    release = require_daily(repository, data["tag"], data["source_sha"])
+    marker_name = "daily-" + platform + ".json"
+    if not any(a["name"] == marker_name for a in release["assets"]):
+        return False
+    marker = platform_marker(repository, data, platform)
+    for name in marker["assets"]:
         download(repository, marker, name, directory)
     return True
 
 
+def candidate_manifest(repository, data, platform):
+    release = require_daily(repository, data["tag"], data["source_sha"])
+    if not any(a["name"] == "daily-manifest.json" for a in release["assets"]):
+        # Runtime packages can be measured before all four SDKs are sealed.
+        return platform_marker(repository, data, platform)
+    manifest = validate_manifest(
+        read_asset(repository, data["tag"], "daily-manifest.json"), data["tag"]
+    )
+    if manifest["source_sha"] != data["source_sha"]:
+        raise ValueError("Downloaded Daily manifest differs from pinned main")
+    return manifest
+
+
 def publish_report(repository, data, directory):
-    require_daily(repository, data["tag"], data["source_sha"])
+    release = require_daily(repository, data["tag"], data["source_sha"])
+    complete = any(a["name"] == "daily-manifest.json" for a in release["assets"])
     run = os.environ["GITHUB_RUN_ID"]
     attempt = os.environ["GITHUB_RUN_ATTEMPT"]
     if not run.isdigit() or not attempt.isdigit():
@@ -252,7 +261,7 @@ def publish_report(repository, data, directory):
         "Previous: `"
         + (
             (data["previous"] or {}).get("source_sha")
-            or "first Daily; baseline established"
+            or "first Daily; no comparison"
         )
         + "`",
         "",
@@ -261,6 +270,8 @@ def publish_report(repository, data, directory):
         "[Full logs](https://github.com/" + repository + "/actions/runs/" + run + ")",
         "",
     ]
+    if not complete:
+        lines += ["**Incomplete SDK set. This Daily is excluded from baselines.**", ""]
     passed = True
     for platform in RUNTIME:
         report = directory / platform / "report.json"
@@ -352,12 +363,7 @@ def main():
     elif args.command == "seal":
         seal(args.repository, data, args.output)
     else:
-        manifest = validate_manifest(
-            read_asset(args.repository, data["tag"], "daily-manifest.json"), data["tag"]
-        )
-        if manifest["source_sha"] != data["source_sha"]:
-            raise ValueError("Downloaded Daily manifest differs from pinned main")
-        require_daily(args.repository, data["tag"], data["source_sha"])
+        manifest = candidate_manifest(args.repository, data, args.platform)
         for version, m in [("candidate", manifest), ("baseline", data["previous"])]:
             if m:
                 download(

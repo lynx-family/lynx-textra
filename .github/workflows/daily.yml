@@ -95,8 +95,7 @@ jobs:
         distribution: temurin
         java-version: '17'
       if: matrix.platform == 'android' && steps.restore.outputs.restored != 'true'
-    - run: sdkmanager --install "cmake;3.18.1" "platforms;android-29" "build-tools;30.0.2" "platforms;android-35" "build-tools;35.0.0"
-        "ndk;21.1.6352462"
+    - run: bash automation/test/daily/android_sdk.sh --install
       name: Install Android SDK tools
       if: matrix.platform == 'android' && steps.restore.outputs.restored != 'true'
       working-directory: ${{ github.workspace }}
@@ -112,10 +111,10 @@ jobs:
     - name: Fetch SDK dependencies
       if: steps.restore.outputs.restored != 'true'
       working-directory: ${{ github.workspace }}/sdk-source
-      run: 'python3 -m pip install PyYAML requests
-
-        tools/hab sync .'
-    - run: cd sdk-source && tools/hab sync . --target-only --target "skity-${{ matrix.platform == 'android' && 'android' ||
+      run: |
+        python3 -m pip install PyYAML requests
+        bash tools/ci/retry.sh 3 tools/hab sync .
+    - run: cd sdk-source && bash tools/ci/retry.sh 3 tools/hab sync . --target-only --target "skity-${{ matrix.platform == 'android' && 'android' ||
         'macos' }}"
       name: Fetch pinned Skity renderer
       if: steps.restore.outputs.restored != 'true'
@@ -190,9 +189,8 @@ jobs:
       with:
         name: daily-plan
         path: plan
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-      with:
-        python-version: '3.13'
+    - name: Check container Python
+      run: python3 --version
     - run: python3 automation/tools/daily_release.py restore-platform --repository "$GITHUB_REPOSITORY" --plan plan/plan.json
         --platform "$DAILY_PLATFORM" --directory out/daily
       id: restore
@@ -205,9 +203,9 @@ jobs:
     - name: Fetch SDK dependencies
       if: steps.restore.outputs.restored != 'true'
       working-directory: ${{ github.workspace }}/sdk-source
-      run: 'python3 -m pip install PyYAML requests
-
-        tools/hab sync .'
+      run: |
+        python3 -m pip install PyYAML requests
+        bash tools/ci/retry.sh 3 tools/hab sync .
     - shell: bash
       run: 'set -eo pipefail
 
@@ -251,7 +249,8 @@ jobs:
   performance:
     needs:
     - prepare
-    - complete-packages
+    - build-sdk
+    if: ${{ !cancelled() && needs.prepare.outputs.changed == 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -276,17 +275,18 @@ jobs:
       with:
         name: daily-plan
         path: plan
-    - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1
-      with:
-        python-version: '3.13'
+    - name: Resolve Android SDK for the emulator
+      if: matrix.platform == 'android'
+      run: bash automation/test/daily/android_sdk.sh
     - run: python3 automation/tools/daily_release.py download --repository "$GITHUB_REPOSITORY" --plan plan/plan.json --platform
         "${{ matrix.platform }}" --directory inputs
-    - run: python3 automation/test/perf/android_emulator.py start --abi x86 --state out/emulator.json
+    - id: emulator
+      run: python3 automation/test/perf/android_emulator.py start --abi x86 --state out/emulator.json
       if: matrix.platform == 'android'
     - run: python3 automation/test/daily/compare.py --platform "${{ matrix.platform }}" --input inputs --output out/results
       name: Compare 33 texts with native cache off/on and Skity cache off
     - run: python3 automation/test/perf/android_emulator.py stop --state out/emulator.json
-      if: always() && matrix.platform == 'android'
+      if: always() && matrix.platform == 'android' && steps.emulator.outcome != 'skipped'
     - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
       with:
         name: daily-performance-${{ matrix.platform }}
@@ -298,7 +298,7 @@ jobs:
     - prepare
     - complete-packages
     - performance
-    if: always() && needs.complete-packages.result == 'success'
+    if: ${{ !cancelled() && needs.prepare.outputs.changed == 'true' && needs.performance.result != 'skipped' }}
     runs-on: ubuntu-22.04
     permissions:
       contents: write

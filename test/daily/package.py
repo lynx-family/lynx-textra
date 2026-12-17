@@ -20,6 +20,8 @@ sys.path.insert(0, str(ROOT / "test/perf"))
 from fetch_fonts import fetch
 from run_platform import android_tools, ios_app
 
+ANDROID_SKITY_LIBRARIES = ("libskity.so", "libskity-capi.so")
+
 
 def execute(command, **kwargs):
     subprocess.run(list(map(str, command)), check=True, **kwargs)
@@ -40,12 +42,12 @@ def contract():
         "hosts/ios_main.mm",
         "compare.py",
         "transport.py",
-        "fonts.emoji.lock.json",
     ]
     return hashlib.sha256(
         (
             "".join(digest(HERE / name) for name in names)
             + digest(ROOT / "test/perf/cases.json")
+            + digest(ROOT / "src/ports/skity_coretext/textra_skity_coretext_bridge.cc")
         ).encode()
     ).hexdigest()
 
@@ -62,7 +64,7 @@ def require_font(path):
         raise ValueError("Invalid font payload: " + str(path))
 
 
-def fonts(output, target):
+def fonts(output):
     paths = [
         ROOT / "fonts" / name
         for name in [
@@ -70,17 +72,10 @@ def fonts(output, target):
             "Noto_Sans_SC/NotoSansSC-VariableFont_wght.ttf",
             "Noto_Kufi_Arabic/NotoKufiArabic-VariableFont_wght.ttf",
             "Noto_Sans_Thai/NotoSansThai-VariableFont_wdth,wght.ttf",
+            "Noto_Color_Emoji/NotoColorEmoji-Regular.ttf",
             "Noto_Sans_Hebrew/NotoSansHebrew-VariableFont_wdth,wght.ttf",
         ]
     ]
-    paths.insert(
-        4,
-        (
-            fetch(output, HERE / "fonts.emoji.lock.json")[0]
-            if target == "android"
-            else ROOT / "fonts/Noto_Color_Emoji/NotoColorEmoji-Regular.ttf"
-        ),
-    )
     paths += fetch(output)
     for path in paths:
         require_font(path)
@@ -90,16 +85,13 @@ def fonts(output, target):
         license_file = path.parent / "OFL.txt"
         if license_file.exists():
             shutil.copyfile(license_file, output / (path.stem + ".LICENSE.txt"))
-    for lock_path in (
-        HERE / "fonts.emoji.lock.json",
-        ROOT / "test/perf/fonts.lock.json",
-    ):
-        for record in json.loads(lock_path.read_text())["fonts"]:
-            license_path = output / (record["name"] + ".LICENSE.txt")
-            if not license_path.exists():
-                license_path.write_bytes(
-                    urllib.request.urlopen(record["license_url"], timeout=120).read()
-                )
+    lock_path = ROOT / "test/perf/fonts.lock.json"
+    for record in json.loads(lock_path.read_text())["fonts"]:
+        license_path = output / (record["name"] + ".LICENSE.txt")
+        if not license_path.exists():
+            license_path.write_bytes(
+                urllib.request.urlopen(record["license_url"], timeout=120).read()
+            )
     return [output / path.name for path in paths]
 
 
@@ -114,7 +106,6 @@ def compile_host(target, sdk, output, abi, skity):
         "-std=c++17",
         "-O2",
         "-fno-rtti",
-        "-DTEXTRA_PERF_SKITY",
         "-I" + str(HERE.parents[1]),
         "-I" + str(sdk / "public"),
         "-I" + str(ROOT / "third_party/rapidjson/include"),
@@ -201,7 +192,11 @@ def compile_host(target, sdk, output, abi, skity):
             "-fobjc-arc",
             "-F" + str(skity),
         ]
-        sources += [HERE / "hosts/ios_main.mm"]
+        # This optional host adapter links against the same published SDKs.
+        sources += [
+            HERE / "hosts/ios_main.mm",
+            ROOT / "src/ports/skity_coretext/textra_skity_coretext_bridge.cc",
+        ]
         libraries += [
             sdk_binary,
             skity / "skity.framework/skity",
@@ -244,6 +239,7 @@ def compile_host(target, sdk, output, abi, skity):
             "-fPIC",
             "-shared",
             "-I" + str(skity / "prefab/modules/skity/include"),
+            "-I" + str(skity / "prefab/modules/skity-capi/include"),
         ]
         sources += [HERE / "hosts/android_jni.cc"]
         with zipfile.ZipFile(sdk / "lynxtextra.aar") as package:
@@ -256,7 +252,7 @@ def compile_host(target, sdk, output, abi, skity):
                     )
         libraries += [
             runtime / "liblynxtextra.so",
-            skity / "jni" / abi / "libskity.so",
+            *(skity / "jni" / abi / name for name in ANDROID_SKITY_LIBRARIES),
             "-Wl,-rpath,$ORIGIN",
             "-llog",
             "-ljnigraphics",
@@ -375,7 +371,8 @@ def android_app(sdk, binary, metadata, output, package, abi, skity, font_paths):
         apk.write(binary, "lib/" + abi + "/libperf_host.so")
         for f in (output / "runtime").glob("*.so"):
             apk.write(f, "lib/" + abi + "/" + f.name)
-        apk.write(skity / "jni" / abi / "libskity.so", "lib/" + abi + "/libskity.so")
+        for name in ANDROID_SKITY_LIBRARIES:
+            apk.write(skity / "jni" / abi / name, "lib/" + abi + "/" + name)
         runtime = ndk / "sources/cxx-stl/llvm-libc++/libs" / abi / "libc++_shared.so"
         if not (output / "runtime/libc++_shared.so").exists():
             apk.write(runtime, "lib/" + abi + "/libc++_shared.so")
@@ -440,18 +437,23 @@ def main():
         raise ValueError("Host SDK identity differs from requested Daily source")
     host = args.output / "host"
     host.mkdir()
-    font_paths = [] if target == "ios" else fonts(host / "fonts", target)
+    font_paths = [] if target == "ios" else fonts(host / "fonts")
     binary, records = compile_host(target, args.sdk, host, args.abi, args.skity)
     shutil.copyfile(ROOT / "test/perf/cases.json", host / "cases.json")
-    skity_binary = (
-        args.skity / "jni" / args.abi / "libskity.so"
+    skity_hash = (
+        hashlib.sha256(
+            "".join(
+                digest(args.skity / "jni" / args.abi / name)
+                for name in ANDROID_SKITY_LIBRARIES
+            ).encode()
+        ).hexdigest()
         if target == "android"
-        else args.skity / "skity.framework" / ("skity")
+        else digest(args.skity / "skity.framework" / "skity")
     )
     metadata = dict(
         revision=args.source_sha,
         benchmark=contract(),
-        dependencies=digest(skity_binary),
+        dependencies=skity_hash,
         fonts=hashlib.sha256(
             "".join(digest(f) for f in font_paths).encode()
         ).hexdigest(),
@@ -480,7 +482,8 @@ def main():
         schema=1,
         platform=target,
         source_sha=args.source_sha,
-        contract=contract(),
+        contract=metadata["benchmark"],
+        textra_api="c",
         arch=args.abi,
         package=package,
         executable=app.name,

@@ -9,7 +9,8 @@ merge gate. PR #213 reports the existing ShapeText CI independently.
 Resolve `main` once and use that exact SHA for all four SDK builds. If it matches
 the latest complete Daily, skip all builds and create no release. The first Daily
 packages current `main`; its measurements establish the first baseline without
-comparing the parent commit.
+comparing the parent commit. The first C API Daily also establishes a baseline
+when the previous host measured the removed C++ API.
 
 Upload a GitHub prerelease tagged `v0.0.1-daily.YYYYMMDD.g<12-character SHA>`:
 
@@ -31,7 +32,8 @@ prerelease workflows through `tools/ios_tools/package_release_sdk.py`.
 All SDK archives contain public headers, license and `sdk.json` identifying the
 source. Runtime platforms also upload `performance-<platform>.tar.gz`, containing
 an SDK-linked test host, text manifest, font licenses and checksummed metadata.
-Hosts compile only test code against public SDK interfaces. Android packages the
+Hosts use the public Textra C API. The iOS host builds the optional Skity-CoreText
+adapter against the installed SDK headers. Android packages the
 actual AAR's Java classes and native libraries; iOS links the exact static SDK
 slice; macOS copies the dylib byte for byte. `host.json` records those SDK hashes.
 The separate harness checkout is pinned to the workflow commit so tooling is
@@ -50,8 +52,11 @@ policy refuses Daily tags even if a Daily prerelease is later promoted to stable
 
 ## Stage 2: compare downloaded packages
 
-Wait for the complete manifest, download the current and previous complete Daily
-SDKs **and their archived test hosts**, and verify all archive/file/SDK hashes.
+After the runtime builds finish, each platform downloads its SDK and archived
+host using the complete manifest or its own platform checksum file. All
+archive/file/SDK hashes are verified. A missing platform fails its own job
+without suppressing reports from the others. Harmony packaging does not block
+measurements. Only a complete previous Daily can be used for comparison.
 No SDK, engine object or previous source revision is compiled in stage 2.
 Use one long serial job per platform, with the two versions alternating each
 round on the same runner and the same owned emulator/simulator.
@@ -64,17 +69,16 @@ round on the same runner and the same owned emulator/simulator.
 
 Each job runs **33 texts × 3 scopes = 99 configurations**; all platforms total
 **297**. macOS Skity-CoreText is excluded. Harmony has no runtime measurements.
-Apple native/CoreText uses the runner's system fonts. Skity uses fixed file fonts;
-Apple uses the repository's COLRv1 emoji font and Android uses a checksummed CBDT
-emoji font because the renderer/font support differs across platforms. Comparisons
-are within a platform only. A changed contract, architecture, renderer or font
+Apple native/CoreText uses the runner's system fonts. Skity uses fixed file fonts,
+including the repository's COLRv1 emoji font on macOS and Android.
+Comparisons are within a platform only. A changed contract, architecture, renderer or font
 set makes the comparison unavailable instead of silently accepting incompatible
 measurements. Each host metadata identity is verified on every response.
 
 CPU bitmap rendering is synchronous (384 × 512, font size 16), not GPU/display
 frame timing. Each frame reports these directly timed phases:
 
-- **setup**: paragraph/style/text and layout-region creation.
+- **setup**: paragraph creation, style application, text insertion and layout-region creation.
 - **layout**: the public layout call, including shaping/cache lookup.
 - **draw**: line check and drawing to the CPU bitmap.
 - **cleanup**: paragraph/region destruction and context reset.
@@ -150,6 +154,7 @@ python3 -m unittest discover -s test/ios_tools
 Build one SDK with `test/daily/build_sdk.py`, then use `package.py` to archive its
 public-API host. Set `TEXTRA_SOURCE_ROOT` when the pinned SDK source is in a
 separate checkout. `compare.py` consumes only downloaded SDK/host archives in
-`candidate/` and (when available) `baseline/`, plus their complete manifests.
+`candidate/` and (when available) `baseline/`, plus the candidate manifest or
+platform checksum file and any baseline manifest.
 There is intentionally no fallback to source compilation or an older successful
 performance result when the published package cannot be tested.

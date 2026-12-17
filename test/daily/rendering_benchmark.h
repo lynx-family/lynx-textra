@@ -3,8 +3,7 @@
 #ifndef TEST_DAILY_RENDERING_BENCHMARK_H_
 #define TEST_DAILY_RENDERING_BENCHMARK_H_
 
-#include <textra/fontmgr_collection.h>
-#include <textra/rendering_backend.h>
+#include <textra/textra.h>
 
 #include <cstdint>
 #include <memory>
@@ -22,8 +21,8 @@ struct RenderingSample {
 // frames clear the bitmap outside timing and retain the engine's ShapeCache.
 class RenderingBenchmark {
  public:
-  RenderingBenchmark(ttoffice::tttext::FontmgrCollection* fonts,
-                     ttoffice::tttext::RenderingBackend backend,
+  RenderingBenchmark(textra_rendering_backend_t backend,
+                     const textra_font_manager_options_t* manager,
                      const std::string& text, bool rtl, bool cache_disabled);
   ~RenderingBenchmark();
   bool IsValid() const;
