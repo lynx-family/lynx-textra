@@ -1585,6 +1585,71 @@ TEST_F(TextLayoutTest, ParagraphStyle_OverflowWrap) {
   }
 }
 
+TEST_F(TextLayoutTest, BreakAllWrapsOversizedEmojiOnePerLine) {
+  ParagraphImpl paragraph;
+  ParagraphStyle paragraph_style;
+  paragraph_style.SetOverflowWrap(OverflowWrap::kNormal);
+  paragraph.SetParagraphStyle(&paragraph_style);
+  ttoffice::tttext::Style style;
+  style.SetTextSize(10.f);
+  style.SetWordBreak(WordBreakType::kBreakAll);
+  paragraph.AddTextRun(&style, u8"\U0001F496\U0001F494");
+  TextLayout layout(GetFixedSizeMockShaper());
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+  LayoutRegion region(1.f, 200.f);
+  layout.Layout(&paragraph, &region, context);
+
+  ASSERT_EQ(region.GetLineCount(), 2u);
+  EXPECT_EQ(region.GetLine(0)->GetEndCharPos(), 1u);
+  EXPECT_EQ(region.GetLine(1)->GetStartCharPos(), 1u);
+  EXPECT_EQ(region.GetLine(1)->GetEndCharPos(), 2u);
+}
+
+TEST_F(TextLayoutTest, ForceBreakPreservesMultiCodepointGraphemes) {
+  for (auto overflow_wrap :
+       {OverflowWrap::kNormal, OverflowWrap::kAnywhere}) {
+    ParagraphImpl paragraph;
+    ParagraphStyle paragraph_style;
+    paragraph_style.SetOverflowWrap(overflow_wrap);
+    paragraph.SetParagraphStyle(&paragraph_style);
+    ttoffice::tttext::Style style;
+    style.SetTextSize(10.f);
+    style.SetWordBreak(WordBreakType::kBreakAll);
+    paragraph.AddTextRun(&style, u8"e\u0301\U0001F1E8\U0001F1F3");
+    TextLayout layout(TestUtils::getRealShaper());
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    LayoutRegion region(1.f, 200.f);
+    layout.Layout(&paragraph, &region, context);
+
+    ASSERT_EQ(region.GetLineCount(), 2u);
+    EXPECT_EQ(region.GetLine(0)->GetEndCharPos(), 2u);
+    EXPECT_EQ(region.GetLine(1)->GetStartCharPos(), 2u);
+    EXPECT_EQ(region.GetLine(1)->GetEndCharPos(), 4u);
+  }
+}
+
+TEST_F(TextLayoutTest, MixedBreakAllAndNormalDoesNotWrapOneCharPerLine) {
+  ParagraphImpl paragraph;
+  ParagraphStyle paragraph_style;
+  paragraph_style.SetOverflowWrap(OverflowWrap::kNormal);
+  paragraph.SetParagraphStyle(&paragraph_style);
+  ttoffice::tttext::Style break_all_style;
+  break_all_style.SetTextSize(10.f);
+  break_all_style.SetWordBreak(WordBreakType::kBreakAll);
+  ttoffice::tttext::Style normal_style;
+  normal_style.SetTextSize(10.f);
+  normal_style.SetWordBreak(WordBreakType::kNormal);
+  paragraph.AddTextRun(&break_all_style, "abcd");
+  paragraph.AddTextRun(&normal_style, "efgh");
+  TextLayout layout(GetFixedSizeMockShaper());
+  textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+  LayoutRegion region(55.f, 200.f);
+  layout.Layout(&paragraph, &region, context);
+
+  ASSERT_EQ(region.GetLineCount(), 1u);
+  EXPECT_EQ(region.GetLine(0)->GetEndCharPos(), 8u);
+}
+
 TEST_F(TextLayoutTest, KeepAllMovesCJKWordToNextLine) {
   auto paragraph = std::make_unique<ParagraphImpl>();
   ttoffice::tttext::Style style;
