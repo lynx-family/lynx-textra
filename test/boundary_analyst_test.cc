@@ -59,6 +59,19 @@ TEST(BoundaryAnalystTest, DisableAvoidBreakAroundPunctuation) {
   }
 }
 
+TEST(BoundaryAnalystTest, AvoidsBreakInsideUnicodePunctuationPairs) {
+  for (std::u32string_view text : {U"文\u0F3A字\u0F3B文",
+                                   U"文\u27E8字\u27E9文",
+                                   U"文\U00013258字\U0001325B文"}) {
+    const BoundaryAnalyst analyst(text.data(), text.size(),
+                                  kLineBreakStrategyDefault, StyleManager{});
+    EXPECT_EQ(analyst.GetBoundaryType(0), BoundaryType::kLineBreakable);
+    EXPECT_EQ(analyst.GetBoundaryType(1), BoundaryType::kWord);
+    EXPECT_EQ(analyst.GetBoundaryType(2), BoundaryType::kWord);
+    EXPECT_EQ(analyst.GetBoundaryType(3), BoundaryType::kLineBreakable);
+  }
+}
+
 TEST(BoundaryAnalystTest, OutOfRangeAccessFallsBackToLineBreakable) {
   constexpr std::u32string_view text = U"text";
   const BoundaryAnalyst boundary_analyst(

@@ -1585,6 +1585,30 @@ TEST_F(TextLayoutTest, ParagraphStyle_OverflowWrap) {
   }
 }
 
+TEST_F(TextLayoutTest, AvoidsLineBreakAtUnicodeOpeningAndClosingPunctuation) {
+  auto layout_lines = [this](const char* utf8) {
+    ParagraphImpl paragraph;
+    ttoffice::tttext::Style style;
+    style.SetTextSize(10.f);
+    paragraph.AddTextRun(&style, utf8);
+    TextLayout layout(GetFixedSizeMockShaper());
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    LayoutRegion region(30.f, 100.f);
+    layout.Layout(&paragraph, &region, context);
+    std::vector<std::pair<uint32_t, uint32_t>> lines;
+    for (uint32_t idx = 0; idx < region.GetLineCount(); ++idx) {
+      lines.emplace_back(region.GetLine(idx)->GetStartCharPos(),
+                         region.GetLine(idx)->GetEndCharPos());
+    }
+    return lines;
+  };
+
+  EXPECT_EQ(layout_lines(u8"中中\u0F3A文"),
+            (std::vector<std::pair<uint32_t, uint32_t>>{{0, 2}, {2, 4}}));
+  EXPECT_EQ(layout_lines(u8"中中中\u0F3B文"),
+            (std::vector<std::pair<uint32_t, uint32_t>>{{0, 2}, {2, 5}}));
+}
+
 TEST_F(TextLayoutTest, KeepAllMovesCJKWordToNextLine) {
   auto paragraph = std::make_unique<ParagraphImpl>();
   ttoffice::tttext::Style style;
