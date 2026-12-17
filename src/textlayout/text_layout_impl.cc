@@ -632,7 +632,7 @@ LayoutPosition TextLayoutImpl::FindBreakPosInWord(
     auto break_pos_in_run = break_pos.GetCharIdx();
     auto max_break_pos_in_run =
         break_pos.GetRunIdx() == end_pos.GetRunIdx()
-            ? std::min(end_pos.GetCharIdx(), break_pos.GetCharIdx())
+            ? end_pos.GetCharIdx()
             : break_run->GetCharCount();
     auto start_char = break_run->GetStartCharPos();
     while (break_pos_in_run < max_break_pos_in_run) {
