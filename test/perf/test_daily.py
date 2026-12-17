@@ -123,6 +123,62 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 daily.validate_manifest(data, TAG)
 
+    def test_candidate_can_run_before_harmony_finishes(self):
+        release = dict(assets=[{"name": "daily-ios.json"}])
+        marker = dict(
+            schema=1,
+            tag=TAG,
+            source_sha=SHA,
+            platform="ios",
+            assets={k: v for k, v in manifest()["assets"].items() if "-ios." in k},
+        )
+        with patch.object(daily, "require_daily", return_value=release), patch.object(
+            daily, "read_asset", return_value=marker
+        ) as read:
+            candidate = daily.candidate_manifest("repo", manifest(), "ios")
+            self.assertEqual(candidate, marker)
+            read.assert_called_once_with("repo", TAG, "daily-ios.json")
+            with self.assertRaises(ValueError):
+                daily.candidate_manifest("repo", manifest(), "android")
+            marker["source_sha"] = "c" * 40
+            with self.assertRaises(ValueError):
+                daily.candidate_manifest("repo", manifest(), "ios")
+            marker["source_sha"] = SHA
+            del marker["assets"]["performance-ios.tar.gz"]
+            with self.assertRaises(ValueError):
+                daily.candidate_manifest("repo", manifest(), "ios")
+
+    def test_invalid_sealed_candidate_cannot_fall_back_to_platform(self):
+        release = dict(assets=[{"name": "daily-manifest.json"}])
+        invalid = manifest()
+        del invalid["assets"]["sdk-harmony.tar.gz"]
+        with patch.object(daily, "require_daily", return_value=release), patch.object(
+            daily, "read_asset", return_value=invalid
+        ) as read:
+            with self.assertRaises(ValueError):
+                daily.candidate_manifest("repo", manifest(), "ios")
+            read.assert_called_once_with("repo", TAG, "daily-manifest.json")
+
+    def test_partial_release_reports_available_platforms(self):
+        release = dict(id=1, assets=[{"name": "daily-ios.json"}])
+        env = dict(GITHUB_RUN_ID="5", GITHUB_RUN_ATTEMPT="1", GITHUB_STEP_SUMMARY="")
+        with tempfile.TemporaryDirectory() as temp, patch.dict(
+            daily.os.environ, env
+        ), patch.object(daily, "require_daily", return_value=release), patch.object(
+            daily.gh, "github_api"
+        ) as api, patch.object(daily.gh, "upload_asset") as upload:
+            directory = Path(temp)
+            ios = directory / "ios"
+            ios.mkdir()
+            (ios / "summary.md").write_text("iOS results")
+            (ios / "report.json").write_text(json.dumps(dict(candidate=SHA, passed=True)))
+            self.assertFalse(daily.publish_report("repo", dict(manifest(), previous=None), directory))
+            self.assertEqual(upload.call_count, 2)
+            body = api.call_args.kwargs["payload"]["body"]
+            self.assertIn("Incomplete SDK set", body)
+            self.assertIn("iOS results", body)
+            self.assertEqual(body.count("Unavailable:"), 2)
+
     def test_download_rejects_changed_bytes(self):
         with tempfile.TemporaryDirectory() as temp:
             folder = Path(temp)
@@ -318,6 +374,12 @@ class BenchmarkTest(unittest.TestCase):
         self.assertIn("complete-packages:", text)
         tests = text[text.index("  performance:") : text.index("  report:")]
         self.assertIn("compare.py", tests)
+        self.assertIn("- build-sdk", tests)
+        self.assertNotIn("complete-packages", tests)
+        self.assertNotIn("actions/setup-python", text[text.index("  build-harmony:"):])
+        self.assertIn("android_sdk.sh --install", text)
+        self.assertIn("android_sdk.sh", tests)
+        self.assertNotIn("needs.complete-packages.result == 'success'", text)
         self.assertNotIn("build_sdk.py", tests)
         self.assertNotIn("package.py", tests)
         for workflow in ["release.yml", "harmony_release.yaml"]:

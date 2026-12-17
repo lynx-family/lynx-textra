@@ -295,13 +295,18 @@ def markdown(report):
             else f"{value['baseline_us']:.2f} → {current} ({value['paired_percent']:+.2f}%)"
         )
 
+    baseline = report.get("baseline") or "first Daily; no comparison"
+    if report.get("previous_cpp_baseline"):
+        baseline = "C API reference run; no comparison"
     lines = [
         f"## Daily performance: {report['platform']}",
-        f"Baseline: `{report.get('baseline') or 'first Daily; no comparison'}` · Current: `{report['candidate']}`",
+        f"Baseline: `{baseline}` · Current: `{report['candidate']}`",
         "",
         "CPU µs; total directly spans setup, layout, draw and cleanup. Clear/IPC are excluded.",
         "",
     ]
+    if previous := report.get("previous_cpp_baseline"):
+        lines += [f"Previous Daily `{previous}` used the C++ API benchmark.", ""]
     for scope in report.get("results", []):
         lines += [
             f"### {scope['backend']} / ShapeCache {'off' if scope['cache_disabled'] else 'on'}",
@@ -365,7 +370,12 @@ def main():
         cases = json.loads((candidate["directory"] / "cases.json").read_text())["cases"]
         if "baseline" in data:
             old = data["baseline"]
-            if (
+            if old.get("textra_api") is None and candidate.get("textra_api") == "c":
+                # The public API migration changed the measured call paths.
+                result["previous_cpp_baseline"] = result["baseline"]
+                result["baseline"] = None
+                del data["baseline"]
+            elif (
                 old["contract"] != candidate["contract"]
                 or old["arch"] != candidate["arch"]
                 or any(
