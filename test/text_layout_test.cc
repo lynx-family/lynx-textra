@@ -2885,5 +2885,108 @@ TEST_F(TextLayoutTest, RebuildDrawerPieceKeepsLineEndCompression) {
   EXPECT_FLOAT_EQ(line->GetLineRight(), 15.f);
 }
 
+TEST_F(TextLayoutTest, LineBreakerWithLittleRoundingBoundaries) {
+  const LineBreakerWithLittleRounding small_breaker(165.f);
+  EXPECT_FALSE(small_breaker.BreakLine(164.f));
+  EXPECT_FALSE(small_breaker.BreakLine(165.f));
+  EXPECT_FALSE(small_breaker.BreakLine(165.001175f));
+  EXPECT_FALSE(small_breaker.BreakLine(165.0049f));
+  EXPECT_TRUE(small_breaker.BreakLine(165.0051f));
+  EXPECT_TRUE(small_breaker.BreakLine(165.5f));
+
+  const LineBreakerWithLittleRounding strict_breaker(14.999f);
+  EXPECT_TRUE(strict_breaker.BreakLine(15.f));
+
+  const LineBreakerWithLittleRounding fractional_breaker(100.126f);
+  EXPECT_FALSE(fractional_breaker.BreakLine(100.126f));
+  EXPECT_TRUE(fractional_breaker.BreakLine(100.127f));
+
+  const LineBreakerWithLittleRounding medium_breaker(10000.f);
+  EXPECT_FALSE(medium_breaker.BreakLine(10000.04f));
+  EXPECT_TRUE(medium_breaker.BreakLine(10000.06f));
+
+  const LineBreakerWithLittleRounding large_breaker(100000.f);
+  EXPECT_FALSE(large_breaker.BreakLine(100000.2f));
+  EXPECT_TRUE(large_breaker.BreakLine(100000.3f));
+}
+
+TEST_F(TextLayoutTest, LineBreakerWithLittleRoundingPreventsEarlyWrap) {
+  auto make_custom_advance_shaper = [this](float advance) {
+    ShapeCache::GetInstance().Clear();
+    auto typeface = CreateFixedSizeMockTypeface();
+    auto test_fontmgr = std::make_shared<TestFontMgr>(
+        std::vector<std::shared_ptr<Typeface>>{typeface});
+    auto mock_shaper = std::make_unique<NiceMock<MockTTShaper>>(
+        std::make_unique<FontmgrCollection>(WrapTestFontManager(test_fontmgr)));
+    ON_CALL(*mock_shaper, OnShapeText(_, _))
+        .WillByDefault(Invoke(
+            [typeface, advance](const ShapeKey& key, ShapeResult* result) {
+              const size_t char_count = key.text_.size();
+              TestShapingResultReader reader(char_count);
+              for (size_t i = 0; i < char_count; ++i) {
+                reader.glyphs_[i] = static_cast<GlyphID>(key.text_[i]);
+                reader.advances_[i] = {advance, key.style_.GetFontSize()};
+              }
+              reader.font_ = typeface;
+              reader.font_size_ = key.style_.GetFontSize();
+              result->AppendPlatformShapingResult(reader);
+            }));
+    return mock_shaper;
+  };
+
+  // FreeType 16.16 fixed-point drift at 15px (units_per_EM=1000): 15.0001068px.
+  // 11 glyphs accumulate to 165.001175px against an exact 165px line width.
+  constexpr float kDriftedAdvance = 15.0001068f;
+  {
+    ParagraphImpl paragraph;
+    ttoffice::tttext::Style text_style;
+    text_style.SetTextSize(15.f);
+    paragraph.AddTextRun(&text_style, "xx xx xx xx");
+    auto& layout = KeepLayout(make_custom_advance_shaper(kDriftedAdvance));
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    LayoutRegion region(165.f, 100.f);
+    layout.Layout(&paragraph, &region, context);
+    ASSERT_EQ(region.GetLineCount(), 1u);
+    EXPECT_EQ(region.GetLine(0)->GetCharCount(), 11u);
+  }
+
+  // Multiple runs across styled spans must share line-level rounding rather
+  // than failing against shrunk remaining width.
+  {
+    ParagraphImpl paragraph;
+    ttoffice::tttext::Style style_a;
+    style_a.SetTextSize(15.f);
+    style_a.SetForegroundColor(0xFF000000u);
+    ttoffice::tttext::Style style_b;
+    style_b.SetTextSize(15.f);
+    style_b.SetForegroundColor(0xFFFF0000u);
+    paragraph.AddTextRun(&style_a, "xx xx ");
+    paragraph.AddTextRun(&style_b, "xx ");
+    paragraph.AddTextRun(&style_a, "xx");
+    auto& layout = KeepLayout(make_custom_advance_shaper(kDriftedAdvance));
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    LayoutRegion region(165.f, 100.f);
+    layout.Layout(&paragraph, &region, context);
+    ASSERT_EQ(region.GetLineCount(), 1u);
+    EXPECT_EQ(region.GetLine(0)->GetCharCount(), 11u);
+  }
+
+  // Genuine overflow beyond rounding tolerance (11 * 15.001 = 165.011 > 165)
+  // must still wrap.
+  {
+    ParagraphImpl paragraph;
+    ttoffice::tttext::Style text_style;
+    text_style.SetTextSize(15.f);
+    paragraph.AddTextRun(&text_style, "xx xx xx xx");
+    auto& layout = KeepLayout(make_custom_advance_shaper(15.001f));
+    textra_text_context_t context = TEXTRA_TEXT_CONTEXT_INITIALIZER;
+    LayoutRegion region(165.f, 100.f);
+    layout.Layout(&paragraph, &region, context);
+    ASSERT_EQ(region.GetLineCount(), 2u);
+    EXPECT_EQ(region.GetLine(0)->GetCharCount(), 9u);
+    EXPECT_EQ(region.GetLine(1)->GetCharCount(), 2u);
+  }
+}
+
 }  // namespace tttext
 }  // namespace ttoffice
