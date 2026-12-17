@@ -536,6 +536,113 @@ TEST(ShaperCoreText, SafeFontCacheConfigurationRemainsIndependent) {
       self_rendering_max_entries);
 }
 
+TEST(ShaperCoreText, MatchesCanonicalClustersAndKeepsOriginalIndices) {
+  textra_rendering_backend_t backend = TEXTRA_RENDERING_BACKEND_INVALID;
+  if (IsRenderingBackendAvailable(TEXTRA_RENDERING_BACKEND_MACOS)) {
+    backend = TEXTRA_RENDERING_BACKEND_MACOS;
+  } else if (IsRenderingBackendAvailable(TEXTRA_RENDERING_BACKEND_IOS)) {
+    backend = TEXTRA_RENDERING_BACKEND_IOS;
+  }
+  if (backend == TEXTRA_RENDERING_BACKEND_INVALID) {
+    GTEST_SKIP() << "Native CoreText font manager backend is unavailable";
+  }
+  auto manager = AdoptFontManager(CreatePlatformFontManager(backend, nullptr));
+  ASSERT_NE(manager, nullptr);
+
+  constexpr char font_path[] = FONT_ROOT "Inter/Inter-VariableFont_opsz,wght.ttf";
+  auto url = CFURLCreateFromFileSystemRepresentation(
+      kCFAllocatorDefault, reinterpret_cast<const UInt8*>(font_path),
+      sizeof(font_path) - 1, false);
+  ASSERT_NE(url, nullptr);
+  auto descriptors = CTFontManagerCreateFontDescriptorsFromURL(url);
+  CFRelease(url);
+  ASSERT_NE(descriptors, nullptr);
+  CTFontRef font = nullptr;
+  if (CFArrayGetCount(descriptors) > 0) {
+    auto descriptor = static_cast<CTFontDescriptorRef>(
+        CFArrayGetValueAtIndex(descriptors, 0));
+    font = CTFontCreateWithFontDescriptor(descriptor, 20.f, nullptr);
+  }
+  CFRelease(descriptors);
+  ASSERT_NE(font, nullptr);
+  auto expected_ps_name = CTFontCopyPostScriptName(font);
+  ASSERT_NE(expected_ps_name, nullptr);
+
+  const UniChar decomposed[] = {'O', 0x030B};
+  const UniChar composed = 0x0150;
+  CGGlyph decomposed_glyphs[2]{};
+  CGGlyph composed_glyph = 0;
+  EXPECT_FALSE(
+      CTFontGetGlyphsForCharacters(font, decomposed, decomposed_glyphs, 2));
+  EXPECT_TRUE(CTFontGetGlyphsForCharacters(font, &composed, &composed_glyph, 1));
+
+  struct SafeFontCacheGuard {
+    size_t saved = ShaperCoreText::GetSafeFontCacheMaxEntries();
+    SafeFontCacheGuard() { ShaperCoreText::SetSafeFontCacheMaxEntries(0); }
+    ~SafeFontCacheGuard() { ShaperCoreText::SetSafeFontCacheMaxEntries(saved); }
+  } cache_guard;
+
+  FontmgrCollection fonts(std::move(manager));
+  ShaperCoreText shaper(fonts);
+  FontDescriptor font_descriptor = TEXTRA_FONT_DESCRIPTOR_INITIALIZER;
+  font_descriptor.platform_font = reinterpret_cast<uintptr_t>(font);
+  const ShapeStyle style(font_descriptor, 20.f);
+
+  auto verify_target_font = [&](const FontRef& run_font) {
+    ASSERT_NE(run_font, nullptr);
+    auto native = static_cast<CTFontRef>(const_cast<void*>(
+        textra_font_manager_get_native_font(
+            fonts.GetDefaultFontManager(),
+            textra_font_get_typeface(run_font.get()))));
+    ASSERT_NE(native, nullptr);
+    auto actual_ps_name = CTFontCopyPostScriptName(native);
+    ASSERT_NE(actual_ps_name, nullptr);
+    EXPECT_TRUE(CFEqual(actual_ps_name, expected_ps_name));
+    CFRelease(actual_ps_name);
+  };
+  auto shape = [&](const std::u32string& text, bool rtl) {
+    const ShapeKey key(text.data(), text.size(), &style, rtl);
+    ShapeResult result(text.size(), rtl);
+    shaper.OnShapeText(key, &result);
+    return result;
+  };
+
+  const auto multi = shape(U"O\u030B\U0001F600ZO\u030B", false);
+  ASSERT_EQ(multi.CharCount(), 6u);
+  ASSERT_EQ(multi.GlyphCount(), 4u);
+  EXPECT_EQ(multi.CharToGlyph(0), multi.CharToGlyph(1));
+  EXPECT_EQ(multi.CharToGlyph(4), multi.CharToGlyph(5));
+  EXPECT_EQ(multi.Glyphs(multi.CharToGlyph(0)), composed_glyph);
+  EXPECT_EQ(multi.Glyphs(multi.CharToGlyph(4)), composed_glyph);
+  verify_target_font(multi.Font(multi.CharToGlyph(0)));
+  verify_target_font(multi.Font(multi.CharToGlyph(3)));
+  verify_target_font(multi.Font(multi.CharToGlyph(4)));
+  EXPECT_EQ(multi.GlyphToChar(0), 0u);
+  EXPECT_EQ(multi.GlyphToChar(1), 2u);
+  EXPECT_EQ(multi.GlyphToChar(2), 3u);
+  EXPECT_EQ(multi.GlyphToChar(3), 4u);
+
+  const auto mixed_uncovered = shape(U"X\u030BO\u030B", false);
+  ASSERT_EQ(mixed_uncovered.CharCount(), 4u);
+  EXPECT_EQ(mixed_uncovered.CharToGlyph(2), mixed_uncovered.CharToGlyph(3));
+  ASSERT_LT(mixed_uncovered.CharToGlyph(2), mixed_uncovered.GlyphCount());
+  EXPECT_EQ(mixed_uncovered.Glyphs(mixed_uncovered.CharToGlyph(2)),
+            composed_glyph);
+  verify_target_font(mixed_uncovered.Font(mixed_uncovered.CharToGlyph(2)));
+  EXPECT_EQ(mixed_uncovered.GlyphToChar(mixed_uncovered.CharToGlyph(2)), 2u);
+
+  const auto rtl = shape(U"\u05D0O\u030B", true);
+  ASSERT_EQ(rtl.CharCount(), 3u);
+  EXPECT_EQ(rtl.CharToGlyph(1), rtl.CharToGlyph(2));
+  ASSERT_LT(rtl.CharToGlyph(1), rtl.GlyphCount());
+  EXPECT_EQ(rtl.Glyphs(rtl.CharToGlyph(1)), composed_glyph);
+  verify_target_font(rtl.Font(rtl.CharToGlyph(1)));
+  EXPECT_EQ(rtl.GlyphToChar(rtl.CharToGlyph(1)), 1u);
+
+  CFRelease(expected_ps_name);
+  CFRelease(font);
+}
+
 TEST(ShaperCoreTextSelfRendering, BuildsInverseMapsForMixedDirectionText) {
   const std::u32string text = U"abc \u05D0\u05D1\u05D2 def";
   std::vector<uint8_t> bidi_levels(text.size());
