@@ -3,14 +3,13 @@
 // LICENSE file in the root directory of this source tree.
 #ifndef SRC_TEXTLAYOUT_STYLE_PARAGRAPH_STYLE_H_
 #define SRC_TEXTLAYOUT_STYLE_PARAGRAPH_STYLE_H_
-#include "src/textlayout/backend_resources.h"
-#include "src/textlayout/layout_definition.h"
-
 #include <memory>
 #include <string>
 #include <vector>
 
 #include "src/capi/textra_paragraph_style_internal.h"
+#include "src/textlayout/backend_resources.h"
+#include "src/textlayout/layout_definition.h"
 #include "src/textlayout/style/style.h"
 #include "src/textlayout/style_attributes.h"
 namespace ttoffice {
