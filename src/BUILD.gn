@@ -191,6 +191,7 @@ textlayout_public_headers = [
   "$prj_root/public/textra/textra_text_line.h",
   "$prj_root/public/textra/textra_types.h",
   "$prj_root/public/textra/textra_unicode.h",
+  "$prj_root/public/textra/textra_value.h",
 ]
 
 source_set("textlayout") {
