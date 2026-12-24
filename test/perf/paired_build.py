@@ -35,6 +35,15 @@ def shared_engine_dependencies(source):
                     for target in statement.targets) and
                 isinstance(statement.value, ast.Dict)):
             values = statement.value
+            # Both builds share the host's checker installation. Normalize only
+            # its revision, keeping the dependency source and setup comparable.
+            for key, value in zip(values.keys, values.values):
+                if (isinstance(key, ast.Constant) and key.value == 'tools_shared'
+                        and isinstance(value, ast.Dict)):
+                    for field, pin in zip(value.keys, value.values):
+                        if (isinstance(field, ast.Constant) and field.value == 'commit'
+                                and isinstance(pin, ast.Constant) and isinstance(pin.value, str)):
+                            pin.value = '<shared-checkers>'
             entries = [(key, value) for key, value in zip(values.keys, values.values)
                        if not (isinstance(key, ast.Constant) and isinstance(key.value, str)
                                and (key.value == 'third_party/skity' or

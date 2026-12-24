@@ -1,4 +1,8 @@
 #!/usr/bin/env python3
+# Copyright 2026 The Lynx Authors. All rights reserved.
+# Licensed under the Apache License Version 2.0 that can be found in the
+# LICENSE file in the root directory of this source tree.
+
 """Host adapter headers stay private; renderer SDKs stay outside core."""
 import re
 import unittest
@@ -207,9 +211,22 @@ class PlatformHeaderBoundaryTest(unittest.TestCase):
                                 *sdk_flags, "-"], input=source, text=True,
                                check=True, capture_output=True)
 
-    def test_pure_c_headers(self):
+    def test_public_headers(self):
         import subprocess
-        for path in (ROOT / "public/textra").glob("*.h"):
-            subprocess.run(["clang", "-std=c11", "-Werror", "-fsyntax-only", "-x", "c", "-I"+str(ROOT / "public"), str(path)], check=True, capture_output=True)
+
+        headers = sorted((ROOT / "public/textra").glob("*.h"))
+        self.assertTrue(headers)
+        for path in headers:
+            source = f"#include <textra/{path.name}>\n" * 2
+            for compiler, standard, language in (("clang", "c11", "c"),
+                                                  ("clang++", "c++17", "c++")):
+                with self.subTest(header=path.name, standard=standard):
+                    subprocess.run(
+                        [compiler, "-std=" + standard, "-Werror", "-fsyntax-only",
+                         "-x", language, "-I" + str(ROOT / "public"), "-"],
+                        input=source, text=True, check=True,
+                    )
+
+
 if __name__ == "__main__":
     unittest.main()

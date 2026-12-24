@@ -10,7 +10,7 @@ from paired_build import build_pair, verify_shared_dependencies
 
 
 class PairedBuildTest(unittest.TestCase):
-    def test_only_renderer_pins_may_differ(self):
+    def test_renderer_pins_may_differ(self):
         with tempfile.TemporaryDirectory() as temp:
             baseline, candidate = Path(temp)/'base', Path(temp)/'head'
             baseline.mkdir(); candidate.mkdir()
@@ -27,6 +27,25 @@ class PairedBuildTest(unittest.TestCase):
             (candidate/'.gn').write_text('different build configuration')
             with self.assertRaisesRegex(ValueError, '.gn'):
                 verify_shared_dependencies(baseline, candidate)
+
+    def test_shared_checker_revision_is_not_an_engine_input(self):
+        with tempfile.TemporaryDirectory() as temp:
+            baseline, candidate = Path(temp) / 'base', Path(temp) / 'head'
+            for root in (baseline, candidate):
+                root.mkdir()
+                (root / '.gn').write_text('same')
+            deps = {"tools_shared": {"commit": "old", "url": "tools"},
+                    "buildtools/llvm": {"url": "compiler"}}
+            (baseline / 'DEPS').write_text(f"deps = {deps!r}")
+            deps["tools_shared"]["commit"] = "new"
+            (candidate / 'DEPS').write_text(f"deps = {deps!r}")
+            verify_shared_dependencies(baseline, candidate)
+            for key in deps:
+                with self.subTest(key=key):
+                    changed = {**deps, key: {**deps[key], "url": "different"}}
+                    (candidate / 'DEPS').write_text(f"deps = {changed!r}")
+                    with self.assertRaisesRegex(ValueError, 'engine DEPS'):
+                        verify_shared_dependencies(baseline, candidate)
 
     def test_builds_overlap_and_split_the_job_budget(self):
         ready = threading.Barrier(2)

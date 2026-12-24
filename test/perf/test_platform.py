@@ -94,6 +94,34 @@ class PlatformTest(unittest.TestCase):
                     app_adapter.ios('device','package',dict(request_id='current'),1)
                 self.assertEqual(command.call_count, 2)
 
+    def test_transient_font_errors_use_pinned_contents_api(self):
+        revision = 'a' * 40
+        url = f'https://raw.githubusercontent.com/google/fonts/{revision}/a%20b.ttf'
+        response = mock.Mock()
+        response.read.return_value = b'font'
+        for code in (408, 429, 500, 502, 504):
+            error = urllib.error.HTTPError(url, code, 'temporary', {}, mock.Mock())
+            with self.subTest(code=code), mock.patch(
+                    'fetch_fonts.urllib.request.urlopen', side_effect=[error, response]) as request:
+                self.assertEqual(fetch_fonts._download(url, revision), b'font')
+                fallback = request.call_args[0][0]
+                self.assertEqual(fallback.full_url,
+                                 'https://api.github.com/repos/google/fonts/contents/'
+                                 f'a%20b.ttf?ref={revision}')
+                self.assertEqual(fallback.get_header('Accept'),
+                                 'application/vnd.github.raw+json')
+
+    def test_font_download_does_not_mask_missing_files_or_redirect_other_hosts(self):
+        revision = 'a' * 40
+        for host, code in [('raw.githubusercontent.com', 404), ('example.test', 503)]:
+            url = f'https://{host}/google/fonts/{revision}/font.ttf'
+            error = urllib.error.HTTPError(url, code, 'failed', {}, None)
+            with self.subTest(host=host), mock.patch(
+                    'fetch_fonts.urllib.request.urlopen', side_effect=error) as request:
+                with self.assertRaises(urllib.error.HTTPError):
+                    fetch_fonts._download(url, revision)
+                request.assert_called_once()
+
     def test_font_lock_validates_download_and_cache(self):
         with tempfile.TemporaryDirectory() as temp:
             root=Path(temp);manifest=root/'lock.json';data=b'font data';pin='a'*40

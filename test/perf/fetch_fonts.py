@@ -15,7 +15,7 @@ def _download(url, commit):
         return urllib.request.urlopen(url, timeout=120).read()
     except urllib.error.HTTPError as error:
         prefix = f'https://raw.githubusercontent.com/google/fonts/{commit}/'
-        if error.code not in (502, 503, 504) or not url.startswith(prefix):
+        if error.code not in (408, 429, 500, 502, 503, 504) or not url.startswith(prefix):
             raise
         error.close()
 

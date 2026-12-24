@@ -77,7 +77,9 @@ Release `-Oz`, system libc++ (matching the released Skity C++ ABI), and bundled 
 short-lived owned worktree; engine headers come from the matching checkout.
 Fetched dependencies are shared and all engine/toolchain `DEPS` inputs and `.gn`
 must match. Skity source entries are excluded because both engines explicitly
-use one host renderer SDK; other dependency changes fail the comparison.
+use one host renderer SDK. Both builds share the same checker installation, so
+only the literal `tools_shared.commit` pin may differ within that entry. Its
+source, setup and the engine toolchain pins must still match.
 
 One macOS job runs native CoreText and Skity/SkShaper serially using the same
 pair of benchmark executables. The benchmark is linked with Skity once per

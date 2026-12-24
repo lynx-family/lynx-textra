@@ -23,11 +23,10 @@ checker-config:
     ignore-dirs:
       - ".github/*"
       - "third_party/*"
-      - "tools/*"
-      - "test/*"
+      - "^test/"
       - "build/*"
       - "buildtools/*"
-      - "tools/*"
+      - "^tools/"
       - "tools_shared/*"
       - "src/textlayout/icu_substitute/linebreak/libunibreak"
       - "src/textlayout/icu_substitute/bidi/algorithm/test"
