@@ -667,7 +667,6 @@ source_set("capi") {
   sources = [
     "capi/textra_callback_adapters.cc",
     "capi/textra_callbacks.c",
-    "capi/textra_canvas_proxy.h",
     "capi/textra_common.cc",
     "capi/textra_drawer.cc",
     "capi/textra_enum_checks.h",
