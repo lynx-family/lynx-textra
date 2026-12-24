@@ -11,7 +11,7 @@ deps = {
     "tools_shared": {
         "type": "solution",
         "url": "https://github.com/lynx-family/tools-shared.git",
-        "commit": "18c1fbff9e74d90567dad87ae422be27d31be278",
+        "commit": "ff47fee7d41ee3e8e8561041b1ce2c8b50e923ea",
         'deps_file': 'dependencies/DEPS',
         "ignore_in_git": True,
     },
