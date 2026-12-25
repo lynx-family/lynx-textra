@@ -12,6 +12,8 @@ import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PointF;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
 import android.graphics.RadialGradient;
 import android.graphics.Rect;
 import android.graphics.Shader;
@@ -392,6 +394,7 @@ public class JavaCanvasHelper {
     p.setFakeBoldText(is_bold_);
     p.setTextSkewX((is_italic_ ? -0.25f : 0f) + text_skew_);
     boolean gradient = p.getShader() != null;
+    drawTextShadows(stream, char_count, x, y, p);
     p.setColor(gradient ? 0xffffffff : color_);
     if (!gradient && has_fill_color_ && has_stroke_color_ && stroke_color_ == color_) {
       p.setStyle(Paint.Style.FILL_AND_STROKE);
@@ -407,6 +410,44 @@ public class JavaCanvasHelper {
         p.setColor(stroke_color_);
         canvas_.drawText(text_, 0, char_count, x, y, p);
       }
+    }
+  }
+
+  private void drawTextShadows(BBufferInputStream stream, int length, float x, float y, Paint text) {
+    int count = stream.readInt();
+    if (count == 0) return;
+    // Use a separate paint so each shadow sees the original font and synthesis,
+    // and the foreground shader and alpha are applied exactly once.
+    Paint shadow = mPainter;
+    shadow.set(text);
+    shadow.setShader(null);
+    boolean fill = text.getShader() != null || (has_fill_color_ && (color_ >>> 24) != 0);
+    boolean stroke = has_stroke_color_ && (stroke_color_ >>> 24) != 0;
+    shadow.setStyle(!stroke ? Paint.Style.FILL
+                            : (fill ? Paint.Style.FILL_AND_STROKE : Paint.Style.STROKE));
+    for (int i = 0; i < count; ++i) {
+      int color = stream.readInt();
+      float dx = stream.readFloat();
+      float dy = stream.readFloat();
+      float blur = stream.readFloat();
+      int alpha = color >>> 24;
+      if (alpha == 0) continue;
+      if (blur > 0) {
+        shadow.setColorFilter(null);
+        shadow.setColor(0);
+        // On Android 11 and earlier, opaque shadows inherit the transparent paint's alpha.
+        if (Build.VERSION.SDK_INT <= 30 && alpha == 255) {
+          color = (color & 0x00ffffff) | (254 << 24);
+        }
+        shadow.setShadowLayer(blur, 0, 0, color);
+      } else {
+        // Zero radius disables the shadow layer. Tint the glyph mask so color
+        // emoji also use the requested shadow color.
+        shadow.clearShadowLayer();
+        shadow.setColor(0xff000000);
+        shadow.setColorFilter(new PorterDuffColorFilter(color, PorterDuff.Mode.SRC_IN));
+      }
+      canvas_.drawText(text_, 0, length, x + dx, y + dy, shadow);
     }
   }
 

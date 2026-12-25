@@ -175,6 +175,7 @@ inline void DrawText(State& state, const textra_font_t* font, const char* text,
   state.stream_.Write(x);
   state.stream_.Write(y);
   WritePaint(state, painter, font);
+  state.stream_.WriteInt32(0);  // DRAW_TEXT always includes a shadow count.
 }
 inline void DrawGlyphs(State& state, const textra_font_t* font,
                        uint32_t glyph_count, const uint16_t* glyphs,
@@ -196,6 +197,14 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
   state.stream_.Write(x[0] + ox);
   state.stream_.Write(oy);
   WritePaint(state, painter, font);
+  state.stream_.WriteInt32(painter->shadow_count);
+  for (uint32_t i = 0; i < painter->shadow_count; ++i) {
+    const auto& shadow = painter->shadows[i];
+    state.stream_.WriteInt32(shadow.argb);
+    state.stream_.WriteFloat(shadow.offset_x);
+    state.stream_.WriteFloat(shadow.offset_y);
+    state.stream_.WriteFloat(static_cast<float>(shadow.blur_radius));
+  }
 }
 
 inline void DrawImage(State& state, const char* src, float left, float top,
