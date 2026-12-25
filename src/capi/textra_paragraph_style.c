@@ -1,6 +1,7 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -825,3 +826,147 @@ textra_status_t TEXTRA_CALL textra_paragraph_style_get_punctuation_config(
 }
 
 #undef WRITE_PUNCTUATION
+
+static int IsKnownProperty(textra_paragraph_style_property_t id) {
+  return id == TEXTRA_PROPERTY_MAX_LINES || id == TEXTRA_PROPERTY_ELLIPSIS ||
+         id == TEXTRA_PROPERTY_ELLIPSIS_DELEGATE ||
+         (id >= TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT &&
+          id <= TEXTRA_PROPERTY_PUNCTUATION_COMPRESS) ||
+         (id >= TEXTRA_PROPERTY_LINE_HEIGHT_OVERRIDE &&
+          id <= TEXTRA_PROPERTY_ELLIPSIS_USES_DEFAULT_FOREGROUND) ||
+         (id >= TEXTRA_PROPERTY_START_INDENT_IN_CHARS &&
+          id <= TEXTRA_PROPERTY_HANGING_INDENT_IN_CHARS) ||
+         (id >= TEXTRA_PROPERTY_SPACING_BEFORE &&
+          id <= TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR);
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_set_property(
+    textra_paragraph_style_t* style,
+    textra_paragraph_style_property_t property_id, textra_value_t value) {
+  if (!style) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (value.type > TEXTRA_VALUE_INTPTR) return TEXTRA_STATUS_UNSUPPORTED;
+  if (value.size &&
+      (value.type <= TEXTRA_VALUE_DOUBLE || value.type == TEXTRA_VALUE_INTPTR))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+
+  if (!IsKnownProperty(property_id)) return TEXTRA_STATUS_UNSUPPORTED;
+  if (value.type == TEXTRA_VALUE_NULL &&
+      (property_id == TEXTRA_PROPERTY_ELLIPSIS ||
+       property_id == TEXTRA_PROPERTY_ELLIPSIS_DELEGATE)) {
+    property_id = TEXTRA_PROPERTY_ELLIPSIS_DELEGATE;
+    value = textra_value_intptr(0);
+  }
+  if (value.type != TEXTRA_PROPERTY_VALUE_TYPE(property_id))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+
+  // Check conversions here. Typed setters enforce property-specific rules.
+  float number = 0;
+  if (value.type == TEXTRA_VALUE_BOOL) {
+    if (value.data.boolean > 1) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  } else if (value.type == TEXTRA_VALUE_INT64) {
+    const int64_t n = value.data.integer;
+    if (property_id == TEXTRA_PROPERTY_MAX_LINES) {
+      if (n < 0 || n > UINT32_MAX) return TEXTRA_STATUS_OUT_OF_RANGE;
+    } else if (property_id >= TEXTRA_PROPERTY_START_INDENT_IN_CHARS &&
+               property_id <= TEXTRA_PROPERTY_HANGING_INDENT_IN_CHARS) {
+      if (n < INT32_MIN || n > INT32_MAX) return TEXTRA_STATUS_OUT_OF_RANGE;
+    } else if (n < 0 || n > UINT8_MAX) {
+      return TEXTRA_STATUS_UNSUPPORTED;
+    }
+  } else if (value.type == TEXTRA_VALUE_DOUBLE) {
+    const double n = value.data.number;
+    if (!isfinite(n)) return TEXTRA_STATUS_INVALID_ARGUMENT;
+    if (fabs(n) > FLT_MAX) return TEXTRA_STATUS_OUT_OF_RANGE;
+    number = (float)n;
+    if (number == 0 && n != 0) return TEXTRA_STATUS_OUT_OF_RANGE;
+  }
+
+  switch (property_id) {
+    case TEXTRA_PROPERTY_MAX_LINES:
+      return textra_paragraph_style_set_max_lines(style,
+                                                  (uint32_t)value.data.integer);
+    case TEXTRA_PROPERTY_ELLIPSIS:
+      return textra_paragraph_style_set_ellipsis(style, value.data.string,
+                                                 value.size);
+    case TEXTRA_PROPERTY_ELLIPSIS_DELEGATE:
+      return textra_paragraph_style_set_ellipsis_delegate(
+          style, (textra_run_delegate_t*)value.data.intptr);
+    case TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT:
+      return textra_paragraph_style_set_horizontal_alignment(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_VERTICAL_ALIGNMENT:
+      return textra_paragraph_style_set_vertical_alignment(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_DOMINANT_BASELINE:
+      return textra_paragraph_style_set_dominant_baseline(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_WRITE_DIRECTION:
+      return textra_paragraph_style_set_write_direction(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_TRIM:
+      return textra_paragraph_style_set_line_height_trim(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_INLINE_ALIGNMENT_MODE:
+      return textra_paragraph_style_set_inline_alignment_mode(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_OVERFLOW_WRAP:
+      return textra_paragraph_style_set_overflow_wrap(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_PUNCTUATION_COMPRESS:
+      return textra_paragraph_style_set_punctuation_compress(
+          style, (uint8_t)value.data.integer);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_OVERRIDE:
+      return textra_paragraph_style_set_line_height_override(
+          style, value.data.boolean);
+    case TEXTRA_PROPERTY_HALF_LEADING:
+      return textra_paragraph_style_set_half_leading(style, value.data.boolean);
+    case TEXTRA_PROPERTY_TEXT_BOUNDS_ENABLED:
+      return textra_paragraph_style_set_text_bounds_enabled(style,
+                                                            value.data.boolean);
+    case TEXTRA_PROPERTY_BREAK_AROUND_PUNCTUATION_ALLOWED:
+      return textra_paragraph_style_set_break_around_punctuation_allowed(
+          style, value.data.boolean);
+    case TEXTRA_PROPERTY_ELLIPSIS_USES_DEFAULT_FOREGROUND:
+      return textra_paragraph_style_set_ellipsis_uses_default_foreground(
+          style, value.data.boolean);
+    case TEXTRA_PROPERTY_START_INDENT_IN_CHARS:
+      return textra_paragraph_style_set_start_indent_in_chars(
+          style, (int32_t)value.data.integer);
+    case TEXTRA_PROPERTY_END_INDENT_IN_CHARS:
+      return textra_paragraph_style_set_end_indent_in_chars(
+          style, (int32_t)value.data.integer);
+    case TEXTRA_PROPERTY_FIRST_LINE_INDENT_IN_CHARS:
+      return textra_paragraph_style_set_first_line_indent_in_chars(
+          style, (int32_t)value.data.integer);
+    case TEXTRA_PROPERTY_HANGING_INDENT_IN_CHARS:
+      return textra_paragraph_style_set_hanging_indent_in_chars(
+          style, (int32_t)value.data.integer);
+    case TEXTRA_PROPERTY_SPACING_BEFORE:
+      return textra_paragraph_style_set_spacing_before(style, number);
+    case TEXTRA_PROPERTY_SPACING_AFTER:
+      return textra_paragraph_style_set_spacing_after(style, number);
+    case TEXTRA_PROPERTY_LINE_SPACE_BEFORE:
+      return textra_paragraph_style_set_line_space_before(style, number);
+    case TEXTRA_PROPERTY_LINE_SPACE_AFTER:
+      return textra_paragraph_style_set_line_space_after(style, number);
+    case TEXTRA_PROPERTY_START_INDENT:
+      return textra_paragraph_style_set_start_indent(style, number);
+    case TEXTRA_PROPERTY_END_INDENT:
+      return textra_paragraph_style_set_end_indent(style, number);
+    case TEXTRA_PROPERTY_FIRST_LINE_INDENT:
+      return textra_paragraph_style_set_first_line_indent(style, number);
+    case TEXTRA_PROPERTY_HANGING_INDENT:
+      return textra_paragraph_style_set_hanging_indent(style, number);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT:
+      return textra_paragraph_style_set_line_height_in_px_exact(style, number);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST:
+      return textra_paragraph_style_set_line_height_in_px_at_least(style,
+                                                                   number);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT:
+      return textra_paragraph_style_set_line_height_in_percent(style, number);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR:
+      return textra_paragraph_style_set_line_height_factor(style, number);
+    default:
+      return TEXTRA_STATUS_UNSUPPORTED;
+  }
+}

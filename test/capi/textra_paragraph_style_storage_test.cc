@@ -142,9 +142,24 @@ TEST(ParagraphStyleStorage, DelegateRetainedAcrossCAndCppCopies) {
             TEXTRA_STATUS_OK);
   {
     auto source = CreateStyle();
-    ASSERT_EQ(
-        textra_paragraph_style_set_ellipsis_delegate(source.get(), delegate),
-        TEXTRA_STATUS_OK);
+    const auto set_delegate = [&](textra_value_t value) {
+      return textra_paragraph_style_set_property(
+          source.get(), TEXTRA_PROPERTY_ELLIPSIS_DELEGATE, value);
+    };
+    const auto pointer =
+        textra_value_intptr(reinterpret_cast<intptr_t>(delegate));
+    ASSERT_EQ(set_delegate(pointer), TEXTRA_STATUS_OK);
+    ASSERT_EQ(set_delegate(textra_value_intptr(0)), TEXTRA_STATUS_OK);
+    EXPECT_EQ(source->ellipsis_delegate, nullptr);
+    const auto text_value = textra_value_string("...", 3);
+    ASSERT_EQ(textra_paragraph_style_set_property(
+                  source.get(), TEXTRA_PROPERTY_ELLIPSIS, text_value),
+              TEXTRA_STATUS_OK);
+    ASSERT_EQ(set_delegate(pointer), TEXTRA_STATUS_OK);
+    EXPECT_EQ(set_delegate(text_value), TEXTRA_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(set_delegate(textra_value_int64(0)),
+              TEXTRA_STATUS_INVALID_ARGUMENT);
+    EXPECT_EQ(source->ellipsis_delegate, delegate);
     const uint32_t* text = nullptr;
     uint32_t count = 99;
     EXPECT_EQ(
@@ -153,8 +168,11 @@ TEST(ParagraphStyleStorage, DelegateRetainedAcrossCAndCppCopies) {
     EXPECT_EQ(text, nullptr);
     EXPECT_EQ(count, 0u);
     textra_run_delegate_destroy(delegate);
+    EXPECT_EQ(destroyed, 0);
     tt::ParagraphStyle wrapper;
     wrapper.Assign(*source);
+    ASSERT_EQ(set_delegate(textra_value_null()), TEXTRA_STATUS_OK);
+    EXPECT_EQ(source->ellipsis_delegate, nullptr);
     source.reset();
     EXPECT_EQ(destroyed, 0);
     ASSERT_NE(wrapper.GetEllipsisDelegate(), nullptr);
@@ -409,5 +427,166 @@ TEST(ParagraphStyleStorage,
       TEXTRA_STATUS_OK);
   EXPECT_EQ(text, nullptr);
   EXPECT_EQ(count, 0u);
+}
+
+TEST(ParagraphStyleStorage, PropertyIdsMatchTypedGetters) {
+  auto style = CreateStyle();
+  const auto check = [&](auto id, auto make, auto getter, auto expected) {
+    SCOPED_TRACE(id);
+    const auto value = make(expected);
+    EXPECT_EQ(TEXTRA_PROPERTY_VALUE_TYPE(id), value.type);
+    ASSERT_EQ(textra_paragraph_style_set_property(style.get(), id, value),
+              TEXTRA_STATUS_OK);
+    decltype(expected) actual{};
+    ASSERT_EQ(getter(style.get(), &actual), TEXTRA_STATUS_OK);
+    EXPECT_EQ(actual, expected);
+  };
+  check(TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT, textra_value_int64,
+        textra_paragraph_style_get_horizontal_alignment,
+        TEXTRA_HORIZONTAL_ALIGNMENT_JUSTIFY);
+  check(TEXTRA_PROPERTY_VERTICAL_ALIGNMENT, textra_value_int64,
+        textra_paragraph_style_get_vertical_alignment,
+        TEXTRA_VERTICAL_ALIGNMENT_BOTTOM);
+  check(TEXTRA_PROPERTY_DOMINANT_BASELINE, textra_value_int64,
+        textra_paragraph_style_get_dominant_baseline,
+        TEXTRA_DOMINANT_BASELINE_MIDDLE);
+  check(TEXTRA_PROPERTY_WRITE_DIRECTION, textra_value_int64,
+        textra_paragraph_style_get_write_direction, TEXTRA_WRITE_DIRECTION_RTL);
+  check(TEXTRA_PROPERTY_LINE_HEIGHT_TRIM, textra_value_int64,
+        textra_paragraph_style_get_line_height_trim,
+        TEXTRA_LINE_HEIGHT_TRIM_BOTH);
+  check(TEXTRA_PROPERTY_INLINE_ALIGNMENT_MODE, textra_value_int64,
+        textra_paragraph_style_get_inline_alignment_mode,
+        TEXTRA_INLINE_ALIGNMENT_MODE_LINE_BOX);
+  check(TEXTRA_PROPERTY_OVERFLOW_WRAP, textra_value_int64,
+        textra_paragraph_style_get_overflow_wrap,
+        TEXTRA_OVERFLOW_WRAP_BREAK_WORD);
+  check(TEXTRA_PROPERTY_PUNCTUATION_COMPRESS, textra_value_int64,
+        textra_paragraph_style_get_punctuation_compress,
+        TEXTRA_PUNCTUATION_COMPRESS_ADJACENT);
+  check(TEXTRA_PROPERTY_LINE_HEIGHT_OVERRIDE, textra_value_bool,
+        textra_paragraph_style_get_line_height_override, TEXTRA_TRUE);
+  check(TEXTRA_PROPERTY_HALF_LEADING, textra_value_bool,
+        textra_paragraph_style_get_half_leading, TEXTRA_TRUE);
+  check(TEXTRA_PROPERTY_TEXT_BOUNDS_ENABLED, textra_value_bool,
+        textra_paragraph_style_get_text_bounds_enabled, TEXTRA_TRUE);
+  check(TEXTRA_PROPERTY_BREAK_AROUND_PUNCTUATION_ALLOWED, textra_value_bool,
+        textra_paragraph_style_get_break_around_punctuation_allowed,
+        TEXTRA_TRUE);
+  check(TEXTRA_PROPERTY_ELLIPSIS_USES_DEFAULT_FOREGROUND, textra_value_bool,
+        textra_paragraph_style_get_ellipsis_uses_default_foreground,
+        TEXTRA_TRUE);
+  check(TEXTRA_PROPERTY_START_INDENT_IN_CHARS, textra_value_int64,
+        textra_paragraph_style_get_start_indent_in_chars, -2);
+  check(TEXTRA_PROPERTY_END_INDENT_IN_CHARS, textra_value_int64,
+        textra_paragraph_style_get_end_indent_in_chars, 3);
+  check(TEXTRA_PROPERTY_FIRST_LINE_INDENT_IN_CHARS, textra_value_int64,
+        textra_paragraph_style_get_first_line_indent_in_chars, -4);
+  check(TEXTRA_PROPERTY_HANGING_INDENT_IN_CHARS, textra_value_int64,
+        textra_paragraph_style_get_hanging_indent_in_chars, 5);
+  check(TEXTRA_PROPERTY_SPACING_BEFORE, textra_value_double,
+        textra_paragraph_style_get_spacing_before, -2.f);
+  check(TEXTRA_PROPERTY_SPACING_AFTER, textra_value_double,
+        textra_paragraph_style_get_spacing_after, 4.f);
+  check(TEXTRA_PROPERTY_LINE_SPACE_BEFORE, textra_value_double,
+        textra_paragraph_style_get_line_space_before, 1.5f);
+  check(TEXTRA_PROPERTY_LINE_SPACE_AFTER, textra_value_double,
+        textra_paragraph_style_get_line_space_after, -3.f);
+  check(TEXTRA_PROPERTY_START_INDENT, textra_value_double,
+        textra_paragraph_style_get_start_indent, 8.f);
+  check(TEXTRA_PROPERTY_END_INDENT, textra_value_double,
+        textra_paragraph_style_get_end_indent, 9.f);
+  check(TEXTRA_PROPERTY_FIRST_LINE_INDENT, textra_value_double,
+        textra_paragraph_style_get_first_line_indent, 10.f);
+  check(TEXTRA_PROPERTY_HANGING_INDENT, textra_value_double,
+        textra_paragraph_style_get_hanging_indent, 11.f);
+  EXPECT_EQ(style->indent.start_chars, 0);
+  EXPECT_EQ(style->indent.end_chars, 0);
+  EXPECT_EQ(style->indent.first_line_chars, 0);
+  EXPECT_EQ(style->indent.hanging_chars, 0);
+}
+
+TEST(ParagraphStyleStorage, InvalidPropertiesDoNotNarrowOrMutate) {
+  auto style = CreateStyle();
+  const auto set = [&](auto id, textra_value_t value) {
+    return textra_paragraph_style_set_property(style.get(), id, value);
+  };
+  EXPECT_EQ(textra_paragraph_style_set_property(
+                nullptr, TEXTRA_PROPERTY_MAX_LINES, textra_value_int64(3)),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(set(0u, textra_value_int64(1)), TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_NUMBER(TEXTRA_PROPERTY_MAX_LINES),
+                textra_value_int64(1)),
+            TEXTRA_STATUS_UNSUPPORTED);
+  // Number 20 is reserved between the character indent and float properties.
+  EXPECT_EQ(
+      set(TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 20), textra_value_double(1)),
+      TEXTRA_STATUS_UNSUPPORTED);
+  // An unknown tag/number pair must not alias a valid setter.
+  EXPECT_EQ(set(TEXTRA_PROPERTY_ID(TEXTRA_VALUE_BOOL, 3),
+                textra_value_bool(TEXTRA_TRUE)),
+            TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 2), textra_value_null()),
+            TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(set(UINT32_MAX, textra_value_int64(1)), TEXTRA_STATUS_UNSUPPORTED);
+  auto invalid = textra_value_int64(3);
+  invalid.size = 1;
+  EXPECT_EQ(set(TEXTRA_PROPERTY_MAX_LINES, invalid),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  invalid.type = UINT32_MAX;
+  EXPECT_EQ(set(TEXTRA_PROPERTY_MAX_LINES, invalid), TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_HALF_LEADING, textra_value_bool(2)),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_HALF_LEADING, textra_value_int64(1)),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_MAX_LINES, textra_value_int64(INT64_MAX)),
+            TEXTRA_STATUS_OUT_OF_RANGE);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT, textra_value_int64(257)),
+            TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT, textra_value_int64(7)),
+            TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_START_INDENT, textra_value_double(8)),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_START_INDENT_IN_CHARS,
+                textra_value_int64(INT64_C(2147483648))),
+            TEXTRA_STATUS_OUT_OF_RANGE);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_START_INDENT,
+                textra_value_double(std::numeric_limits<double>::max())),
+            TEXTRA_STATUS_OUT_OF_RANGE);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_START_INDENT,
+                textra_value_double(std::numeric_limits<double>::min())),
+            TEXTRA_STATUS_OUT_OF_RANGE);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_START_INDENT,
+                textra_value_double(std::numeric_limits<double>::quiet_NaN())),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(style->indent.start, 8);
+  EXPECT_EQ(style->horizontal_alignment, TEXTRA_HORIZONTAL_ALIGNMENT_LEFT);
+  EXPECT_FALSE(style->half_leading);
+}
+
+TEST(ParagraphStyleStorage, LineHeightPropertiesPreserveIndependentUnits) {
+  auto style = CreateStyle();
+  const auto set = [&](auto id, textra_value_t value) {
+    return textra_paragraph_style_set_property(style.get(), id, value);
+  };
+  ASSERT_EQ(
+      set(TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT, textra_value_double(24)),
+      TEXTRA_STATUS_OK);
+  ASSERT_EQ(
+      set(TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT, textra_value_double(1.5)),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(style->spacing.line_rule, TEXTRA_LINE_HEIGHT_RULE_EXACT);
+  EXPECT_EQ(style->spacing.line_px, 24);
+  ASSERT_EQ(
+      set(TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST, textra_value_double(12)),
+      TEXTRA_STATUS_OK);
+  EXPECT_EQ(style->spacing.line_rule, TEXTRA_LINE_HEIGHT_RULE_AT_LEAST);
+  EXPECT_EQ(style->spacing.line_px, 12);
+  EXPECT_EQ(style->spacing.line_percent, 1.5);
+  ASSERT_EQ(set(TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR, textra_value_double(1.25)),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(style->spacing.line_rule, TEXTRA_LINE_HEIGHT_RULE_AUTO);
+  EXPECT_EQ(style->spacing.line_percent, 1.25);
+  EXPECT_EQ(style->spacing.line_px, 0);
 }
 }  // namespace
