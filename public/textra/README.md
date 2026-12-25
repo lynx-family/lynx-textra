@@ -236,14 +236,17 @@ must not reenter layout, mutate its inputs or save/restore positions.
 ## ABI and ownership
 
 All callback tables use `TEXTRA_ABI_VERSION`, packed as `(major << 16) | minor`.
-The complete unpublished API is fixed at **1.0** (`0x00010000`); there are no
-independent Canvas, Font, Typeface or FontManager protocol versions. Libraries expose
-that same version through `textra_get_abi_version_major/minor`.
-Only the current version is accepted. Optional capabilities are detected using
-complete fields within `struct_size` and non-null callbacks.
-Initializers copy complete known fields within `struct_size` and ignore unknown
-trailing fields. Callers supply the current table version and all required
-callbacks; the object adapters do not validate those inputs. Font-manager/typeface tables are copied and can be stack-local. Canvas tables
+The current ABI is **1.0**. The engine reports its version through
+`textra_get_abi_version_major/minor`. Set the table version using the caller's
+headers. A missing or zero version is invalid. A different major or a newer
+minor is unsupported. For example, a 1.1 engine accepts 1.0 callbacks, but a
+1.0 engine rejects 1.1 callbacks. This rule applies to callback tables only.
+New symbols still require a library that exports them.
+
+Within a major, append only optional fields beyond the previous published
+size. Supply all required callbacks. Only complete fields within `struct_size`
+are available. Missing optional callbacks use their documented defaults.
+Font-manager/typeface tables are copied and can be stack-local. Canvas tables
 are borrowed and must outlive every drawer. Individual canvas slots can be NULL
 (no-op). Sized glyph operations live in the Typeface table's nested
 `font_callbacks`. Its optional `em_height` defaults to font metrics. Providers

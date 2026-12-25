@@ -5,8 +5,26 @@
 """Fetch fixed Noto test fonts without depending on Windows language packs."""
 import hashlib
 import json
+import urllib.error
 import urllib.request
 from pathlib import Path
+
+
+def _download(url, commit):
+    try:
+        return urllib.request.urlopen(url, timeout=120).read()
+    except urllib.error.HTTPError as error:
+        prefix = f'https://raw.githubusercontent.com/google/fonts/{commit}/'
+        if error.code not in (502, 503, 504) or not url.startswith(prefix):
+            raise
+        error.close()
+
+    # The raw CDN can hit its connection limit on shared runners.
+    path = url[len(prefix):]
+    request = urllib.request.Request(
+        f'https://api.github.com/repos/google/fonts/contents/{path}?ref={commit}',
+        headers={'Accept': 'application/vnd.github.raw+json'})
+    return urllib.request.urlopen(request, timeout=120).read()
 
 
 def fetch(destination, manifest=None, *, group=None):
@@ -27,7 +45,7 @@ def fetch(destination, manifest=None, *, group=None):
         path = destination/name
         if path.exists() and hashlib.sha256(path.read_bytes()).hexdigest()==item['sha256']:
             fonts.append(path);continue
-        data = urllib.request.urlopen(item['url'],timeout=120).read()
+        data = _download(item['url'], lock['source_commit'])
         if hashlib.sha256(data).hexdigest()!=item['sha256']:
             raise ValueError('downloaded font checksum mismatch: '+name)
         temporary = destination/(name+'.tmp')

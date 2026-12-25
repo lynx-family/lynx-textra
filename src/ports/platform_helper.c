@@ -177,7 +177,8 @@ textra_native_canvas_callbacks_initialize(textra_canvas_t* canvas) {
 
 textra_canvas_t* CreatePlatformCanvasFromOptions(
     const textra_canvas_options_t* options, textra_font_manager_t* manager) {
-  if (!options || options->flags) return NULL;
+  if (!options || options->struct_size < sizeof(*options) || options->flags)
+    return NULL;
   textra_canvas_t record = *options;
   if (!record.backend) record.backend = GetDefaultRenderingBackend();
   if (record.callbacks && !IsCallbackBackend(record.backend) &&

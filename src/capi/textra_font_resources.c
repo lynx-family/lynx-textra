@@ -8,6 +8,7 @@
 
 #include "src/capi/textra_font_internal.h"
 #include "src/capi/textra_platform_internal.h"
+#include "src/capi/textra_struct_utils.h"
 
 struct textra_typeface_cache {
   float size;
@@ -18,19 +19,37 @@ struct textra_typeface_cache {
   struct textra_typeface_cache* next;
 };
 static uint64_t next_id = 0x40000000u;
-static void CopyCallbacks(void* out, size_t capacity, const void* input) {
-  uint32_t size;
-  memcpy(&size, input, sizeof(size));
-  size_t bytes = size < capacity ? size : capacity;
-  if (bytes > 8) bytes = 8 + (bytes - 8) / sizeof(void*) * sizeof(void*);
-  memcpy(out, input, bytes);
+
+// Both tables contain only function pointers after the size/version header.
+// Revisit the copy rule if either table or its nested font API changes.
+typedef void(TEXTRA_CALL* CallbackSlot)(void);
+enum { kCallbackHeaderSize = 2 * sizeof(uint32_t) };
+_Static_assert(offsetof(textra_backend_typeface_api_t, destroy) ==
+                       kCallbackHeaderSize &&
+                   sizeof(textra_backend_font_api_t) ==
+                       7 * sizeof(CallbackSlot) &&
+                   sizeof(textra_backend_typeface_api_t) ==
+                       kCallbackHeaderSize + 21 * sizeof(CallbackSlot),
+               "Unexpected typeface callback layout");
+_Static_assert(offsetof(textra_backend_font_manager_api_t, destroy) ==
+                       kCallbackHeaderSize &&
+                   sizeof(textra_backend_font_manager_api_t) ==
+                       kCallbackHeaderSize + 11 * sizeof(CallbackSlot),
+               "Unexpected font manager callback layout");
+
+// The header is validated and the destination is zero-initialized.
+static void CopyCallbacks(void* out, uint32_t capacity, const void* input) {
+  uint32_t size = StructSize(input);
+  if (size > capacity) size = capacity;
+  size -= (size - kCallbackHeaderSize) % sizeof(CallbackSlot);
+  memcpy(out, input, size);
+  memcpy(out, &capacity, sizeof(capacity));
 }
 
 textra_typeface_t* TEXTRA_CALL CreateTypefaceResource(
     const textra_backend_typeface_api_t* callbacks, void* userdata,
     void* native_font, uint32_t unique_id, textra_rendering_backend_t backend) {
-  if (!callbacks || !native_font || callbacks->struct_size < 8 ||
-      callbacks->version != TEXTRA_ABI_VERSION)
+  if (!native_font || ValidateCallbackTable(callbacks) != TEXTRA_STATUS_OK)
     return NULL;
   textra_typeface_t* face = calloc(1, sizeof(*face));
   if (!face) return NULL;
@@ -225,10 +244,8 @@ textra_font_manager_t* TEXTRA_CALL textra_font_manager_create_callback_resource(
     const textra_backend_font_manager_api_t* callbacks,
     const textra_backend_typeface_api_t* typeface_callbacks, void* userdata,
     void* native_manager, textra_rendering_backend_t backend) {
-  if (!callbacks || !typeface_callbacks || callbacks->struct_size < 8 ||
-      callbacks->version != TEXTRA_ABI_VERSION ||
-      typeface_callbacks->struct_size < 8 ||
-      typeface_callbacks->version != TEXTRA_ABI_VERSION)
+  if (ValidateCallbackTable(callbacks) != TEXTRA_STATUS_OK ||
+      ValidateCallbackTable(typeface_callbacks) != TEXTRA_STATUS_OK)
     return NULL;
   textra_font_manager_t* manager = calloc(1, sizeof(*manager));
   if (!manager) return NULL;

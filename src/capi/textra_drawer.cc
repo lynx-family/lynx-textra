@@ -81,9 +81,8 @@ textra_layout_drawer_create(const textra_layout_drawer_options_t* options,
       options, callbacks,
       static_cast<const textra_layout_drawer_callbacks_t*>(nullptr));
   if (table) {
-    if (!ValidStruct(table)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-    if (TEXTRA_READ(table, version, uint32_t{0}) != TEXTRA_ABI_VERSION)
-      return TEXTRA_STATUS_UNSUPPORTED;
+    const auto status = ValidateCallbackTable(table);
+    if (status != TEXTRA_STATUS_OK) return status;
     value->callbacks.struct_size = sizeof(value->callbacks);
     value->callbacks.version = TEXTRA_ABI_VERSION;
     value->callbacks.resolve_color = TEXTRA_READ(

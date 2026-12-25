@@ -8,6 +8,7 @@ import plistlib
 import runpy
 import tempfile
 import unittest
+import urllib.error
 from pathlib import Path
 from unittest import mock
 
@@ -109,6 +110,35 @@ class PlatformTest(unittest.TestCase):
                 paths[0].write_bytes(b'changed')
                 request.return_value.read.return_value=b'wrong download'
                 with self.assertRaises(ValueError):fetch_fonts.fetch(root/'fonts',manifest)
+
+    def test_font_cdn_failure_preserves_revision_and_checksum(self):
+        commit = 'a' * 40
+        url = f'https://raw.githubusercontent.com/google/fonts/{commit}/ofl/font.ttf'
+        data = b'font'
+        item = dict(name='font.ttf', url=url, sha256=hashlib.sha256(data).hexdigest())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            manifest = root / 'lock.json'
+            manifest.write_text(json.dumps(dict(schema=1, source_commit=commit, fonts=[item])))
+            for payload in (b'wrong', data):
+                error = urllib.error.HTTPError(url, 503, 'busy', {}, mock.Mock())
+                response = mock.Mock()
+                response.read.return_value = payload
+                with mock.patch('fetch_fonts.urllib.request.urlopen',
+                                side_effect=[error, response]) as request:
+                    if payload == data:
+                        paths = fetch_fonts.fetch(root, manifest)
+                        self.assertEqual(paths[0].read_bytes(), data)
+                    else:
+                        with self.assertRaisesRegex(ValueError, 'checksum mismatch'):
+                            fetch_fonts.fetch(root, manifest)
+                        self.assertFalse((root / 'font.ttf').exists())
+                    fallback = request.call_args.args[0]
+                    self.assertEqual(fallback.full_url,
+                                     'https://api.github.com/repos/google/fonts/contents/'
+                                     f'ofl/font.ttf?ref={commit}')
+                    self.assertEqual(fallback.get_header('Accept'),
+                                     'application/vnd.github.raw+json')
 
     def test_android_waits_for_response_and_preserves_remote_exit_code(self):
         response = dict(request_id='request')

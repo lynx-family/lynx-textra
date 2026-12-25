@@ -101,6 +101,31 @@ TEST(FontResources, PropertyAccessorsPreserveRetainedResources) {
   EXPECT_FLOAT_EQ(textra_font_get_scale_x(nullptr), 1);
 }
 
+TEST(FontResources, PartialCallbackSlotsAreNeverPublished) {
+  State state;
+  auto manager_api = ManagerCallbacks();
+  auto face_api = FaceCallbacks();
+  manager_api.struct_size =
+      offsetof(textra_backend_font_manager_api_t, destroy) +
+      sizeof(manager_api.destroy) - 1;
+  face_api.struct_size =
+      offsetof(textra_backend_typeface_api_t, font_callbacks) +
+      offsetof(textra_backend_font_api_t, get_metrics) +
+      sizeof(face_api.font_callbacks.get_metrics) - 1;
+  auto* manager = textra_font_manager_create_callback_resource(
+      &manager_api, &face_api, &state, &state, 0);
+  ASSERT_NE(manager, nullptr);
+  auto* face =
+      textra_font_manager_adopt_typeface(manager, &state, TEXTRA_STATUS_OK);
+  ASSERT_NE(face, nullptr);
+  EXPECT_EQ(face->callbacks.font_callbacks.get_metrics, nullptr);
+  EXPECT_EQ(face->callbacks.font_data, nullptr);
+  textra_typeface_unref(face);
+  textra_font_manager_destroy(manager);
+  EXPECT_EQ(state.face_destroys, 1);
+  EXPECT_EQ(state.manager_destroys, 0);
+}
+
 TEST(FontResources, MatchedFaceOwnsResourcesIndependentlyOfManager) {
   State state;
   auto api = FaceCallbacks();
@@ -854,8 +879,7 @@ textra_font_manager_t* MakeNativeCacheManager(
   typeface.equal = [](void* userdata, const void* first,
                       const void* second) -> textra_bool_t {
     ++static_cast<NativeCacheProvider*>(userdata)->equality_calls;
-    return *static_cast<const int*>(first) ==
-                   *static_cast<const int*>(second)
+    return *static_cast<const int*>(first) == *static_cast<const int*>(second)
                ? TEXTRA_TRUE
                : TEXTRA_FALSE;
   };
@@ -1140,8 +1164,10 @@ TEST(FontResources, NativeFontEvictionKeepsActiveResultReferenceAlive) {
   for (int i = 0; i < 40; ++i) {
     auto* font = textra_font_manager_get_font_from_native(manager, &i, 24);
     ASSERT_NE(font, nullptr);
-    if (i == 0) retained = font;
-    else textra_font_unref(font);
+    if (i == 0)
+      retained = font;
+    else
+      textra_font_unref(font);
   }
   EXPECT_GT(state.face_destroys, 0);
   textra_font_manager_destroy(manager);
@@ -1177,11 +1203,11 @@ TEST(FontResources, FailedNativeFontsAreNotCached) {
   NativeCacheProvider state;
   auto* manager = MakeNativeCacheManager(&state);
   ASSERT_NE(manager, nullptr);
-  manager->typeface_callbacks.create_font =
-      [](void*, void*, float, void** out) {
-        *out = nullptr;
-        return TEXTRA_STATUS_OUT_OF_MEMORY;
-      };
+  manager->typeface_callbacks.create_font = [](void*, void*, float,
+                                               void** out) {
+    *out = nullptr;
+    return TEXTRA_STATUS_OUT_OF_MEMORY;
+  };
   const int token = 7;
   EXPECT_EQ(textra_font_manager_get_font_from_native(manager, &token, 24),
             nullptr);

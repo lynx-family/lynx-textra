@@ -225,12 +225,15 @@ int main() {
     options.callbacks = &api;
     textra_font_descriptor_t* descriptor = nullptr;
     assert(textra_font_descriptor_create(&descriptor) == TEXTRA_STATUS_OK);
-    for (uint32_t invalid : {0u, 1u, 2u, TEXTRA_ABI_VERSION + 1}) {
+    api.version = 0;
+    assert(textra_font_descriptor_set_typeface(descriptor, &options) ==
+           TEXTRA_STATUS_INVALID_ARGUMENT);
+    for (uint32_t invalid : {1u, 2u, TEXTRA_ABI_VERSION + 1}) {
       api.version = invalid;
       assert(textra_font_descriptor_set_typeface(descriptor, &options) ==
              TEXTRA_STATUS_UNSUPPORTED);
     }
-    api.version = TEXTRA_ABI_VERSION;
+    api.version = 1u << 16;
     assert(textra_font_descriptor_set_typeface(descriptor, &options) ==
            TEXTRA_STATUS_OK);
     textra_font_descriptor_destroy(descriptor);
@@ -256,7 +259,8 @@ int main() {
   assert(p.destroyed == 5 && p.whole_reads == 1);
   api.version = TEXTRA_ABI_VERSION;
   api.supports_table_access = Supports;
-  auto* hb_lib = const_cast<tt::HarfbuzzLib*>(tt::HarfbuzzLib::GetHarfbuzzLib());
+  auto* hb_lib =
+      const_cast<tt::HarfbuzzLib*>(tt::HarfbuzzLib::GetHarfbuzzLib());
   assert(hb_lib);
   const auto create_for_tables = hb_lib->f_hb_face_create_for_tables;
   TestShaping(api, create_for_tables != nullptr);

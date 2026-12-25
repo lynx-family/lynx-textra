@@ -265,7 +265,7 @@ static void test_self_rendering_backend(void) {
     }
   }
   CHECK(textra_get_abi_version_major() == 1u);
-  CHECK(textra_get_abi_version_minor() == 0u);
+  CHECK(textra_get_abi_version_minor() == TEXTRA_ABI_VERSION_MINOR);
 }
 
 static void test_values(void) {
@@ -417,10 +417,71 @@ static textra_status_t reject_range(void* data, float* top, float height,
   textra_horizontal_range_t value = {end, start};
   return writer(writer_context, &value, 1);
 }
+// A 1.0 client supplies only the original required prefix of each table.
+static void test_callback_versions(void) {
+  const uint32_t v1 = 1u << 16;
+  textra_backend_canvas_api_t api = {0};
+  api.struct_size = offsetof(textra_backend_canvas_api_t, destroy);
+  api.version = v1;
+  textra_canvas_t canvas = {0};
+  canvas.struct_size = sizeof(canvas);
+  canvas.callbacks = &api;
+  textra_layout_drawer_callbacks_t draw = {0};
+  draw.struct_size = offsetof(textra_layout_drawer_callbacks_t, resolve_color);
+  draw.version = v1;
+  textra_layout_drawer_options_t options = {sizeof(options), &canvas, &draw,
+                                            NULL};
+  textra_layout_drawer_t* drawer = NULL;
+  OK(textra_layout_drawer_create(&options, &drawer));
+  textra_layout_drawer_destroy(drawer);
+  draw.version = TEXTRA_ABI_VERSION + 1;
+  CHECK(textra_layout_drawer_create(&options, &drawer) ==
+        TEXTRA_STATUS_UNSUPPORTED);
+  CHECK(!drawer);
+  draw.struct_size = sizeof(uint32_t);
+  CHECK(textra_layout_drawer_create(&options, &drawer) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+
+  textra_layout_page_callbacks_t page = {0};
+  page.struct_size = offsetof(textra_layout_page_callbacks_t, on_line);
+  page.version = v1;
+  textra_layout_region_options_t region_options = {0};
+  region_options.struct_size = sizeof(region_options);
+  region_options.callbacks = &page;
+  textra_layout_region_t* region = NULL;
+  OK(textra_layout_region_create(&region_options, &region));
+  textra_layout_region_destroy(region);
+  page.version = TEXTRA_ABI_VERSION + 1;
+  CHECK(textra_layout_region_create(&region_options, &region) ==
+        TEXTRA_STATUS_UNSUPPORTED);
+  CHECK(!region);
+  page.struct_size = sizeof(uint32_t);
+  CHECK(textra_layout_region_create(&region_options, &region) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+
+  textra_backend_font_manager_api_t manager = {0};
+  textra_backend_typeface_api_t face = {0};
+  manager.struct_size = offsetof(textra_backend_font_manager_api_t, destroy);
+  face.struct_size = offsetof(textra_backend_typeface_api_t, destroy);
+  manager.version = face.version = v1;
+  textra_font_manager_t* resource =
+      textra_font_manager_create_callback_resource(
+          &manager, &face, NULL, NULL, TEXTRA_RENDERING_BACKEND_SKITY);
+  CHECK(resource);
+  textra_font_manager_destroy(resource);
+  manager.version = TEXTRA_ABI_VERSION + 1;
+  CHECK(!textra_font_manager_create_callback_resource(
+      &manager, &face, NULL, NULL, TEXTRA_RENDERING_BACKEND_SKITY));
+  manager.version = v1;
+  face.version = TEXTRA_ABI_VERSION + 1;
+  CHECK(!textra_font_manager_create_callback_resource(
+      &manager, &face, NULL, NULL, TEXTRA_RENDERING_BACKEND_SKITY));
+}
+
 static void test_callbacks(void) {
   textra_run_callbacks_t callbacks = {0};
   callbacks.struct_size = sizeof(callbacks);
-  callbacks.version = TEXTRA_ABI_VERSION;
+  callbacks.version = 1u << 16;
   callbacks.measure = reject_measure;
   callbacks.destroy = destroy_callback;
   textra_run_delegate_t* delegate = (textra_run_delegate_t*)1;
@@ -1228,6 +1289,7 @@ int main(void) {
   test_font_features();
   test_bounded_utf8_input();
   test_enum_options();
+  test_callback_versions();
   test_callbacks();
   test_layout_position_arguments();
 #if defined(__APPLE__)

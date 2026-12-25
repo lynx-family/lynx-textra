@@ -13,7 +13,7 @@
  * discarding affected regions and continuation positions. draw is optional for
  * measurement-only content. If draw is absent, drawing visible delegate content
  * returns UNSUPPORTED. The library copies complete known callback fields, never
- * retains the table. version must be TEXTRA_ABI_VERSION. Missing optional
+ * retains the table. Use the caller's TEXTRA_ABI_VERSION. Missing optional
  * fields are NULL. On successful creation, userdata follows the common callback
  * ownership rules; destroy is called exactly once on final release if present.
  * Failure leaves it with the caller. Callbacks execute synchronously on the

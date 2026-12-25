@@ -8,7 +8,8 @@
 #include <textra/textra_font_manager.h>
 #include <textra/textra_typeface.h>
 
-/* Callback tables are size/version tagged and copied during construction.
+/* Callback tables are size/version tagged. Canvas borrows its table; other
+ * resources copy theirs during construction.
  * Each object carries its own callbacks and userdata; no backend registration
  * or global provider exists. Callback modules and borrowed userdata must remain
  * alive until every dependent object/cache has been released. Object ownership
