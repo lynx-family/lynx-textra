@@ -49,6 +49,9 @@
                 // [String] Allowed values: ["kLeft", "kCenter", "kRight", "kJustify", "kDistributed"]
                 // [Optional] Default: "kLeft"
                 "horizontal_alignment": "kLeft",
+                // [Number, 0 to 1] Maximum fraction of each line range's width that kJustify may fill.
+                // [Optional] Default: 1.0
+                "max_justify_ratio": 1.0,
                 // vertical_alignment
                 // [String] Allowed values: ["kTop", "kCenter", "kBottom"]
                 // [Optional] Default: "kTop"

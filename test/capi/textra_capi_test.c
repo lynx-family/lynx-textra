@@ -268,6 +268,93 @@ static void test_self_rendering_backend(void) {
   CHECK(textra_get_abi_version_minor() == TEXTRA_ABI_VERSION_MINOR);
 }
 
+static void test_property_values(void) {
+  _Static_assert(sizeof(textra_value_t) == 16, "Frozen value layout");
+  _Static_assert(offsetof(textra_value_t, data) == 8, "Frozen payload offset");
+  const textra_value_t zero = {0};
+  CHECK(zero.type == TEXTRA_VALUE_NULL && zero.size == 0);
+
+  const char text[] = {'a', '\0', 'b'};
+  const textra_value_t items[] = {
+      textra_value_null(),
+      textra_value_bool(TEXTRA_FALSE),
+      textra_value_int64(INT64_C(9007199254740993)),
+      textra_value_double(1.25),
+      textra_value_string(text, sizeof(text)),
+  };
+  const textra_value_entry_t entries[] = {
+      TEXTRA_VALUE_ENTRY("items", textra_value_array(items, 5)),
+      TEXTRA_VALUE_ENTRY("a\0b", textra_value_bool(TEXTRA_TRUE)),
+  };
+  const textra_value_t map = textra_value_map(entries, 2);
+  CHECK(map.type == TEXTRA_VALUE_MAP && map.size == 2);
+  CHECK(map.data.map == entries);
+  CHECK(entries[0].key_size == 5 && !memcmp(entries[0].key, "items", 5));
+  CHECK(entries[1].key_size == 3 && !memcmp(entries[1].key, text, 3));
+  CHECK(entries[1].value.type == TEXTRA_VALUE_BOOL &&
+        entries[1].value.data.boolean == TEXTRA_TRUE);
+
+  const textra_value_t array = map.data.map[0].value;
+  CHECK(array.type == TEXTRA_VALUE_ARRAY && array.size == 5);
+  CHECK(array.data.array == items);
+  CHECK(items[0].type == TEXTRA_VALUE_NULL && items[0].size == 0);
+  CHECK(items[1].type == TEXTRA_VALUE_BOOL &&
+        items[1].data.boolean == TEXTRA_FALSE);
+  CHECK(items[2].type == TEXTRA_VALUE_INT64 &&
+        items[2].data.integer == INT64_C(9007199254740993));
+  CHECK(items[3].type == TEXTRA_VALUE_DOUBLE && items[3].data.number == 1.25);
+  CHECK(items[4].type == TEXTRA_VALUE_STRING && items[4].size == sizeof(text));
+  CHECK(items[4].data.string == text);
+
+  int object = 42;
+  void* pointer = &object;
+  const textra_value_t opaque = textra_value_intptr((intptr_t)pointer);
+  CHECK(opaque.type == TEXTRA_VALUE_INTPTR && opaque.size == 0);
+  CHECK((void*)opaque.data.intptr == pointer);
+  CHECK(textra_value_intptr(0).type == TEXTRA_VALUE_INTPTR);
+
+  CHECK(textra_value_string(NULL, 0).type == TEXTRA_VALUE_STRING);
+  CHECK(textra_value_array(NULL, 0).type == TEXTRA_VALUE_ARRAY);
+  CHECK(textra_value_map(NULL, 0).type == TEXTRA_VALUE_MAP);
+}
+
+static void test_paragraph_style_properties(void) {
+  textra_paragraph_style_t* style = NULL;
+  OK(textra_paragraph_style_create(&style));
+  OK(textra_paragraph_style_set_property(style, TEXTRA_PROPERTY_MAX_LINES,
+                                         textra_value_int64(3)));
+  CHECK(textra_paragraph_style_set_property(style, TEXTRA_PROPERTY_MAX_LINES,
+                                            textra_value_double(1)) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_paragraph_style_set_property(style, TEXTRA_PROPERTY_MAX_LINES,
+                                            textra_value_intptr(1)) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_paragraph_style_set_property(style, TEXTRA_PROPERTY_MAX_LINES,
+                                            textra_value_int64(-1)) ==
+        TEXTRA_STATUS_OUT_OF_RANGE);
+  uint32_t lines = 0;
+  OK(textra_paragraph_style_get_max_lines(style, &lines));
+  CHECK(lines == 3);
+
+  char text[] = {'a', '\0', 'b'};
+  OK(textra_paragraph_style_set_property(
+      style, TEXTRA_PROPERTY_ELLIPSIS,
+      textra_value_string(text, sizeof(text))));
+  text[0] = 'x';
+  CHECK(textra_paragraph_style_set_property(style, TEXTRA_PROPERTY_ELLIPSIS,
+                                            textra_value_string("\xff", 1)) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  char copy[3];
+  uint32_t size = 0;
+  OK(textra_paragraph_style_copy_ellipsis(style, copy, sizeof(copy), &size));
+  CHECK(size == 3 && !memcmp(copy, "a\0b", 3));
+  OK(textra_paragraph_style_set_property(style, TEXTRA_PROPERTY_ELLIPSIS,
+                                         textra_value_null()));
+  OK(textra_paragraph_style_copy_ellipsis(style, NULL, 0, &size));
+  CHECK(size == 0);
+  textra_paragraph_style_destroy(style);
+}
+
 static void test_values(void) {
   textra_style_t* style = NULL;
   textra_style_t* copy = NULL;
@@ -362,6 +449,13 @@ static void test_values(void) {
 
   textra_paragraph_style_t* paragraph_style = NULL;
   OK(textra_paragraph_style_create(&paragraph_style));
+  OK(textra_paragraph_style_get_max_justify_ratio(paragraph_style, &number));
+  CHECK(number == 1.f);
+  OK(textra_paragraph_style_set_max_justify_ratio(paragraph_style, 0.25f));
+  CHECK(textra_paragraph_style_set_max_justify_ratio(paragraph_style, 1.5f) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  OK(textra_paragraph_style_get_max_justify_ratio(paragraph_style, &number));
+  CHECK(number == 0.25f);
   const char ellipsis[] = "\xe2\x80\xa6\xf0\x9f\x98\x80";
   OK(textra_paragraph_style_set_ellipsis(paragraph_style, ellipsis, 7));
   char copied_ellipsis[7];
@@ -1285,6 +1379,8 @@ int main(void) {
 #if defined(__APPLE__)
 
 #endif
+  test_property_values();
+  test_paragraph_style_properties();
   test_values();
   test_font_features();
   test_bounded_utf8_input();

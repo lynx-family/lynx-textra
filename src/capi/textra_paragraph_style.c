@@ -1,6 +1,7 @@
 // Copyright 2026 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
+#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdlib.h>
@@ -28,6 +29,7 @@ textra_paragraph_style_create(textra_paragraph_style_t** out_style) {
     return status;
   }
   style->horizontal_alignment = TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
+  style->max_justify_ratio = 1.f;
   style->vertical_alignment = TEXTRA_VERTICAL_ALIGNMENT_CENTER;
   style->dominant_baseline = TEXTRA_DOMINANT_BASELINE_ALPHABETIC;
   style->write_direction = TEXTRA_WRITE_DIRECTION_AUTO;
@@ -60,6 +62,21 @@ textra_status_t TEXTRA_CALL textra_paragraph_style_get_horizontal_alignment(
     textra_horizontal_alignment_t* out_value) {
   if (!style || !out_value) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out_value = style->horizontal_alignment;
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_set_max_justify_ratio(
+    textra_paragraph_style_t* style, float value) {
+  if (!style || !isfinite(value) || value < 0.f || value > 1.f)
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  style->max_justify_ratio = value;
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_get_max_justify_ratio(
+    const textra_paragraph_style_t* style, float* out_value) {
+  if (!style || !out_value) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  *out_value = style->max_justify_ratio;
   return TEXTRA_STATUS_OK;
 }
 
@@ -825,3 +842,129 @@ textra_status_t TEXTRA_CALL textra_paragraph_style_get_punctuation_config(
 }
 
 #undef WRITE_PUNCTUATION
+
+static textra_status_t ReadEnum(textra_value_t value, uint8_t* out) {
+  if (value.type != TEXTRA_VALUE_INT64) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (value.data.integer < 0 || value.data.integer > UINT8_MAX)
+    return TEXTRA_STATUS_UNSUPPORTED;
+  *out = (uint8_t)value.data.integer;
+  return TEXTRA_STATUS_OK;
+}
+
+static textra_status_t ReadUint32(textra_value_t value, uint32_t* out) {
+  if (value.type != TEXTRA_VALUE_INT64) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (value.data.integer < 0 || value.data.integer > UINT32_MAX)
+    return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out = (uint32_t)value.data.integer;
+  return TEXTRA_STATUS_OK;
+}
+
+static textra_status_t ReadInt32(textra_value_t value, int32_t* out) {
+  if (value.type != TEXTRA_VALUE_INT64) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (value.data.integer < INT32_MIN || value.data.integer > INT32_MAX)
+    return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out = (int32_t)value.data.integer;
+  return TEXTRA_STATUS_OK;
+}
+
+static textra_status_t ReadBool(textra_value_t value, textra_bool_t* out) {
+  if (value.type != TEXTRA_VALUE_BOOL) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  *out = value.data.boolean;
+  return TEXTRA_STATUS_OK;
+}
+
+static textra_status_t ReadFloat(textra_value_t value, float* out) {
+  if (value.type != TEXTRA_VALUE_DOUBLE || !isfinite(value.data.number))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (fabs(value.data.number) > FLT_MAX) return TEXTRA_STATUS_OUT_OF_RANGE;
+  *out = (float)value.data.number;
+  if (*out == 0 && value.data.number != 0) return TEXTRA_STATUS_OUT_OF_RANGE;
+  return TEXTRA_STATUS_OK;
+}
+
+static textra_status_t ReadJustifyRatio(textra_value_t value, float* out) {
+  // A double just above 1 may round to 1 when converted to float.
+  textra_status_t status = ReadFloat(value, out);
+  if (status) return status;
+  if (value.data.number > 1) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  return TEXTRA_STATUS_OK;
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_set_property(
+    textra_paragraph_style_t* style,
+    textra_paragraph_style_property_t property_id, textra_value_t value) {
+  if (!style) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  if (value.type > TEXTRA_VALUE_INTPTR) return TEXTRA_STATUS_UNSUPPORTED;
+  if (value.size &&
+      (value.type <= TEXTRA_VALUE_DOUBLE || value.type == TEXTRA_VALUE_INTPTR))
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+
+#define SCALAR_PROPERTY(id, name, type, read)                   \
+  case TEXTRA_PROPERTY_##id: {                                  \
+    type converted;                                             \
+    textra_status_t status = read(value, &converted);           \
+    if (status) return status;                                  \
+    return textra_paragraph_style_set_##name(style, converted); \
+  }
+  switch (property_id) {
+    SCALAR_PROPERTY(MAX_LINES, max_lines, uint32_t, ReadUint32)
+    SCALAR_PROPERTY(HORIZONTAL_ALIGNMENT, horizontal_alignment, uint8_t,
+                    ReadEnum)
+    SCALAR_PROPERTY(VERTICAL_ALIGNMENT, vertical_alignment, uint8_t, ReadEnum)
+    SCALAR_PROPERTY(DOMINANT_BASELINE, dominant_baseline, uint8_t, ReadEnum)
+    SCALAR_PROPERTY(WRITE_DIRECTION, write_direction, uint8_t, ReadEnum)
+    SCALAR_PROPERTY(LINE_HEIGHT_TRIM, line_height_trim, uint8_t, ReadEnum)
+    SCALAR_PROPERTY(INLINE_ALIGNMENT_MODE, inline_alignment_mode, uint8_t,
+                    ReadEnum)
+    SCALAR_PROPERTY(OVERFLOW_WRAP, overflow_wrap, uint8_t, ReadEnum)
+    SCALAR_PROPERTY(PUNCTUATION_COMPRESS, punctuation_compress, uint8_t,
+                    ReadEnum)
+    SCALAR_PROPERTY(LINE_HEIGHT_OVERRIDE, line_height_override, textra_bool_t,
+                    ReadBool)
+    SCALAR_PROPERTY(HALF_LEADING, half_leading, textra_bool_t, ReadBool)
+    SCALAR_PROPERTY(TEXT_BOUNDS_ENABLED, text_bounds_enabled, textra_bool_t,
+                    ReadBool)
+    SCALAR_PROPERTY(BREAK_AROUND_PUNCTUATION_ALLOWED,
+                    break_around_punctuation_allowed, textra_bool_t, ReadBool)
+    SCALAR_PROPERTY(ELLIPSIS_USES_DEFAULT_FOREGROUND,
+                    ellipsis_uses_default_foreground, textra_bool_t, ReadBool)
+    SCALAR_PROPERTY(START_INDENT_IN_CHARS, start_indent_in_chars, int32_t,
+                    ReadInt32)
+    SCALAR_PROPERTY(END_INDENT_IN_CHARS, end_indent_in_chars, int32_t,
+                    ReadInt32)
+    SCALAR_PROPERTY(FIRST_LINE_INDENT_IN_CHARS, first_line_indent_in_chars,
+                    int32_t, ReadInt32)
+    SCALAR_PROPERTY(HANGING_INDENT_IN_CHARS, hanging_indent_in_chars, int32_t,
+                    ReadInt32)
+    SCALAR_PROPERTY(MAX_JUSTIFY_RATIO, max_justify_ratio, float,
+                    ReadJustifyRatio)
+    SCALAR_PROPERTY(SPACING_BEFORE, spacing_before, float, ReadFloat)
+    SCALAR_PROPERTY(SPACING_AFTER, spacing_after, float, ReadFloat)
+    SCALAR_PROPERTY(LINE_SPACE_BEFORE, line_space_before, float, ReadFloat)
+    SCALAR_PROPERTY(LINE_SPACE_AFTER, line_space_after, float, ReadFloat)
+    SCALAR_PROPERTY(START_INDENT, start_indent, float, ReadFloat)
+    SCALAR_PROPERTY(END_INDENT, end_indent, float, ReadFloat)
+    SCALAR_PROPERTY(FIRST_LINE_INDENT, first_line_indent, float, ReadFloat)
+    SCALAR_PROPERTY(HANGING_INDENT, hanging_indent, float, ReadFloat)
+    SCALAR_PROPERTY(LINE_HEIGHT_IN_PX_EXACT, line_height_in_px_exact, float,
+                    ReadFloat)
+    SCALAR_PROPERTY(LINE_HEIGHT_IN_PX_AT_LEAST, line_height_in_px_at_least,
+                    float, ReadFloat)
+    SCALAR_PROPERTY(LINE_HEIGHT_IN_PERCENT, line_height_in_percent, float,
+                    ReadFloat)
+    SCALAR_PROPERTY(LINE_HEIGHT_FACTOR, line_height_factor, float, ReadFloat)
+#undef SCALAR_PROPERTY
+    case TEXTRA_PROPERTY_ELLIPSIS:
+      if (value.type == TEXTRA_VALUE_NULL)
+        return textra_paragraph_style_set_ellipsis_delegate(style, NULL);
+      if (value.type == TEXTRA_VALUE_INTPTR)
+        return textra_paragraph_style_set_ellipsis_delegate(
+            style, (textra_run_delegate_t*)value.data.intptr);
+      if (value.type != TEXTRA_VALUE_STRING)
+        return TEXTRA_STATUS_INVALID_ARGUMENT;
+      return textra_paragraph_style_set_ellipsis(style, value.data.string,
+                                                 value.size);
+    default:
+      return TEXTRA_STATUS_UNSUPPORTED;
+  }
+}

@@ -6,6 +6,7 @@
 #define PUBLIC_TEXTRA_TEXTRA_PARAGRAPH_STYLE_H_
 
 #include <textra/textra_style.h>
+#include <textra/textra_value.h>
 
 /* Paragraph style setters copy their inputs. Getters producing style handles
  * return independent copies. Spacing/indents use layout units unless explicitly
@@ -24,7 +25,85 @@ typedef struct textra_punctuation_compress_config {
   float adjacent_ratio;
 } textra_punctuation_compress_config_t;
 
+/* Stable paragraph style property IDs, grouped by accepted value type. */
+typedef uint32_t textra_paragraph_style_property_t;
+
+/* INT64, in the uint32_t range. */
+#define TEXTRA_PROPERTY_MAX_LINES ((textra_paragraph_style_property_t)1)
+
+/* STRING for copied text or INTPTR for a live textra_run_delegate_t*.
+ * The style retains the delegate. textra_value_null() or textra_value_intptr(0)
+ * clears either form of ellipsis. */
+#define TEXTRA_PROPERTY_ELLIPSIS ((textra_paragraph_style_property_t)2)
+
+/* INT64, using the corresponding typed setter's enum or flags. */
+#define TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT \
+  ((textra_paragraph_style_property_t)3)
+#define TEXTRA_PROPERTY_VERTICAL_ALIGNMENT \
+  ((textra_paragraph_style_property_t)4)
+#define TEXTRA_PROPERTY_DOMINANT_BASELINE ((textra_paragraph_style_property_t)5)
+#define TEXTRA_PROPERTY_WRITE_DIRECTION ((textra_paragraph_style_property_t)6)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_TRIM ((textra_paragraph_style_property_t)7)
+#define TEXTRA_PROPERTY_INLINE_ALIGNMENT_MODE \
+  ((textra_paragraph_style_property_t)8)
+#define TEXTRA_PROPERTY_OVERFLOW_WRAP ((textra_paragraph_style_property_t)9)
+#define TEXTRA_PROPERTY_PUNCTUATION_COMPRESS \
+  ((textra_paragraph_style_property_t)10)
+
+/* BOOL. */
+#define TEXTRA_PROPERTY_LINE_HEIGHT_OVERRIDE \
+  ((textra_paragraph_style_property_t)11)
+#define TEXTRA_PROPERTY_HALF_LEADING ((textra_paragraph_style_property_t)12)
+#define TEXTRA_PROPERTY_TEXT_BOUNDS_ENABLED \
+  ((textra_paragraph_style_property_t)13)
+#define TEXTRA_PROPERTY_BREAK_AROUND_PUNCTUATION_ALLOWED \
+  ((textra_paragraph_style_property_t)14)
+#define TEXTRA_PROPERTY_ELLIPSIS_USES_DEFAULT_FOREGROUND \
+  ((textra_paragraph_style_property_t)15)
+
+/* INT64, in the int32_t range. */
+#define TEXTRA_PROPERTY_START_INDENT_IN_CHARS \
+  ((textra_paragraph_style_property_t)16)
+#define TEXTRA_PROPERTY_END_INDENT_IN_CHARS \
+  ((textra_paragraph_style_property_t)17)
+#define TEXTRA_PROPERTY_FIRST_LINE_INDENT_IN_CHARS \
+  ((textra_paragraph_style_property_t)18)
+#define TEXTRA_PROPERTY_HANGING_INDENT_IN_CHARS \
+  ((textra_paragraph_style_property_t)19)
+
+/* DOUBLE, converted to float for the corresponding typed setter. */
+#define TEXTRA_PROPERTY_MAX_JUSTIFY_RATIO \
+  ((textra_paragraph_style_property_t)20)
+#define TEXTRA_PROPERTY_SPACING_BEFORE ((textra_paragraph_style_property_t)21)
+#define TEXTRA_PROPERTY_SPACING_AFTER ((textra_paragraph_style_property_t)22)
+#define TEXTRA_PROPERTY_LINE_SPACE_BEFORE \
+  ((textra_paragraph_style_property_t)23)
+#define TEXTRA_PROPERTY_LINE_SPACE_AFTER ((textra_paragraph_style_property_t)24)
+#define TEXTRA_PROPERTY_START_INDENT ((textra_paragraph_style_property_t)25)
+#define TEXTRA_PROPERTY_END_INDENT ((textra_paragraph_style_property_t)26)
+#define TEXTRA_PROPERTY_FIRST_LINE_INDENT \
+  ((textra_paragraph_style_property_t)27)
+#define TEXTRA_PROPERTY_HANGING_INDENT ((textra_paragraph_style_property_t)28)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT \
+  ((textra_paragraph_style_property_t)29)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST \
+  ((textra_paragraph_style_property_t)30)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT \
+  ((textra_paragraph_style_property_t)31)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR \
+  ((textra_paragraph_style_property_t)32)
+
 TEXTRA_EXTERN_C_BEGIN
+
+/* Set one property using the same semantics as its typed setter. All input
+ * storage is borrowed for this call. Errors leave the style unchanged.
+ * Unknown IDs and enum values return UNSUPPORTED. Wrong types and malformed
+ * inputs return INVALID_ARGUMENT. Numeric overflow returns OUT_OF_RANGE.
+ * Use the typed setters for default style, combined height/rule values and
+ * per-codepoint punctuation configurations. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_style_set_property(
+    textra_paragraph_style_t* style,
+    textra_paragraph_style_property_t property_id, textra_value_t value);
 
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_style_create(textra_paragraph_style_t** out_style);
@@ -46,6 +125,16 @@ TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_style_get_horizontal_alignment(
     const textra_paragraph_style_t* paragraph_style,
     textra_horizontal_alignment_t* out_value);
+
+/* Maximum fraction of each line range's width that JUSTIFY may fill, in [0, 1].
+ * Ranges above this threshold use start alignment and natural spacing.
+ * Default 1. Available since ABI 1.0. */
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_paragraph_style_set_max_justify_ratio(
+    textra_paragraph_style_t* paragraph_style, float value);
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_paragraph_style_get_max_justify_ratio(
+    const textra_paragraph_style_t* paragraph_style, float* out_value);
 
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_style_set_vertical_alignment(
