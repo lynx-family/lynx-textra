@@ -912,7 +912,9 @@ static void test_visible_draw_resources(void) {
   // An inactive ellipsis is not a visible drawing requirement.
   textra_paragraph_style_t* style = NULL;
   OK(textra_paragraph_style_create(&style));
-  OK(textra_paragraph_style_set_ellipsis_delegate(style, object));
+  OK(textra_paragraph_style_set_property(
+      style, TEXTRA_PROPERTY_ELLIPSIS_DELEGATE,
+      textra_value_intptr((intptr_t)object)));
   textra_paragraph_t* short_p = paragraph(style);
   OK(textra_paragraph_add_text_run(short_p, NULL, "Text", 4));
   callbacks.draw = draw_object;

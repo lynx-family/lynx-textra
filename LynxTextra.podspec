@@ -45,7 +45,8 @@ Pod::Spec.new do |s|
                                 "public/textra/textra_text_line.h",
                                 "public/textra/textra_typeface.h",
                                 "public/textra/textra_types.h",
-                                "public/textra/textra_unicode.h"
+                                "public/textra/textra_unicode.h",
+                                "public/textra/textra_value.h"
 
     sp.private_header_files   = "public/textra/platform/*.{h,hpp}",
                                 "public/textra/platform/skia/*.{h,hpp}",
@@ -107,6 +108,7 @@ Pod::Spec.new do |s|
                                 "public/textra/textra_typeface.h",
                                 "public/textra/textra_types.h",
                                 "public/textra/textra_unicode.h",
+                                "public/textra/textra_value.h",
                                 "src/capi/font_manager_cache.cc",
                                 "src/capi/font_manager_cache.h",
                                 "src/capi/font_manager_cache_internal.h",
