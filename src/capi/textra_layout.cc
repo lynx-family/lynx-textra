@@ -229,9 +229,12 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
           TEXTRA_READ(input, userdata, decltype(config.userdata){});
     }
     auto manager = ttoffice::tttext::AdoptFontManager(nullptr);
-    if (config.manager_callbacks) {
+    if (config.manager_callbacks || config.typeface_callbacks) {
       if (!IsCallbackBackend(backend)) return TEXTRA_STATUS_BACKEND_MISMATCH;
-      if (!config.typeface_callbacks) return TEXTRA_STATUS_INVALID_ARGUMENT;
+      auto status = ValidateCallbackTable(config.manager_callbacks);
+      if (status != TEXTRA_STATUS_OK) return status;
+      status = ValidateCallbackTable(config.typeface_callbacks);
+      if (status != TEXTRA_STATUS_OK) return status;
       manager = ttoffice::tttext::AdoptFontManager(
           textra_font_manager_create_callback_resource(
               (config).manager_callbacks, (config).typeface_callbacks,
@@ -317,9 +320,8 @@ textra_layout_region_create(const textra_layout_region_options_t* options,
       TEXTRA_READ(options, callbacks,
                   static_cast<const textra_layout_page_callbacks_t*>(nullptr));
   if (table) {
-    if (!ValidStruct(table)) return TEXTRA_STATUS_INVALID_ARGUMENT;
-    if (TEXTRA_READ(table, version, uint32_t{0}) != TEXTRA_ABI_VERSION)
-      return TEXTRA_STATUS_UNSUPPORTED;
+    const auto status = ValidateCallbackTable(table);
+    if (status != TEXTRA_STATUS_OK) return status;
     result->callbacks.struct_size = sizeof(result->callbacks);
     result->callbacks.version = TEXTRA_ABI_VERSION;
     result->callbacks.on_line =

@@ -3,21 +3,13 @@
 #include <textra/textra_paint.h>
 
 #include "src/capi/textra_canvas_internal.h"
-
-textra_status_t ValidateCanvasCallbacks(
-    const textra_backend_canvas_api_t* callbacks) {
-  if (!callbacks || callbacks->struct_size < 2 * sizeof(uint32_t))
-    return TEXTRA_STATUS_INVALID_ARGUMENT;
-  if (callbacks->version != TEXTRA_ABI_VERSION)
-    return TEXTRA_STATUS_UNSUPPORTED;
-  return TEXTRA_STATUS_OK;
-}
+#include "src/capi/textra_struct_utils.h"
 
 textra_status_t ValidateCanvas(const textra_canvas_t* canvas) {
   if (!canvas || canvas->struct_size < sizeof(*canvas))
     return TEXTRA_STATUS_INVALID_ARGUMENT;
   if (canvas->flags) return TEXTRA_STATUS_UNSUPPORTED;
-  return ValidateCanvasCallbacks(canvas->callbacks);
+  return ValidateCallbackTable(canvas->callbacks);
 }
 
 textra_status_t TEXTRA_CALL textra_canvas_create_paint(textra_canvas_t* canvas,

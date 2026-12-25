@@ -63,20 +63,26 @@ TEST(CanvasCallbacks, RejectsMissingOrUnsupportedCallbacks) {
   auto callbacks = MakeCallbacks();
   auto canvas = MakeCanvas(&state, &callbacks);
   EXPECT_EQ(ValidateCanvas(&canvas), TEXTRA_STATUS_OK);
+  callbacks.struct_size = 7;
+  EXPECT_EQ(ValidateCanvas(&canvas), TEXTRA_STATUS_INVALID_ARGUMENT);
+  callbacks.struct_size = sizeof(callbacks);
   callbacks.version = 0;
-  EXPECT_EQ(ValidateCanvas(&canvas), TEXTRA_STATUS_UNSUPPORTED);
+  EXPECT_EQ(ValidateCanvas(&canvas), TEXTRA_STATUS_INVALID_ARGUMENT);
   canvas.callbacks = nullptr;
   EXPECT_EQ(ValidateCanvas(&canvas), TEXTRA_STATUS_INVALID_ARGUMENT);
 }
 
-TEST(CanvasCallbacks, AllTablesUseTheSingleAbiVersion) {
-  static_assert(TEXTRA_ABI_VERSION_MAJOR == 1u);
-  static_assert(TEXTRA_ABI_VERSION_MINOR == 0u);
+TEST(CanvasCallbacks, AcceptsOnlySameMajorThroughEngineMinor) {
+  constexpr uint32_t kV10 = 1u << 16;
+  constexpr uint32_t kV11 = kV10 + 1;
+  EXPECT_TRUE(IsCompatibleAbiVersion(kV10, kV11));
+  EXPECT_TRUE(IsCompatibleAbiVersion(kV11, kV11));
+  EXPECT_FALSE(IsCompatibleAbiVersion(kV11, kV10));
+  EXPECT_FALSE(IsCompatibleAbiVersion(kV11, 2u << 16));
   CanvasState state;
   auto callbacks = MakeCallbacks();
   auto canvas = MakeCanvas(&state, &callbacks);
-  for (uint32_t invalid :
-       {0u, 1u, 2u, 3u, 4u, TEXTRA_ABI_VERSION + 1u, 2u << 16}) {
+  for (uint32_t invalid : {1u, 2u, 3u, 4u, TEXTRA_ABI_VERSION + 1u, 2u << 16}) {
     callbacks.version = invalid;
     EXPECT_EQ(ValidateCanvas(&canvas), TEXTRA_STATUS_UNSUPPORTED);
   }

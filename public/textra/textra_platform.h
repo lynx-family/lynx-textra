@@ -7,7 +7,7 @@
 
 #include <textra/textra_backend.h>
 
-/* A caller-owned, borrowed drawing record. Supply callbacks before creating a
+/* A frozen, caller-owned drawing record. Supply callbacks before creating a
  * drawer: native platforms use textra_native_canvas_callbacks_initialize;
  * Skia/Skity use their header-only callback initializers. The record, table,
  * and native target must outlive every drawer/draw using them and

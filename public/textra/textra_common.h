@@ -46,10 +46,11 @@
  *   including drawing, require external serialization. Do not mutate/destroy
  *   active objects from callbacks. Callback data is borrowed for that call.
  *   In callback tables, a non-NULL destroy callback transfers userdata
- * ownership on successful creation. Otherwise userdata is borrowed and must
- * remain valid until the owning resource is finally destroyed. A table's
- * version field must equal TEXTRA_ABI_VERSION even when every behavior callback
- * is optional.
+ *   ownership on successful creation. Otherwise userdata is borrowed and must
+ *   remain valid until the owning resource is finally destroyed.
+ * - Set callback table version to the caller's TEXTRA_ABI_VERSION. A missing
+ *   or zero version is INVALID_ARGUMENT. A different major or a minor newer
+ *   than the engine's is UNSUPPORTED. Older same-major tables remain valid.
  * - UTF-8 lengths/capacities count bytes. Text positions count Unicode scalar
  *   values (not UTF-16 units or grapheme clusters); ranges are [start, end).
  *   Reject malformed UTF-8 with INVALID_ARGUMENT. Empty input allows NULL.

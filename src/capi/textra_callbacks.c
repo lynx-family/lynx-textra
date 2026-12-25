@@ -33,9 +33,9 @@ textra_run_delegate_create(const textra_run_callbacks_t* callbacks,
   textra_status_t status;
   if (!out) return TEXTRA_STATUS_INVALID_ARGUMENT;
   *out = NULL;
-  if (!callbacks) return TEXTRA_STATUS_INVALID_ARGUMENT;
+  status = ValidateCallbackTable(callbacks);
+  if (status != TEXTRA_STATUS_OK) return status;
   size = StructSize(callbacks);
-  if (size < sizeof(size)) return TEXTRA_STATUS_INVALID_ARGUMENT;
 #define READ_CALLBACK(field)                                          \
   ReadField(callbacks, size, offsetof(textra_run_callbacks_t, field), \
             &resolved.field, sizeof(resolved.field))
@@ -44,7 +44,6 @@ textra_run_delegate_create(const textra_run_callbacks_t* callbacks,
   READ_CALLBACK(draw);
   READ_CALLBACK(destroy);
 #undef READ_CALLBACK
-  if (resolved.version != TEXTRA_ABI_VERSION) return TEXTRA_STATUS_UNSUPPORTED;
   if (!resolved.measure) return TEXTRA_STATUS_INVALID_ARGUMENT;
   delegate = (textra_run_delegate_t*)calloc(1, sizeof(*delegate));
   if (!delegate) return TEXTRA_STATUS_OUT_OF_MEMORY;

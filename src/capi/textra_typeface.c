@@ -28,6 +28,8 @@ textra_status_t TEXTRA_CALL textra_typeface_create(
 #undef READ_OPTION
   if (!resolved.backend) resolved.backend = GetDefaultRenderingBackend();
   if (resolved.callbacks) {
+    textra_status_t status = ValidateCallbackTable(resolved.callbacks);
+    if (status != TEXTRA_STATUS_OK) return status;
     uint32_t callback_size = StructSize(resolved.callbacks);
     if (callback_size < offsetof(textra_backend_typeface_api_t, font_style) +
                             sizeof(resolved.callbacks->font_style))
@@ -37,13 +39,10 @@ textra_status_t TEXTRA_CALL textra_typeface_create(
   ReadField(resolved.callbacks, callback_size,                                \
             offsetof(textra_backend_typeface_api_t, field), &callbacks.field, \
             sizeof(callbacks.field))
-    READ_CALLBACK(version);
     READ_CALLBACK(destroy);
     READ_CALLBACK(font_style);
     READ_CALLBACK(get_native_font);
 #undef READ_CALLBACK
-    if (callbacks.version != TEXTRA_ABI_VERSION)
-      return TEXTRA_STATUS_UNSUPPORTED;
     if (!callbacks.destroy || !callbacks.font_style ||
         (UsesNativeFontTokens(resolved.backend) && !callbacks.get_native_font))
       return TEXTRA_STATUS_INVALID_ARGUMENT;
