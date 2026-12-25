@@ -509,7 +509,6 @@ void append(SkShaper::RunHandler* handler,
   TTASSERT(buffer.glyphs);
   TTASSERT(buffer.advances);
 
-  SkVector advance = {0, 0};
   for (size_t i = 0; i < glyphLen; i++) {
     // Glyphs are in logical order, but output ltr since PDF readers seem to
     // expect that.
@@ -518,16 +517,12 @@ void append(SkShaper::RunHandler* handler,
                                        : endGlyphIndex - 1 - i];
     buffer.glyphs[i] = glyph.fID;
     buffer.advances[i] = glyph.fAdvance.GetX();
-    //    if (buffer.offsets) {
-    //      buffer.positions[i] = advance + buffer.point;
-    //      buffer.offsets[i] = glyph.fOffset;
-    //    } else {
-    //      buffer.positions[i] = advance + buffer.point + glyph.fOffset;
-    //    }
+    if (buffer.offsets_x) {
+      buffer.offsets_x[i] = glyph.fOffset.GetX();
+    }
     if (buffer.clusters) {
       buffer.clusters[i] = glyph.fCluster;
     }
-    advance += glyph.fAdvance;
   }
   handler->commitRunBuffer(runInfo);
 }

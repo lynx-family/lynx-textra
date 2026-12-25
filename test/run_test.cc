@@ -299,3 +299,25 @@ TEST(BaseRun, MeasureRunByWidthIncludesSkewExtraWidth) {
   EXPECT_FLOAT_EQ(run.MeasureRunByWidth(break_pos, 24.f), 15.f);
   EXPECT_EQ(break_pos, 1u);
 }
+
+TEST(BaseRun, MeasureRunByWidthIgnoresNonPositiveAdvance) {
+  ParagraphImpl paragraph;
+  ttoffice::tttext::Style style;
+  style.SetLetterSpacing(5.f);
+  TestableBaseRun run(&paragraph, style, 0, 4, RunType::kTextRun);
+  auto typeface = std::make_shared<TestTypeface>(-20.f);
+  TestShapingResultReader reader(4);
+  const float advances[4] = {10.f, 0.f, -5.f, 10.f};
+  for (uint32_t i = 0; i < 4; ++i) {
+    reader.glyphs_[i] = static_cast<GlyphID>(i + 1);
+    reader.advances_[i] = {advances[i], 0.f};
+  }
+  reader.font_ = typeface;
+  auto result = std::make_shared<ShapeResult>(4, false);
+  result->AppendPlatformShapingResult(reader, 24.f);
+  run.SetShapeResult(result, 4);
+
+  uint32_t break_pos = 0;
+  EXPECT_FLOAT_EQ(run.MeasureRunByWidth(break_pos, 25.f), 15.f);
+  EXPECT_EQ(break_pos, 3u);
+}

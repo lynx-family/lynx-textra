@@ -134,6 +134,7 @@ class PlatformShapingResultReader {
   virtual float ReadAdvanceY(uint32_t idx) const { return 0; }
   virtual float ReadPositionX(uint32_t idx) const { return 0; }
   virtual float ReadPositionY(uint32_t idx) const { return 0; }
+  virtual float ReadOffsetX(uint32_t idx) const { return 0; }
   virtual uint32_t ReadIndices(uint32_t idx) const = 0;
   virtual TypefaceRef ReadFontId(uint32_t idx) const = 0;
   virtual FontRef ReadFont(uint32_t idx) const { return nullptr; }
@@ -162,6 +163,7 @@ class ShapeResult {
   const float* Positions(const uint32_t& idx) const {
     return position_[idx].data();
   }
+  float OffsetX(uint32_t idx) const { return offsets_x_[idx]; }
   const FontRef& Font(const uint32_t& glyph_idx) const {
     return font_[glyph_idx];
   }
@@ -193,6 +195,7 @@ class ShapeResult {
     indices_.resize(glyph_count);
     advances_.resize(glyph_count);
     position_.resize(glyph_count);
+    offsets_x_.resize(glyph_count);
   }
   float MeasureWidth(uint32_t start_char, uint32_t char_count,
                      float letter_spacing) const;
@@ -203,6 +206,7 @@ class ShapeResult {
   std::vector<FontRef> font_;                   // size equal to glyph count
   std::vector<std::array<float, 2>> advances_;  // size equal to char count
   std::vector<std::array<float, 2>> position_;  // size equal to char count
+  std::vector<float> offsets_x_;
   std::vector<uint32_t> c2glyph_indices_;       // size equal to char count
   std::vector<uint32_t> indices_;               // glyph id to char id map
 };
