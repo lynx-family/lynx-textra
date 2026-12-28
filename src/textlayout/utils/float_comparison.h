@@ -34,6 +34,39 @@ inline bool FloatsLarger(const float first, const float second) {
 inline bool FloatsLargerOrEqual(const float first, const float second) {
   return FloatsEqual(first, second) || FloatsLarger(first, second);
 }
+
+struct LineBreakerWithLittleRounding {
+  explicit LineBreakerWithLittleRounding(float max_width)
+      : lower_(max_width - 0.25f),
+        max_width_(max_width),
+        upper_(max_width + 0.25f) {}
+
+  bool BreakLine(float width) const {
+    if (width < lower_) {
+      return false;
+    }
+    if (width > upper_) {
+      return true;
+    }
+    if (!FloatsLarger(width, max_width_)) {
+      return false;
+    }
+    const auto abs_width = std::fabs(width);
+    float rounded_width = width;
+    if (abs_width < 10000.f) {
+      rounded_width = std::floor(width * 100.f + 0.5f) / 100.f;
+    } else if (abs_width < 100000.f) {
+      rounded_width = std::floor(width * 10.f + 0.5f) / 10.f;
+    } else {
+      rounded_width = std::floor(width + 0.5f);
+    }
+    return rounded_width > max_width_;
+  }
+
+  const float lower_;
+  const float max_width_;
+  const float upper_;
+};
 }  // namespace ttoffice
 
 #endif  // SRC_TEXTLAYOUT_UTILS_FLOAT_COMPARISON_H_

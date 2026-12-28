@@ -80,7 +80,7 @@ class TextLayoutImpl {
 
   static LayoutPosition FindBreakPosInWord(const ParagraphImpl& paragraph,
                                            const LayoutPosition& position,
-                                           float* max_width,
+                                           float current_width, float max_width,
                                            LayoutResult* result);
 
   static LayoutPosition BreakWordForWidth(
