@@ -85,7 +85,9 @@ float BaseRun::MeasureRunByWidth(uint32_t& break_pos_in_run,
     auto glyph_id = shape_result_.CharToGlyph(idx);
     TTASSERT(glyph_id < shape_result_.GlyphCount());
     if (glyph_id != prev_glyph_id) {
-      const auto ww = shape_result_.Advances(glyph_id)[0] + letter_spacing;
+      const auto advance = shape_result_.Advances(glyph_id)[0];
+      const auto ww =
+          FloatsLarger(advance, 0.f) ? advance + letter_spacing : 0.f;
       const auto next_advance_width = advance_width + ww;
       if (FloatsLarger(next_advance_width + width_adjustment, max_width)) break;
       advance_width = next_advance_width;

@@ -55,6 +55,9 @@ class ShapeResultPiece {
     return result_->Positions(result_->CharToGlyph(start_char_pos_) +
                               glyph_idx);
   }
+  float OffsetX(uint32_t glyph_idx) const {
+    return result_->OffsetX(result_->CharToGlyph(start_char_pos_) + glyph_idx);
+  }
   const FontRef& Font(const uint32_t& glyph_idx) const {
     return result_->Font(result_->CharToGlyph(start_char_pos_) + glyph_idx);
   }

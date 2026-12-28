@@ -23,7 +23,7 @@ Run::Run(const char32_t* owner, const SkShaper::RunHandler::RunInfo& info,
   fGlyphs.resize(info.glyphCount);
   //  fBounds.resize(info.glyphCount);
   advances_.resize(info.glyphCount);
-  //  fPositions.resize(info.glyphCount + 1);
+  offsets_x_.resize(info.glyphCount);
   fClusterIndexes.resize(info.glyphCount + 1);
   //  fShifts.push_back_n(info.glyphCount + 1, 0.0);
   fFontMetrics = textra_font_metrics_t(*textra_font_get_metrics(fFont.get()));
@@ -35,7 +35,8 @@ Run::Run(const char32_t* owner, const SkShaper::RunHandler::RunInfo& info,
 }
 
 SkShaper::RunHandler::Buffer Run::newRunBuffer() {
-  return {fGlyphs.data(), advances_.data(), fClusterIndexes.data()};
+  return {fGlyphs.data(), advances_.data(), fClusterIndexes.data(),
+          offsets_x_.data()};
 }
 
 void Run::commit() {

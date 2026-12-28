@@ -176,6 +176,7 @@ void ShapeResult::AppendPlatformShapingResult(
     advances_[idx][1] = reader.ReadAdvanceY(index);
     position_[idx][0] = reader.ReadPositionX(index);
     position_[idx][1] = reader.ReadPositionY(index);
+    offsets_x_[idx] = reader.ReadOffsetX(index);
     index++;
   }
 
