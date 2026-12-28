@@ -632,6 +632,8 @@ jobs:
           lfs: true
       - name: Install Common Dependencies
         uses: ./.github/actions/common-deps
+        with:
+          sync-attempts: "3"
       - name: Run Skia demo build check
         run: |
           source tools/envsetup.sh
@@ -656,6 +658,8 @@ jobs:
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
       - name: Install Common Dependencies
         uses: ./.github/actions/common-deps
+        with:
+          sync-attempts: "3"
       - name: Run LVGL demo build check
         run: |
           source tools/envsetup.sh

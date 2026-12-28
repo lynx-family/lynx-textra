@@ -6,6 +6,7 @@
 #define PUBLIC_TEXTRA_TEXTRA_PARAGRAPH_STYLE_H_
 
 #include <textra/textra_style.h>
+#include <textra/textra_value.h>
 
 /* Paragraph style setters copy their inputs. Getters producing style handles
  * return independent copies. Spacing/indents use layout units unless explicitly
@@ -24,7 +25,99 @@ typedef struct textra_punctuation_compress_config {
   float adjacent_ratio;
 } textra_punctuation_compress_config_t;
 
+/* Bits 31..24 hold the textra_value_type_t tag. Bits 23..0 hold the stable
+ * property number. Pass the full ID to textra_paragraph_style_set_property. */
+typedef uint32_t textra_paragraph_style_property_t;
+#define TEXTRA_PROPERTY_NUMBER(id) ((uint32_t)(id) & 0x00ffffffu)
+#define TEXTRA_PROPERTY_VALUE_TYPE(id) ((textra_value_type_t)(id) >> 24)
+#define TEXTRA_PROPERTY_ID(type, number) \
+  (((uint32_t)(type) << 24) | TEXTRA_PROPERTY_NUMBER(number))
+
+/* INT64, converted to uint32_t. */
+#define TEXTRA_PROPERTY_MAX_LINES TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 1)
+
+/* STRING. The style copies UTF-8 text. An empty string clears the ellipsis.
+ * Use textra_paragraph_style_set_ellipsis_delegate() for delegates. */
+#define TEXTRA_PROPERTY_ELLIPSIS TEXTRA_PROPERTY_ID(TEXTRA_VALUE_STRING, 2)
+
+/* INT64, converted to uint8_t before the setter checks the enum or flags. */
+#define TEXTRA_PROPERTY_HORIZONTAL_ALIGNMENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 3)
+#define TEXTRA_PROPERTY_VERTICAL_ALIGNMENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 4)
+#define TEXTRA_PROPERTY_DOMINANT_BASELINE \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 5)
+#define TEXTRA_PROPERTY_WRITE_DIRECTION \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 6)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_TRIM \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 7)
+#define TEXTRA_PROPERTY_INLINE_ALIGNMENT_MODE \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 8)
+#define TEXTRA_PROPERTY_OVERFLOW_WRAP TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 9)
+#define TEXTRA_PROPERTY_PUNCTUATION_COMPRESS \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 10)
+
+/* BOOL. */
+#define TEXTRA_PROPERTY_LINE_HEIGHT_OVERRIDE \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_BOOL, 11)
+#define TEXTRA_PROPERTY_HALF_LEADING TEXTRA_PROPERTY_ID(TEXTRA_VALUE_BOOL, 12)
+#define TEXTRA_PROPERTY_TEXT_BOUNDS_ENABLED \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_BOOL, 13)
+#define TEXTRA_PROPERTY_BREAK_AROUND_PUNCTUATION_ALLOWED \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_BOOL, 14)
+#define TEXTRA_PROPERTY_ELLIPSIS_USES_DEFAULT_FOREGROUND \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_BOOL, 15)
+
+/* INT64, converted to int32_t. */
+#define TEXTRA_PROPERTY_START_INDENT_IN_CHARS \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 16)
+#define TEXTRA_PROPERTY_END_INDENT_IN_CHARS \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 17)
+#define TEXTRA_PROPERTY_FIRST_LINE_INDENT_IN_CHARS \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 18)
+#define TEXTRA_PROPERTY_HANGING_INDENT_IN_CHARS \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_INT64, 19)
+
+/* Property number 20 is reserved for the justification threshold. */
+
+/* DOUBLE, converted to float for the corresponding typed setter. */
+#define TEXTRA_PROPERTY_SPACING_BEFORE \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 21)
+#define TEXTRA_PROPERTY_SPACING_AFTER \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 22)
+#define TEXTRA_PROPERTY_LINE_SPACE_BEFORE \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 23)
+#define TEXTRA_PROPERTY_LINE_SPACE_AFTER \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 24)
+#define TEXTRA_PROPERTY_START_INDENT TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 25)
+#define TEXTRA_PROPERTY_END_INDENT TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 26)
+#define TEXTRA_PROPERTY_FIRST_LINE_INDENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 27)
+#define TEXTRA_PROPERTY_HANGING_INDENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 28)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 29)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 30)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 31)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR \
+  TEXTRA_PROPERTY_ID(TEXTRA_VALUE_DOUBLE, 32)
+
 TEXTRA_EXTERN_C_BEGIN
+
+/* Set one property using the same semantics as its typed setter. All input
+ * storage is borrowed for this call. Errors leave the style unchanged.
+ * A mismatch with the ID's type tag returns INVALID_ARGUMENT. Scalar values
+ * ignore size. INT64 inputs must be in [INT32_MIN, UINT32_MAX] before
+ * conversion to the setter's parameter type. Numeric overflow returns
+ * OUT_OF_RANGE. Unknown IDs and unsupported enum values after conversion
+ * return UNSUPPORTED.
+ * Use the typed setters for default style, combined height/rule values and
+ * per-codepoint punctuation configurations. */
+TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_style_set_property(
+    textra_paragraph_style_t* style,
+    textra_paragraph_style_property_t property_id, textra_value_t value);
 
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_paragraph_style_create(textra_paragraph_style_t** out_style);
