@@ -28,6 +28,7 @@ textra_paragraph_style_create(textra_paragraph_style_t** out_style) {
     return status;
   }
   style->horizontal_alignment = TEXTRA_HORIZONTAL_ALIGNMENT_LEFT;
+  style->max_justify_ratio = 1.f;
   style->vertical_alignment = TEXTRA_VERTICAL_ALIGNMENT_CENTER;
   style->dominant_baseline = TEXTRA_DOMINANT_BASELINE_ALPHABETIC;
   style->write_direction = TEXTRA_WRITE_DIRECTION_AUTO;
@@ -45,6 +46,49 @@ textra_paragraph_style_destroy(textra_paragraph_style_t* style) {
   if (!style) return;
   ClearParagraphStyle(style);
   free(style);
+}
+
+textra_status_t TEXTRA_CALL textra_paragraph_style_set_float_property(
+    textra_paragraph_style_t* style,
+    textra_paragraph_style_property_t property_id, float value) {
+  if (!style ||
+      TEXTRA_PROPERTY_VALUE_TYPE(property_id) != TEXTRA_PROPERTY_TYPE_FLOAT)
+    return TEXTRA_STATUS_INVALID_ARGUMENT;
+
+  switch (property_id) {
+    case TEXTRA_PROPERTY_MAX_JUSTIFY_RATIO:
+      if (!isfinite(value) || value < 0.f || value > 1.f)
+        return TEXTRA_STATUS_INVALID_ARGUMENT;
+      style->max_justify_ratio = value;
+      return TEXTRA_STATUS_OK;
+    case TEXTRA_PROPERTY_SPACING_BEFORE:
+      return textra_paragraph_style_set_spacing_before(style, value);
+    case TEXTRA_PROPERTY_SPACING_AFTER:
+      return textra_paragraph_style_set_spacing_after(style, value);
+    case TEXTRA_PROPERTY_LINE_SPACE_BEFORE:
+      return textra_paragraph_style_set_line_space_before(style, value);
+    case TEXTRA_PROPERTY_LINE_SPACE_AFTER:
+      return textra_paragraph_style_set_line_space_after(style, value);
+    case TEXTRA_PROPERTY_START_INDENT:
+      return textra_paragraph_style_set_start_indent(style, value);
+    case TEXTRA_PROPERTY_END_INDENT:
+      return textra_paragraph_style_set_end_indent(style, value);
+    case TEXTRA_PROPERTY_FIRST_LINE_INDENT:
+      return textra_paragraph_style_set_first_line_indent(style, value);
+    case TEXTRA_PROPERTY_HANGING_INDENT:
+      return textra_paragraph_style_set_hanging_indent(style, value);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT:
+      return textra_paragraph_style_set_line_height_in_px_exact(style, value);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST:
+      return textra_paragraph_style_set_line_height_in_px_at_least(style,
+                                                                   value);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT:
+      return textra_paragraph_style_set_line_height_in_percent(style, value);
+    case TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR:
+      return textra_paragraph_style_set_line_height_factor(style, value);
+    default:
+      return TEXTRA_STATUS_UNSUPPORTED;
+  }
 }
 
 textra_status_t TEXTRA_CALL textra_paragraph_style_set_horizontal_alignment(

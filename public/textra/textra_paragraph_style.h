@@ -24,6 +24,46 @@ typedef struct textra_punctuation_compress_config {
   float adjacent_ratio;
 } textra_punctuation_compress_config_t;
 
+/* Bits 31..24 identify the property type. Bits 23..0 hold its stable number.
+ * Pass the full ID to textra_paragraph_style_set_float_property. */
+typedef uint32_t textra_paragraph_style_property_t;
+#define TEXTRA_PROPERTY_NUMBER(id) ((uint32_t)(id) & 0x00ffffffu)
+#define TEXTRA_PROPERTY_VALUE_TYPE(id) ((uint32_t)(id) >> 24)
+#define TEXTRA_PROPERTY_ID(type, number) \
+  (((uint32_t)(type) << 24) | TEXTRA_PROPERTY_NUMBER(number))
+
+#define TEXTRA_PROPERTY_TYPE_FLOAT 1u
+
+/* Maximum fraction of each line range's width that JUSTIFY may fill, in [0, 1].
+ * Ranges above this threshold use start alignment and natural spacing.
+ * Default 1. */
+#define TEXTRA_PROPERTY_MAX_JUSTIFY_RATIO \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 1)
+#define TEXTRA_PROPERTY_SPACING_BEFORE \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 2)
+#define TEXTRA_PROPERTY_SPACING_AFTER \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 3)
+#define TEXTRA_PROPERTY_LINE_SPACE_BEFORE \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 4)
+#define TEXTRA_PROPERTY_LINE_SPACE_AFTER \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 5)
+#define TEXTRA_PROPERTY_START_INDENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 6)
+#define TEXTRA_PROPERTY_END_INDENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 7)
+#define TEXTRA_PROPERTY_FIRST_LINE_INDENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 8)
+#define TEXTRA_PROPERTY_HANGING_INDENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 9)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 10)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 11)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 12)
+#define TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR \
+  TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 13)
+
 TEXTRA_EXTERN_C_BEGIN
 
 TEXTRA_API textra_status_t TEXTRA_CALL
@@ -33,6 +73,14 @@ textra_paragraph_style_clone(const textra_paragraph_style_t* source,
                              textra_paragraph_style_t** out_paragraph_style);
 TEXTRA_API void TEXTRA_CALL
 textra_paragraph_style_destroy(textra_paragraph_style_t* paragraph_style);
+
+/* A non-float ID returns INVALID_ARGUMENT. An unknown float ID returns
+ * UNSUPPORTED. Errors leave the style unchanged. */
+TEXTRA_API textra_status_t TEXTRA_CALL
+textra_paragraph_style_set_float_property(
+    textra_paragraph_style_t* style,
+    textra_paragraph_style_property_t property_id, float value);
+
 TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_style_set_default_style(
     textra_paragraph_style_t* style, const textra_style_t* default_style);
 TEXTRA_API textra_status_t TEXTRA_CALL textra_paragraph_style_get_default_style(

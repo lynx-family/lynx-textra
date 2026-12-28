@@ -47,6 +47,7 @@ struct textra_paragraph_style {
   textra_run_delegate_t* ellipsis_delegate;
   textra_punctuation_compress_config_t* punctuation_configs;
   uint32_t punctuation_config_count;
+  float max_justify_ratio;
 };
 TEXTRA_EXTERN_C_BEGIN
 textra_status_t CopyParagraphStyle(textra_paragraph_style_t* target,
