@@ -8,6 +8,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <iostream>
 #include <iterator>
@@ -369,10 +370,17 @@ int RunShapingBenchmark(const std::string& input,
   for (size_t i = 0; i < boot_size; ++i)
     boot_hash = Mix(boot_hash, static_cast<unsigned char>(boot[i]));
   String(&out, "device", "mac-boot-" + std::to_string(boot_hash));
+  String(&out, "os", info.release);
+#elif defined(__APPLE__) && TARGET_OS_SIMULATOR
+  const char* device = std::getenv("SIMULATOR_UDID");
+  const char* runtime = std::getenv("SIMULATOR_RUNTIME_VERSION");
+  if (!device || !*device || !runtime || !*runtime) return 6;
+  String(&out, "device", std::string("ios-simulator:") + device);
+  String(&out, "os", std::string("iOS ") + runtime);
 #else
   String(&out, "device", info.nodename);
-#endif
   String(&out, "os", info.release);
+#endif
   String(&out, "arch", info.machine);
 #endif
   String(&out, "backend", backend_name);

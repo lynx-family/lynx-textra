@@ -1,10 +1,11 @@
-#include "src/ports/platform_helper.h"
 // Copyright 2022 The Lynx Authors. All rights reserved.
 // Licensed under the Apache License Version 2.0 that can be found in the
 // LICENSE file in the root directory of this source tree.
 
-#include "src/ports/rendering_backend_internal.h"
 #include "src/textlayout/tt_shaper.h"
+
+#include "src/ports/platform_helper.h"
+#include "src/ports/rendering_backend_internal.h"
 
 #ifdef ENABLE_SKSHAPER
 #include "src/ports/shaper/skshaper/shaper_skshaper.h"
@@ -79,6 +80,9 @@ std::unique_ptr<TTShaper> TTShaper::CreateShaper(
 bool TTShaper::Preload(RenderingBackend backend) {
   if (!IsRenderingBackendAvailable(static_cast<uint32_t>(backend)))
     return false;
+#if defined(ENABLE_CTSHAPER) && defined(TEXTRA_ENABLE_IOS_BACKEND)
+  if (backend == RenderingBackend::kIOS) ShaperCoreText::PreloadSystemFonts();
+#endif
 #ifdef ENABLE_SKSHAPER
   if (backend == RenderingBackend::kSkia || backend == RenderingBackend::kSkity)
     return ShaperSkShaper::Preload();

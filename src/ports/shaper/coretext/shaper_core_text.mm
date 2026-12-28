@@ -30,6 +30,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <mutex>
 #include <optional>
 
@@ -119,65 +120,29 @@ size_t GetUIFontWeightIndex(CTFontRef font) {
 
 class SystemUIFontFallbacks {
  public:
-  SystemUIFontFallbacks(const SystemUIFontFallbacks&) = delete;
-  SystemUIFontFallbacks& operator=(const SystemUIFontFallbacks&) = delete;
-
-  static const SystemUIFontFallbacks& GetInstance() {
-    // Process lifetime: 9 system UI fonts and 9 x 4 fallback fonts, initialized
-    // together by the first caller (normally TextService's generic background
-    // warm).
-    static const auto* instance = new SystemUIFontFallbacks();
+  static SystemUIFontFallbacks& GetInstance() {
+    // Keep resolved fonts alive for the process. Normal layout touches only
+    // the requested weights. Explicit preload populates the entire table.
+    static auto* instance = new SystemUIFontFallbacks();
     return *instance;
   }
 
-  CFDictionaryRef Attributes(size_t weight_index) const {
-    return entries_[weight_index].attributes;
-  }
-  // Returns a retained font. Sized derivatives are bounded per calling thread.
-  CTFontRef CopyFont(DefaultFontSelection selection, size_t weight,
-                     CGFloat size) const;
-
- private:
-  struct Entry {
-    CTFontRef system_font = nullptr;
-    CTFontRef han_font = nullptr;
-    CTFontRef emoji_font = nullptr;
-    CTFontRef thai_font = nullptr;
-    CTFontRef arabic_font = nullptr;
-    CFDictionaryRef attributes = nullptr;
-  };
-
-  SystemUIFontFallbacks() {
-    for (size_t weight = 0; weight < entries_.size(); ++weight) {
+  CFDictionaryRef Attributes(size_t weight) {
+    auto& entry = GetEntry(weight);
+    std::call_once(entry.cascade_once, [&] {
       @autoreleasepool {
-        auto& entry = entries_[weight];
-        UIFont* system_font =
-            [UIFont systemFontOfSize:14 weight:GetUIFontWeights()[weight]];
-        entry.system_font =
-            static_cast<CTFontRef>(CFRetain((__bridge CTFontRef)system_font));
-        const struct {
-          CFStringRef text;
-          CTFontRef* font;
-        } samples[] = {
-            {CFSTR("\u4E2D"), &entry.han_font},
-            {CFSTR("\U0001F600"), &entry.emoji_font},
-            {CFSTR("\u0E01"), &entry.thai_font},
-            {CFSTR("\u0627"), &entry.arabic_font},
-        };
-        CFMutableArrayRef descriptors =
-            CFArrayCreateMutable(nullptr, 4, &kCFTypeArrayCallBacks);
-        if (!descriptors) continue;
-        for (const auto& sample : samples) {
-          *sample.font = CTFontCreateForString(
-              (__bridge CTFontRef)system_font, sample.text,
-              CFRangeMake(0, CFStringGetLength(sample.text)));
-          CTFontDescriptorRef descriptor =
-              *sample.font ? CTFontCopyFontDescriptor(*sample.font) : nullptr;
+        auto descriptors = CFArrayCreateMutable(nullptr, kFallbackCount,
+                                                &kCFTypeArrayCallBacks);
+        if (!descriptors) return;
+        for (size_t i = 0; i < kFallbackCount; ++i) {
+          auto font = entry.GetFallback(i);
+          auto descriptor = font ? CTFontCopyFontDescriptor(font) : nullptr;
           if (!descriptor) break;
           CFArrayAppendValue(descriptors, descriptor);
           CFRelease(descriptor);
         }
-        if (CFArrayGetCount(descriptors) == 4) {
+        // Keep individual fonts usable, but never publish a partial cascade.
+        if (CFArrayGetCount(descriptors) == kFallbackCount) {
           const void* keys[] = {kCTFontCascadeListAttribute};
           const void* values[] = {descriptors};
           entry.attributes = CFDictionaryCreate(
@@ -185,41 +150,77 @@ class SystemUIFontFallbacks {
               &kCFTypeDictionaryValueCallBacks);
         }
         CFRelease(descriptors);
-        if (!entry.attributes) {
-          for (const auto& sample : samples) {
-            if (*sample.font) CFRelease(*sample.font);
-            *sample.font = nullptr;
-          }
-        }
       }
-    }
+    });
+    return entry.attributes;
   }
+
+  // Returns a retained font. Sized derivatives are bounded per calling thread.
+  CTFontRef CopyFont(DefaultFontSelection selection, size_t weight,
+                     CGFloat size);
+
+ private:
+  SystemUIFontFallbacks() = default;
+
+  // Order also determines the cascade for text without a dedicated font.
+  enum Fallback { kHan, kEmoji, kThai, kArabic, kFallbackCount };
+
+  struct Entry {
+    CTFontRef GetFallback(size_t index) {
+      std::call_once(fallback_once[index], [&] {
+        @autoreleasepool {
+          const CFStringRef samples[] = {CFSTR("\u4E2D"), CFSTR("\U0001F600"),
+                                         CFSTR("\u0E01"), CFSTR("\u0627")};
+          static_assert(std::size(samples) == kFallbackCount);
+          auto sample = samples[index];
+          fallbacks[index] = CTFontCreateForString(
+              system_font, sample, CFRangeMake(0, CFStringGetLength(sample)));
+        }
+      });
+      return fallbacks[index];
+    }
+
+    std::once_flag system_once;
+    CTFontRef system_font = nullptr;
+    std::array<std::once_flag, kFallbackCount> fallback_once{};
+    std::array<CTFontRef, kFallbackCount> fallbacks{};
+    std::once_flag cascade_once;
+    CFDictionaryRef attributes = nullptr;
+  };
+
+  Entry& GetEntry(size_t weight) {
+    auto& entry = entries_[weight];
+    std::call_once(entry.system_once, [&] {
+      @autoreleasepool {
+        entry.system_font = (__bridge_retained CTFontRef)
+            [UIFont systemFontOfSize:14 weight:GetUIFontWeights()[weight]];
+      }
+    });
+    return entry;
+  }
+
   std::array<Entry, 9> entries_{};
 };
 
-CFDictionaryRef GetSystemUIFontCascadeAttributes(size_t weight_index) {
-  return SystemUIFontFallbacks::GetInstance().Attributes(weight_index);
-}
-
 CTFontRef SystemUIFontFallbacks::CopyFont(DefaultFontSelection selection,
-                                          size_t weight, CGFloat size) const {
+                                          size_t weight, CGFloat size) {
   TTASSERT(selection.script != UnicodeScript::kInherited &&
            weight < entries_.size());
   TTASSERT(size > 0 && std::isfinite(size));
-  const auto& entry = entries_[weight];
+  auto& entry = GetEntry(weight);
   CTFontRef base = nullptr;
   if (selection.emoji) {
-    base = entry.emoji_font;
+    base = entry.GetFallback(kEmoji);
   } else {
     switch (selection.script) {
       case UnicodeScript::kHan:
-        base = entry.han_font;
+        base = entry.GetFallback(kHan);
         break;
       case UnicodeScript::kThai:
-        base = entry.thai_font;
+        base = entry.GetFallback(kThai);
         break;
       case UnicodeScript::kArabic:
-        base = entry.arabic_font;
+        base = entry.GetFallback(kArabic);
         break;
       case UnicodeScript::kLatin:
         base = entry.system_font;
@@ -262,10 +263,13 @@ CTFontRef SystemUIFontFallbacks::CopyFont(DefaultFontSelection selection,
     }
   }
   CTFontRef font = nullptr;
-  if (selection.script == UnicodeScript::kUnknown && entry.attributes) {
+  const auto attributes = selection.script == UnicodeScript::kUnknown
+                              ? Attributes(weight)
+                              : nullptr;
+  if (attributes) {
     auto descriptor = CTFontCopyFontDescriptor(base);
     auto safe_descriptor =
-        CTFontDescriptorCreateCopyWithAttributes(descriptor, entry.attributes);
+        CTFontDescriptorCreateCopyWithAttributes(descriptor, attributes);
     font = CTFontCreateWithFontDescriptor(safe_descriptor, size, nullptr);
     CFRelease(safe_descriptor);
     CFRelease(descriptor);
@@ -323,24 +327,41 @@ std::optional<size_t> GetDefaultFontPoolWeight(const FontDescriptor& fd,
 
 CFAttributedStringRef CreateStringWithDefaultFonts(
     CFStringRef text, const EncodedShapeText& encoded,
-    CFDictionaryRef attributes, const FontDescriptor& fd, float size) {
+    CFMutableDictionaryRef attributes, const FontDescriptor& fd, float size) {
   const auto weight = GetDefaultFontPoolWeight(fd, size, attributes);
   if (!weight) {
     return CFAttributedStringCreate(nullptr, text, attributes);
   }
   const auto length = static_cast<CFIndex>(encoded.Utf16().size());
-  auto result = CFAttributedStringCreateMutable(nullptr, 0);
-  if (!result) return nullptr;
-  CFAttributedStringReplaceString(result, CFRangeMake(0, 0), text);
-  CFAttributedStringSetAttributes(result, CFRangeMake(0, length), attributes,
-                                  false);
-  const auto& pool = SystemUIFontFallbacks::GetInstance();
+  if (length == 0) return CFAttributedStringCreate(nullptr, text, attributes);
+  CFMutableAttributedStringRef result = nullptr;
+  auto& pool = SystemUIFontFallbacks::GetInstance();
   auto apply = [&](DefaultFontSelection selection, CFIndex start, CFIndex end) {
     // CopyFont already reuses the bounded per-thread size cache.
     auto font = pool.CopyFont(selection, *weight, size);
     if (!font) return false;
-    CFAttributedStringSetAttribute(result, CFRangeMake(start, end - start),
-                                   kCTFontAttributeName, font);
+    if (!result) {
+      // The attribute dictionary belongs to this shape call. For a single
+      // font, create the immutable string once after resolving its font.
+      CFDictionarySetValue(attributes, kCTFontAttributeName, font);
+      if (end < length) {
+        result = CFAttributedStringCreateMutable(nullptr, 0);
+        if (!result) {
+          CFRelease(font);
+          return false;
+        }
+        CFAttributedStringReplaceString(result, CFRangeMake(0, 0), text);
+        // Preserve the first range for mixed-script clusters. Extending its
+        // font across the next range can merge them and slow CoreText fallback.
+        const CFIndex initial_end =
+            selection.script == UnicodeScript::kUnknown ? end : length;
+        CFAttributedStringSetAttributes(result, CFRangeMake(0, initial_end),
+                                        attributes, false);
+      }
+    } else {
+      CFAttributedStringSetAttribute(result, CFRangeMake(start, end - start),
+                                     kCTFontAttributeName, font);
+    }
     CFRelease(font);
     return true;
   };
@@ -393,24 +414,25 @@ CFAttributedStringRef CreateStringWithDefaultFonts(
     previous = selection;
     offset = end;
   }
-  if (complete && length > 0) complete = apply(previous, start, length);
+  if (complete) complete = apply(previous, start, length);
   if (!complete) {
     // Resolve the entire text uniformly if a script font cannot be created.
     // Partially assigned font attributes must not leak into shaping.
     complete = apply({}, 0, length);
   }
   if (!complete) {
-    CFRelease(result);
+    if (result) CFRelease(result);
     return nullptr;
   }
-  return result;
+  return result ? result : CFAttributedStringCreate(nullptr, text, attributes);
 }
 
 #endif
 
 CFDictionaryRef GetSafeFontCascadeAttributes(CTFontRef font) {
 #ifdef USE_UIKIT
-  return GetSystemUIFontCascadeAttributes(GetUIFontWeightIndex(font));
+  return SystemUIFontFallbacks::GetInstance().Attributes(
+      GetUIFontWeightIndex(font));
 #elif defined(USE_APPKIT)
   (void)font;
   return GetLegacyFontCascadeAttributes();
@@ -423,6 +445,15 @@ ShaperCoreText::ShaperCoreText(FontmgrCollection& font_collection) noexcept
     : TTShaper(font_collection) {}
 
 ShaperCoreText::~ShaperCoreText() = default;
+
+#ifdef USE_UIKIT
+void ShaperCoreText::PreloadSystemFonts() {
+  auto& pool = SystemUIFontFallbacks::GetInstance();
+  for (size_t i = 0; i < GetUIFontWeights().size(); ++i) {
+    pool.Attributes(i);
+  }
+}
+#endif
 
 ShaperCoreText::SafeFontCacheState& ShaperCoreText::GetSafeFontCacheState() {
   // This cache can be reached from app-load warm-up work before namespace-scope
@@ -603,11 +634,16 @@ void ShaperCoreText::ProcessBidirection(const char32_t* text, uint32_t length,
                                      visual_map, logical_map);
 }
 
+namespace {
 class CTShapingResult : public PlatformShapingResultReader {
  public:
-  CTShapingResult() {}
+  explicit CTShapingResult(size_t count)
+      : ct_glyphs_(count),
+        ct_advances_(count),
+        ct_indices_(count),
+        ct_position_(count),
+        fonts_(count) {}
 
- public:
   uint32_t GlyphCount() const override {
     return static_cast<uint32_t>(ct_glyphs_.size());
   }
@@ -631,28 +667,6 @@ class CTShapingResult : public PlatformShapingResultReader {
   TypefaceRef ReadFontId(uint32_t idx) const override { return nullptr; }
   FontRef ReadFont(uint32_t idx) const override { return fonts_[idx]; }
 
-  void AppendResult(const FontRef& font, CGGlyph* glyphs, CGSize* advances,
-                    CFIndex* indices, CGPoint* position, int glyph_count,
-                    int char_count, bool is_rtl) {
-    if (is_rtl) {
-      ct_glyphs_.insert(ct_glyphs_.begin(), glyphs, glyphs + glyph_count);
-      ct_advances_.insert(ct_advances_.begin(), advances,
-                          advances + glyph_count);
-      ct_indices_.insert(ct_indices_.begin(), indices, indices + glyph_count);
-      fonts_.insert(fonts_.begin(), glyph_count, font);
-      ct_position_.insert(ct_position_.begin(), position,
-                          position + glyph_count);
-    } else {
-      ct_glyphs_.insert(ct_glyphs_.end(), glyphs, glyphs + glyph_count);
-      ct_advances_.insert(ct_advances_.end(), advances, advances + glyph_count);
-      ct_indices_.insert(ct_indices_.end(), indices, indices + glyph_count);
-      fonts_.insert(fonts_.end(), glyph_count, font);
-      ct_position_.insert(ct_position_.end(), position, position + glyph_count);
-    }
-    text_length_ += char_count;
-  }
-
- public:
   std::vector<CGGlyph> ct_glyphs_;
   std::vector<CGSize> ct_advances_;
   std::vector<CFIndex> ct_indices_;
@@ -660,9 +674,11 @@ class CTShapingResult : public PlatformShapingResultReader {
   std::vector<FontRef> fonts_;
   uint32_t text_length_{0};
 };
+}  // namespace
+
 void ShaperCoreText::OnShapeText(const ShapeKey& key,
                                  ShapeResult* result) const {
-  CFDictionaryRef attributes = GenerateAttributes(key);
+  auto attributes = GenerateAttributes(key);
   const EncodedShapeText encoded(key.text_, tmp_buf_, SHAPER_BUFF_SIZE);
   const auto* u16_char_map = encoded.Map();
   auto cfa = GenerateAttributeString(encoded, attributes, key.style_);
@@ -670,8 +686,12 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
   CFArrayRef array_ref = CTLineGetGlyphRuns(line);
   auto array_count = CFArrayGetCount(array_ref);
 
-  CTShapingResult ct_result;
-  for (auto k = 0; k < array_count; k++) {
+  // RTL runs precede LTR runs in reverse run order. Visit runs backwards
+  // and fill from both ends to avoid prepending and copying glyph buffers.
+  CFIndex left = 0;
+  CFIndex right = CTLineGetGlyphCount(line);
+  CTShapingResult ct_result(right);
+  for (CFIndex k = array_count; k-- > 0;) {
     auto run = (CTRunRef)CFArrayGetValueAtIndex(array_ref, k);
     auto run_status = CTRunGetStatus(run);
     bool is_rtl = run_status & kCTRunStatusRightToLeft;
@@ -688,26 +708,31 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
                                key.style_.GetFontSize()),
                            textra_font_unref);
 
-    std::vector<CGGlyph> ct_glyphs(glyph_count);
-    std::vector<CGSize> ct_advances(glyph_count);
-    std::vector<CFIndex> ct_indices(glyph_count);
-    std::vector<CGPoint> ct_position(glyph_count);
+    ct_result.text_length_ += char_count;
+    if (!glyph_count) continue;
+    TTASSERT(glyph_count <= right - left);
+    if (!is_rtl) right -= glyph_count;
+    const CFIndex offset = is_rtl ? left : right;
+    if (is_rtl) left += glyph_count;
+    std::fill_n(ct_result.fonts_.begin() + offset, glyph_count, run_font);
+    auto* ct_glyphs = ct_result.ct_glyphs_.data() + offset;
+    auto* ct_advances = ct_result.ct_advances_.data() + offset;
+    auto* ct_indices = ct_result.ct_indices_.data() + offset;
+    auto* ct_position = ct_result.ct_position_.data() + offset;
     CFRange glyph_range = CFRangeMake(0, glyph_count);
-    CTRunGetGlyphs(run, glyph_range, ct_glyphs.data());
-    CTRunGetAdvances(run, glyph_range, ct_advances.data());
-    CTRunGetStringIndices(run, glyph_range, ct_indices.data());
-    CTRunGetPositions(run, glyph_range, ct_position.data());
+    CTRunGetGlyphs(run, glyph_range, ct_glyphs);
+    CTRunGetAdvances(run, glyph_range, ct_advances);
+    CTRunGetStringIndices(run, glyph_range, ct_indices);
+    CTRunGetPositions(run, glyph_range, ct_position);
     if (glyph_count > 1 && is_rtl) {
-      std::reverse(ct_glyphs.begin(), ct_glyphs.end());
-      std::reverse(ct_advances.begin(), ct_advances.end());
-      std::reverse(ct_indices.begin(), ct_indices.end());
-      std::reverse(ct_position.begin(), ct_position.end());
-      auto iter = ct_advances.rbegin();
-      while (iter != ct_advances.rend()) {
-        if (iter->width < 0 && iter != ct_advances.rbegin()) {
-          (iter - 1)->width += iter->width;
+      std::reverse(ct_glyphs, ct_glyphs + glyph_count);
+      std::reverse(ct_advances, ct_advances + glyph_count);
+      std::reverse(ct_indices, ct_indices + glyph_count);
+      std::reverse(ct_position, ct_position + glyph_count);
+      for (CFIndex i = glyph_count - 1; i > 0; --i) {
+        if (ct_advances[i - 1].width < 0) {
+          ct_advances[i].width += ct_advances[i - 1].width;
         }
-        iter++;
       }
     }
     for (auto k = 0; k < glyph_count; k++) {
@@ -727,11 +752,8 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
         ct_indices[i - 1] = cluster;
       }
     }
-    ct_result.AppendResult(run_font, ct_glyphs.data(), ct_advances.data(),
-                           ct_indices.data(), ct_position.data(),
-                           static_cast<uint32_t>(glyph_count),
-                           static_cast<int32_t>(char_count), is_rtl);
   }
+  TTASSERT(left == right);
   result->AppendPlatformShapingResult(ct_result, key.style_.GetFontSize());
   CFRelease(attributes);
   CFRelease(cfa);
@@ -739,7 +761,7 @@ void ShaperCoreText::OnShapeText(const ShapeKey& key,
 }
 
 CFAttributedStringRef ShaperCoreText::GenerateAttributeString(
-    const EncodedShapeText& text, CFDictionaryRef attribute,
+    const EncodedShapeText& text, CFMutableDictionaryRef attribute,
     const ShapeStyle& style) const {
   const auto length = static_cast<CFIndex>(text.Utf16().size());
   CFStringRef cf_string = CFStringCreateWithCharacters(
@@ -759,7 +781,8 @@ CFAttributedStringRef ShaperCoreText::GenerateAttributeString(
   CFRelease(cf_string);
   return attr_text;
 }
-CFDictionaryRef ShaperCoreText::GenerateAttributes(const ShapeKey& key) const {
+CFMutableDictionaryRef ShaperCoreText::GenerateAttributes(
+    const ShapeKey& key) const {
   CFMutableDictionaryRef attributes = CFDictionaryCreateMutable(
       kCFAllocatorDefault, 5, &kCFTypeDictionaryKeyCallBacks,
       &kCFTypeDictionaryValueCallBacks);

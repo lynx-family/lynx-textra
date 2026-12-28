@@ -40,6 +40,8 @@ textra_text_layout_create(const textra_text_layout_options_t* options,
                           textra_text_layout_t** out_layout);
 TEXTRA_API void TEXTRA_CALL
 textra_text_layout_destroy(textra_text_layout_t* layout);
+/* Optional. On native iOS this synchronously resolves all system font
+ * weights and their fallback lists. Normal layout resolves fonts on demand. */
 TEXTRA_API textra_status_t TEXTRA_CALL
 textra_text_layout_preload(textra_rendering_backend_t backend);
 TEXTRA_API void TEXTRA_CALL textra_text_layout_clear_shape_cache(void);
