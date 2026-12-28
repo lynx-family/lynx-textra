@@ -10,7 +10,9 @@
 #import <UIKit/UIKit.h>
 #include <textra/textra_color.h>
 
+#include <algorithm>
 #include <array>
+#include <cmath>
 #include <memory>
 #include <type_traits>
 #include <vector>
@@ -335,13 +337,148 @@ inline void DrawText(State& state, const textra_font_t* font, const char* text,
              painter);
   CFRelease(cf_text);
 }
+
+inline CGRect GlyphInkBounds(CTFontRef font, const CGGlyph* glyphs,
+                             const CGPoint* positions, uint32_t count) {
+  // Core Text gives us a common box at the origin. Only the extreme glyph
+  // positions affect the union of its translated copies.
+  auto box = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault,
+                                             glyphs, nullptr, count);
+  CGPoint lo = positions[0], hi = positions[0];
+  for (uint32_t i = 1; i < count; ++i) {
+    lo.x = std::min(lo.x, positions[i].x);
+    lo.y = std::min(lo.y, positions[i].y);
+    hi.x = std::max(hi.x, positions[i].x);
+    hi.y = std::max(hi.y, positions[i].y);
+  }
+  box.size.width += hi.x - lo.x;
+  box.size.height += hi.y - lo.y;
+  return CGRectOffset(box, lo.x, lo.y);
+}
+
+// The context is in glyph coordinates (positive Y up). Render each shadow
+// independently so neither the foreground alpha nor its gradient tints it.
+inline void DrawGlyphShadows(CGContextRef context, CTFontRef font,
+                             const CGGlyph* glyphs, const CGPoint* positions,
+                             uint32_t count, const textra_paint_t* paint,
+                             CGFloat bold_width) {
+  const bool stroke =
+      paint->has_stroke_color && textra_color_get_alpha(paint->stroke_color);
+  // With a transparent foreground the glyph itself still casts a shadow.
+  auto mode = bold_width ? kCGTextFillStroke : kCGTextFill;
+  if (stroke) {
+    const bool fill =
+        paint->gradient ||
+        (paint->has_fill_color && textra_color_get_alpha(paint->fill_color));
+    mode = fill ? kCGTextFillStroke : kCGTextStroke;
+  }
+  const CGFloat width = stroke ? paint->stroke_width : bold_width;
+  const auto text_matrix = CGContextGetTextMatrix(context);
+  const bool color_font =
+      CTFontGetSymbolicTraits(font) & kCTFontColorGlyphsTrait;
+  CGRect ink = CGRectNull;
+  CGRect clip = CGRectNull;
+  CGFloat scale = 1;
+  // A single alpha mask also gives color glyphs and overlapping fill and
+  // stroke one tint, independent of the foreground.
+  const auto create_mask = [&](CGRect pixels, CGFloat padding,
+                               CGFloat blur) -> CGImageRef {
+    auto layer =
+        CGBitmapContextCreate(nullptr, pixels.size.width, pixels.size.height, 8,
+                              0, nullptr, kCGImageAlphaOnly);
+    if (!layer) return nullptr;
+    if (blur) {
+      // Quartz casts shadows in base space and also draws the source. Move
+      // the source beyond the bitmap, then shift just its shadow back.
+      const CGFloat shift = std::ceil(CGRectGetMaxX(pixels) -
+                                      (CGRectGetMinX(ink) - padding) * scale);
+      CGContextSetShadowWithColor(layer, CGSizeMake(-shift, 0), blur * scale,
+                                  UIColor.blackColor.CGColor);
+      CGContextTranslateCTM(layer, shift, 0);
+    }
+    CGContextTranslateCTM(layer, -pixels.origin.x, -pixels.origin.y);
+    CGContextScaleCTM(layer, scale, scale);
+    CGContextSetTextMatrix(layer, text_matrix);
+    CGContextSetTextDrawingMode(layer, mode);
+    CGContextSetLineWidth(layer, width);
+    const bool group = blur && mode == kCGTextFillStroke;
+    if (group) CGContextBeginTransparencyLayer(layer, nullptr);
+    CTFontDrawGlyphs(font, glyphs, positions, count, layer);
+    if (group) CGContextEndTransparencyLayer(layer);
+    auto image = CGBitmapContextCreateImage(layer);
+    CGContextRelease(layer);
+    return image;
+  };
+
+  CGImageRef mask = nullptr;
+  CGRect mask_rect = CGRectNull;
+  CGFloat mask_blur = 0;
+  for (uint32_t i = 0; i < paint->shadow_count; ++i) {
+    const auto& shadow = paint->shadows[i];
+    if (!textra_color_get_alpha(shadow.argb)) continue;
+    const CGFloat dx = shadow.offset_x;
+    const CGFloat dy = -shadow.offset_y;
+    const CGFloat r = textra_color_get_red_ratio(shadow.argb);
+    const CGFloat g = textra_color_get_green_ratio(shadow.argb);
+    const CGFloat b = textra_color_get_blue_ratio(shadow.argb);
+    const CGFloat a = textra_color_get_alpha_ratio(shadow.argb);
+    if (!shadow.blur_radius && !color_font && mode != kCGTextFillStroke) {
+      CGContextSaveGState(context);
+      CGContextTranslateCTM(context, dx, dy);
+      CGContextSetTextDrawingMode(context, mode);
+      if (stroke) {
+        CGContextSetRGBStrokeColor(context, r, g, b, a);
+      } else {
+        CGContextSetRGBFillColor(context, r, g, b, a);
+      }
+      CTFontDrawGlyphs(font, glyphs, positions, count, context);
+      CGContextRestoreGState(context);
+      continue;
+    }
+
+    if (CGRectIsNull(ink)) {
+      ink = CGRectApplyAffineTransform(
+          GlyphInkBounds(font, glyphs, positions, count), text_matrix);
+      clip = CGContextGetClipBoundingBox(context);
+      const auto ctm = CGContextGetCTM(context);
+      scale = std::max(std::hypot(ctm.a, ctm.b), std::hypot(ctm.c, ctm.d));
+    }
+    const CGFloat padding = 3 * shadow.blur_radius + width + 1;
+    const auto bounds = CGRectIntersection(CGRectInset(ink, -padding, -padding),
+                                           CGRectOffset(clip, -dx, -dy));
+    if (CGRectIsEmpty(bounds)) continue;
+
+    // Keep one untinted mask per run. Different offsets may expose parts
+    // of the glyphs that were clipped when the mask was first drawn.
+    if (!mask || mask_blur != shadow.blur_radius ||
+        !CGRectContainsRect(mask_rect, bounds)) {
+      const auto pixels = CGRectIntegral(CGRectApplyAffineTransform(
+          bounds, CGAffineTransformMakeScale(scale, scale)));
+      CGImageRelease(mask);
+      mask = create_mask(pixels, padding, shadow.blur_radius);
+      if (!mask) continue;
+      mask_rect = CGRectApplyAffineTransform(
+          pixels, CGAffineTransformMakeScale(1 / scale, 1 / scale));
+      mask_blur = shadow.blur_radius;
+    }
+    const auto dest = CGRectOffset(mask_rect, dx, dy);
+    CGContextSaveGState(context);
+    CGContextClipToMask(context, dest, mask);
+    CGContextSetRGBFillColor(context, r, g, b, a);
+    CGContextFillRect(context, dest);
+    CGContextRestoreGState(context);
+  }
+  CGImageRelease(mask);
+}
+
 inline void DrawGlyphs(State& state, const textra_font_t* font,
                        uint32_t glyph_count, const uint16_t* glyphs,
                        textra_write_direction_t direction, float ox, float oy,
                        const float* x, const float* y,
                        const textra_paint_t* painter) {
   if (!CheckValide(state)) return;
-  if (!painter->gradient && !HasVisibleColor(painter)) return;
+  const bool foreground = painter->gradient || HasVisibleColor(painter);
+  if (!foreground && !painter->shadow_count) return;
   if (font == nullptr || glyph_count == 0) return;
   auto ct_font = static_cast<CTFontRef>(font->native_font);
 
@@ -359,8 +496,8 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
     cg_position[i].y = y[i];
   }
   auto fill_color = textra_color_t(painter->fill_color);
-  ApplyPainterStyle(state, painter);
   CGContextSaveGState(state.context_);
+  ApplyPainterStyle(state, painter);
   auto text_mat = CGAffineTransformIdentity;
   float bold_width = 0;
   // Synthesis is already resolved from the actual typeface by the engine.
@@ -385,6 +522,14 @@ inline void DrawGlyphs(State& state, const textra_font_t* font,
   CGContextSetTextMatrix(state.context_, text_mat);
   CGContextTranslateCTM(state.context_, ox, oy);
   CGContextScaleCTM(state.context_, 1, -1);
+  if (painter->shadow_count) {
+    DrawGlyphShadows(state.context_, ct_font, glyphs, cg_position, glyph_count,
+                     painter, bold_width);
+    if (!foreground) {
+      CGContextRestoreGState(state.context_);
+      return;
+    }
+  }
   // Color glyphs keep their native rendering instead of an outline mask.
   if (painter->gradient &&
       !(CTFontGetSymbolicTraits(ct_font) & kCTFontColorGlyphsTrait)) {
