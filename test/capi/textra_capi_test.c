@@ -371,6 +371,32 @@ static void test_values(void) {
   textra_paragraph_style_destroy(paragraph_style);
 }
 
+static void test_paragraph_float_properties(void) {
+  _Static_assert(TEXTRA_PROPERTY_MAX_JUSTIFY_RATIO == 0x01000001u,
+                 "Justification threshold uses property number 1");
+  _Static_assert(TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR == 0x0100000du,
+                 "Line height factor uses property number 13");
+  textra_paragraph_style_t* style = NULL;
+  OK(textra_paragraph_style_create(&style));
+  const textra_paragraph_style_property_t id =
+      TEXTRA_PROPERTY_MAX_JUSTIFY_RATIO;
+  const textra_paragraph_style_property_t unknown =
+      TEXTRA_PROPERTY_ID(TEXTRA_PROPERTY_TYPE_FLOAT, 99);
+  OK(textra_paragraph_style_set_float_property(style, id, 0.5f));
+  CHECK(textra_paragraph_style_set_float_property(NULL, id, 0.5f) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_paragraph_style_set_float_property(style, id, 1.5f) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_paragraph_style_set_float_property(style, id, NAN) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_paragraph_style_set_float_property(
+            style, TEXTRA_PROPERTY_NUMBER(id), 0.25f) ==
+        TEXTRA_STATUS_INVALID_ARGUMENT);
+  CHECK(textra_paragraph_style_set_float_property(style, unknown, 0.25f) ==
+        TEXTRA_STATUS_UNSUPPORTED);
+  textra_paragraph_style_destroy(style);
+}
+
 static int destroyed = 0;
 static int drawn = 0;
 static int reject_draw = 0;
@@ -1286,6 +1312,7 @@ int main(void) {
 
 #endif
   test_values();
+  test_paragraph_float_properties();
   test_font_features();
   test_bounded_utf8_input();
   test_enum_options();

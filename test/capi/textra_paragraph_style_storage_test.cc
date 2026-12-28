@@ -165,6 +165,66 @@ TEST(ParagraphStyleStorage, DelegateRetainedAcrossCAndCppCopies) {
   }
   EXPECT_EQ(destroyed, 1);
 }
+TEST(ParagraphStyleStorage, InvalidMaxJustifyRatioPreservesPreviousValue) {
+  tt::ParagraphStyle style;
+  EXPECT_EQ(style.GetMaxJustifyRatio(), 1.f);
+  style.SetMaxJustifyRatio(0.5f);
+  style.SetMaxJustifyRatio(1.5f);
+  EXPECT_EQ(style.GetMaxJustifyRatio(), 0.5f);
+}
+TEST(ParagraphStyleStorage, FloatPropertiesSetSpacingAndIndents) {
+  auto style = CreateStyle();
+  const auto check = [&](auto id, auto getter, float expected) {
+    SCOPED_TRACE(id);
+    ASSERT_EQ(
+        textra_paragraph_style_set_float_property(style.get(), id, expected),
+        TEXTRA_STATUS_OK);
+    float actual = 0;
+    ASSERT_EQ(getter(style.get(), &actual), TEXTRA_STATUS_OK);
+    EXPECT_EQ(actual, expected);
+  };
+  check(TEXTRA_PROPERTY_SPACING_BEFORE,
+        textra_paragraph_style_get_spacing_before, -2.f);
+  check(TEXTRA_PROPERTY_SPACING_AFTER, textra_paragraph_style_get_spacing_after,
+        4.f);
+  check(TEXTRA_PROPERTY_LINE_SPACE_BEFORE,
+        textra_paragraph_style_get_line_space_before, 1.5f);
+  check(TEXTRA_PROPERTY_LINE_SPACE_AFTER,
+        textra_paragraph_style_get_line_space_after, -3.f);
+  ASSERT_EQ(textra_paragraph_style_set_start_indent_in_chars(style.get(), 3),
+            TEXTRA_STATUS_OK);
+  check(TEXTRA_PROPERTY_START_INDENT, textra_paragraph_style_get_start_indent,
+        8.f);
+  EXPECT_EQ(style->indent.start_chars, 0);
+  check(TEXTRA_PROPERTY_END_INDENT, textra_paragraph_style_get_end_indent, 9.f);
+  check(TEXTRA_PROPERTY_FIRST_LINE_INDENT,
+        textra_paragraph_style_get_first_line_indent, 10.f);
+  check(TEXTRA_PROPERTY_HANGING_INDENT,
+        textra_paragraph_style_get_hanging_indent, 11.f);
+}
+TEST(ParagraphStyleStorage, FloatPropertiesPreserveLineHeightRules) {
+  auto style = CreateStyle();
+  const auto set = [&](auto id, float value) {
+    return textra_paragraph_style_set_float_property(style.get(), id, value);
+  };
+  ASSERT_EQ(set(TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_EXACT, 24), TEXTRA_STATUS_OK);
+  ASSERT_EQ(set(TEXTRA_PROPERTY_LINE_HEIGHT_IN_PERCENT, 1.5f),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(style->spacing.line_rule, TEXTRA_LINE_HEIGHT_RULE_EXACT);
+  EXPECT_EQ(style->spacing.line_px, 24);
+  EXPECT_EQ(style->spacing.line_percent, 1.5f);
+  ASSERT_EQ(set(TEXTRA_PROPERTY_LINE_HEIGHT_IN_PX_AT_LEAST, 12),
+            TEXTRA_STATUS_OK);
+  EXPECT_EQ(set(TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR, 0),
+            TEXTRA_STATUS_INVALID_ARGUMENT);
+  EXPECT_EQ(style->spacing.line_rule, TEXTRA_LINE_HEIGHT_RULE_AT_LEAST);
+  EXPECT_EQ(style->spacing.line_px, 12);
+  EXPECT_EQ(style->spacing.line_percent, 1.5f);
+  ASSERT_EQ(set(TEXTRA_PROPERTY_LINE_HEIGHT_FACTOR, 1.25f), TEXTRA_STATUS_OK);
+  EXPECT_EQ(style->spacing.line_rule, TEXTRA_LINE_HEIGHT_RULE_AUTO);
+  EXPECT_EQ(style->spacing.line_px, 0);
+  EXPECT_EQ(style->spacing.line_percent, 1.25f);
+}
 TEST(ParagraphStyleStorage, IndependentSpacingPropertiesMatchCppSemantics) {
   auto style = CreateStyle();
   float px = -1, percent = -1;
