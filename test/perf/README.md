@@ -130,7 +130,7 @@ The workflow reuses Lynx develop's existing runner labels and platform setup:
 | Platform | Runner | Execution |
 |---|---|---|
 | macOS | `lynx-darwin-15.6.1-medium` | CoreText and Skity paired gates |
-| iOS | `lynx-darwin-15.6.1-medium` | Two native test apps on one owned simulator |
+| iOS | `lynx-darwin-15.6.1-medium` | Two native hosts on one owned simulator |
 | Android | `lynx-ubuntu-22.04-physical-medium` | Native Java/JNI host on the runner's AVD |
 | Windows | `lynx-windows-2022-large` | Release core compilation and advisory package size; performance temporarily disabled |
 | Harmony | `lynx-custom-container` | Two benchmark NAPI libraries built in the Lynx SDK image; no runtime result |
@@ -178,14 +178,16 @@ cleaned up even on failure.
 The runner must have Xcode and an available iPhone simulator runtime, as in
 Lynx's iOS test jobs. The driver discovers an available runtime/device type and
 creates its own simulator; no UDID or production signing credential is required.
-Two ad-hoc-signed test apps with run-specific bundle IDs are installed on the same simulator and removed during cleanup. Their Scene
-lifecycle supports current iOS runtimes. Requests and responses use app-sandbox
-JSON files; transport/activation time is excluded from timing. `--device UDID`
+Both signed hosts use the same bundle ID. Different IDs have produced different
+CoreText glyph positioning costs even for copies of the same executable.
+The driver runs each host directly with `simctl spawn` and keeps a separate
+JSON-lines process per revision for each round. This avoids installing one
+host over the other and preserves the alternating per-case order. Each request
+has its own autorelease pool. The host reports the simulator UDID and runtime.
+The gate checks the executable and bundled metadata hashes alongside the
+archived app. Startup and transport are excluded from timing. `--device UDID`
 can use an existing simulator for local verification; such a simulator is not
 deleted. This is simulator performance, not physical-iPhone performance.
-The iOS launch command has a separate 30-second control timeout for the first
-SpringBoard launch after boot. Response polling and the outer gate keep their
-existing timeouts; launch failures are not retried or exempted.
 
 ### Android
 

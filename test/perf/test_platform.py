@@ -59,6 +59,28 @@ class PlatformTest(unittest.TestCase):
             self.assertIn('UIApplicationSceneManifest',info)
             self.assertEqual((root/'Perf.app/metadata.json').read_bytes(),metadata.read_bytes())
 
+    def test_ios_pair_shares_identity_but_runs_distinct_hosts(self):
+        with tempfile.TemporaryDirectory() as temp, mock.patch('run_platform.subprocess.run') as run:
+            root = Path(temp)
+            identities = []
+            for version in ('baseline', 'candidate'):
+                binary = root / version
+                binary.write_bytes(version.encode())
+                metadata = root / (version + '.json')
+                metadata.write_text(json.dumps(dict(revision=version)))
+                app = root / (version + '.app')
+                cmd, files = run_platform.ios_server('device', binary, metadata, app)
+                info = plistlib.loads((app / 'Info.plist').read_bytes())
+                identities.append(info['CFBundleIdentifier'])
+                host = app / 'perf_host'
+                self.assertEqual(cmd, ['xcrun', 'simctl', 'spawn', 'device', str(host), '--server'])
+                self.assertEqual(host.read_bytes(), binary.read_bytes())
+                self.assertEqual((app / 'metadata.json').read_bytes(), metadata.read_bytes())
+                self.assertIn(host, files)
+                self.assertIn(app / 'metadata.json', files)
+            self.assertEqual(identities[0], identities[1])
+            self.assertEqual([c.args[0][0] for c in run.call_args_list], ['codesign', 'codesign'])
+
     def test_adb_commands_cannot_consume_protocol_stdin(self):
         with mock.patch('app_adapter.subprocess.run') as run:
             app_adapter.call(['adb','shell','getprop'])

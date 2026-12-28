@@ -64,6 +64,15 @@ def ios_app(executable, metadata, package, destination):
     return archive
 
 
+def ios_server(device, executable, metadata, app):
+    # CoreText can take different glyph positioning paths for different app
+    # identities. Spawn both hosts directly so they can share a bundle ID.
+    archive = ios_app(executable, metadata, 'com.lynx.textra.perf', app)
+    host = app / 'perf_host'
+    command = ['xcrun', 'simctl', 'spawn', device, str(host), '--server']
+    return command, [archive, host, app / 'metadata.json', metadata]
+
+
 def android_tools():
     sdk = Path(os.environ.get('ANDROID_HOME',os.environ.get('ANDROID_SDK_ROOT','')))
     if not sdk.is_dir(): raise ValueError('ANDROID_HOME is required')
@@ -225,31 +234,25 @@ def main():
             tree,build_dir = output/(version+'-source'),output/(version+'-build')
             metadata = write_metadata(source,revision,arguments,output/(version+'.metadata.json'),
                                       extra,config['fonts'])
-            package = packages[version]
             if args.platform=='ios':
-                app = output/(version+'.app')
-                archive = ios_app(executable,metadata,package,app)
-                subprocess.run(['xcrun','simctl','install',device,str(app)],check=True)
-                measured = [archive,metadata]
+                cmd, measured = ios_server(device, executable, metadata, output/(version+'.app'))
             elif args.platform=='android':
+                package = packages[version]
                 native = build_dir/'libperf_host.so'
                 apk = android_apk(tree,native,metadata,package,output,abi,tools)
                 subprocess.run([adb,'-s',device,'install','--no-incremental','-r',str(apk)],check=True)
                 measured = [apk,metadata]
+                cmd = [sys.executable,str(HERE/'app_adapter.py'),'--platform',args.platform,
+                       '--device',device,'--package',package,'--adb',adb]
             elif args.platform=='windows':
                 # Windows resolves DLLs next to the executable, not next to the
                 # parent output directory or the JSON configuration file.
                 runtime = build_dir/'skity.dll'
                 shutil.copy2(shared[0],runtime)
                 measured = [executable,metadata,runtime]+shared+config['fonts']
+                cmd = [str(executable),str(metadata),'--server']
             else:
                 continue  # Build-only: no Harmony device pool exists in the referenced Lynx CI.
-            if device:
-                cmd = [sys.executable,str(HERE/'app_adapter.py'),'--platform',args.platform,
-                       '--device',device,'--package',package]
-                if args.platform=='android': cmd += ['--adb',adb]
-            else:
-                cmd = [str(executable),str(metadata),'--server']
             config[version] = dict(revision=revision,protocol='jsonl',command=cmd,artifacts=artifacts(measured))
         if args.platform=='harmony':
             (output/'build-only.json').write_text(json.dumps(dict(built=True,performance_measured=False,
@@ -262,16 +265,14 @@ def main():
         report = run(config,json.loads((HERE/'cases.json').read_text())['cases'],output/'results')
         return 0 if report['passed'] else 1
     finally:
-        if device:
+        if device and args.platform=='android':
             for package in packages.values():
-                cmd = ([adb,'-s',device,'shell','am','force-stop',package] if args.platform=='android'
-                       else ['xcrun','simctl','terminate',device,package])
+                cmd = [adb,'-s',device,'shell','am','force-stop',package]
                 subprocess.run(cmd,capture_output=True,timeout=15,check=False)
-                uninstall = ([adb,'-s',device,'uninstall',package] if args.platform=='android'
-                             else ['xcrun','simctl','uninstall',device,package])
+                uninstall = [adb,'-s',device,'uninstall',package]
                 subprocess.run(uninstall,capture_output=True,timeout=20,check=False)
-            if owned:
-                subprocess.run(['xcrun','simctl','delete',device],capture_output=True,timeout=30,check=False)
+        if owned:
+            subprocess.run(['xcrun','simctl','delete',device],capture_output=True,timeout=30,check=False)
         for tree in trees:
             if tree.exists(): cleanup(source,tree)
 

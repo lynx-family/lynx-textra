@@ -33,6 +33,9 @@ class ShaperCoreText : public TTShaper {
                           WriteDirection write_direction, uint32_t* visual_map,
                           uint32_t* logical_map, uint8_t* dir_vec) override;
   void OnShapeText(const ShapeKey& key, ShapeResult* result) const override;
+#if TARGET_OS_IOS
+  static void PreloadSystemFonts();
+#endif
   static void SetSafeFontCacheMaxEntries(size_t max_entries);
   static size_t GetSafeFontCacheMaxEntries();
 
@@ -70,10 +73,10 @@ class ShaperCoreText : public TTShaper {
     size_t max_entries_ = 256;
   };
 
-  CFAttributedStringRef GenerateAttributeString(const EncodedShapeText& text,
-                                                CFDictionaryRef attributes,
-                                                const ShapeStyle& style) const;
-  CFDictionaryRef GenerateAttributes(const ShapeKey& key) const;
+  CFAttributedStringRef GenerateAttributeString(
+      const EncodedShapeText& text, CFMutableDictionaryRef attributes,
+      const ShapeStyle& style) const;
+  CFMutableDictionaryRef GenerateAttributes(const ShapeKey& key) const;
   CTFontRef CreateSafeFontUnified(CTFontRef existing_font,
                                   const FontDescriptor& fd) const;
   CTFontRef GetOrCreateSafeFont(const FontDescriptor& fd,
