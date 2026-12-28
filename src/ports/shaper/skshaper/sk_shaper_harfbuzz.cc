@@ -506,8 +506,8 @@ void append(SkShaper::RunHandler* handler,
   const size_t glyphLen = endGlyphIndex - startGlyphIndex;
 
   const auto buffer = handler->runBuffer(runInfo);
-  TTASSERT(buffer.glyphs);
-  TTASSERT(buffer.advances);
+  TTASSERT(glyphLen == 0 || buffer.glyphs);
+  TTASSERT(glyphLen == 0 || buffer.advances);
 
   SkVector advance = {0, 0};
   for (size_t i = 0; i < glyphLen; i++) {
