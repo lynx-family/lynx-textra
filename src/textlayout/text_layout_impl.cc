@@ -703,12 +703,26 @@ LayoutPosition TextLayoutImpl::BreakWordForWidth(
 LayoutPosition TextLayoutImpl::ForceBreakWord(
     const ParagraphImpl& paragraph, const LayoutPosition& position,
     const LayoutPosition& greedy_break_pos, OverflowWrap overflow_wrap) {
-  if (overflow_wrap == OverflowWrap::kNormal) {
-    return paragraph.FindNextBoundary(position, BoundaryType::kLineBreakable);
-  }
+  const auto* run = paragraph.GetRun(position.GetRunIdx());
   auto break_pos = greedy_break_pos;
+  if (overflow_wrap == OverflowWrap::kNormal) {
+    if (greedy_break_pos != position || run == nullptr || !run->IsTextRun() ||
+        run->GetCharCount() == 0 ||
+        paragraph.style_manager_->GetWordBreak(
+            paragraph.LayoutPositionToCharPos(position)) !=
+            WordBreakType::kBreakAll) {
+      return paragraph.FindNextBoundary(position, BoundaryType::kLineBreakable);
+    }
+  }
   if (break_pos == position) {
-    break_pos.NextChar();
+    if (run != nullptr && run->IsTextRun() && run->GetCharCount() > 0) {
+      const auto char_pos = paragraph.LayoutPositionToCharPos(position);
+      const auto grapheme_end =
+          paragraph.GetGraphemeBoundary(char_pos).second;
+      break_pos.NextChar(grapheme_end > char_pos ? grapheme_end - char_pos : 1);
+    } else {
+      break_pos.NextChar();
+    }
   }
   const auto* break_run = paragraph.GetRun(break_pos.GetRunIdx());
   TTASSERT(break_run != nullptr);
